@@ -303,8 +303,12 @@ impl Driver for ChannelDriver {
         if level > 0.0 && self.color_match(color) == Match::No {
             level = 0.0; // better dark than the wrong colour
         }
+        // Colours are picked on screens, where a little of another colour
+        // barely shows; an LED at 10% glows plainly and washes the colour
+        // out. Screen values to light, as a screen does (gamma 2.2).
         let hue = color.hue();
-        let (mut r, mut g, mut b) = (hue.r * cal.red, hue.g * cal.green, hue.b * cal.blue);
+        let light = |v: f32| v.clamp(0.0, 1.0).powf(2.2);
+        let (mut r, mut g, mut b) = (light(hue.r) * cal.red, light(hue.g) * cal.green, light(hue.b) * cal.blue);
         let mut w = 0.0;
         let mut a = 0.0;
         match self.caps.color {
@@ -481,6 +485,9 @@ mod tests {
     fn red_on_a_seven_channel_par() {
         assert_eq!(render("par-7", lit("#ff0000")), vec![255, 255, 0, 0, 0, 0, 0]);
         assert_eq!(render("chauvet-slimpar-56-7", lit("#ff0000")), vec![255, 0, 0, 0, 0, 0, 255]);
+        // A screen blue with a touch of red and green is blue on an LED.
+        let blue = render("chauvet-slimpar-56-7", lit("#1b3dff"));
+        assert!(blue[0] <= 2 && blue[1] <= 15 && blue[2] == 255, "{blue:?}");
         assert_eq!(render("chauvet-4bar-lt-quadbt-6", lit("#0000ff")), vec![0, 0, 255, 0, 255, 0]);
         let revo = render("beamz-revo-9-burst-14", lit("#ff0000"));
         assert_eq!(&revo[..4], &[0, 0, 0, 255]);
