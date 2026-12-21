@@ -1,19 +1,52 @@
-// Types mirror src/show.rs on the server.
+// Types mirror src/show.rs and src/driver.rs on the server.
 
-export type Role = 'dimmer' | 'red' | 'green' | 'blue' | 'white' | 'amber' | 'uv' | 'fixed'
+export type Cap =
+  | 'dimmer'
+  | 'red'
+  | 'green'
+  | 'blue'
+  | 'white'
+  | 'amber'
+  | 'uv'
+  | 'pan'
+  | 'pan_fine'
+  | 'tilt'
+  | 'tilt_fine'
+  | 'speed'
+  | 'shutter'
+  | 'color_wheel'
+  | 'gobo'
+  | 'zoom'
+  | 'fixed'
 
-export interface Channel {
-  role: Role
+export interface ChannelDef {
+  cap: Cap
   value?: number
   label?: string
 }
 
-export interface Profile {
+export interface Caps {
+  color: 'mix' | 'wheel' | 'single'
+  moves: boolean
+  zoom: boolean
+  pan_range: number
+  tilt_range: number
+}
+
+export interface DriverDef {
   id: string
   name: string
+  manufacturer?: string
   hint?: string
-  channels: Channel[]
+  pan_range?: number
+  tilt_range?: number
+  color?: string
+  channels: ChannelDef[]
   builtin: boolean
+}
+
+export interface Driver extends DriverDef {
+  caps: Caps
 }
 
 export interface Calibration {
@@ -24,23 +57,90 @@ export interface Calibration {
   level: number
 }
 
+export interface Rect {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+export interface Zone {
+  id: string
+  name: string
+  rect: Rect
+  floor: number
+  aim_height: number
+  front: 'top' | 'bottom'
+  color?: string | null
+}
+
+export interface Mark {
+  id: string
+  name: string
+  x: number
+  y: number
+}
+
+export interface Room {
+  width: number
+  depth: number
+  zones: Zone[]
+  marks: Mark[]
+}
+
+export interface Place {
+  x: number
+  y: number
+  r: number
+}
+
+export interface Sample {
+  x: number
+  y: number
+  z: number
+  pan: number
+  tilt: number
+}
+
+export interface Pose {
+  rot: number[][]
+  pos: [number, number, number]
+  error_deg: number
+}
+
 export interface Fixture {
   id: string
   name: string
-  profile: string
+  driver: string
   address: number
   calibration: Calibration
+  place?: Place | null
+  aim?: { samples: Sample[]; pose: Pose | null } | null
 }
 
 export type Effect = 'solid' | 'split' | 'fade' | 'chase' | 'rainbow' | 'pulse' | 'sparkle' | 'strobe'
+export type Part = 'left' | 'centre' | 'right' | 'front' | 'back'
 
-export interface Look {
-  id: string
-  name: string
+export interface Area {
+  zones: string[]
+  part?: Part | null
+  rect?: Rect | null
+}
+
+export interface Layer {
+  area: Area
   colors: string[]
   effect: Effect
   speed: number
   brightness: number
+  lights: 'all' | 'fixed' | 'movers'
+  motion: 'still' | 'sweep' | 'circle'
+}
+
+export interface Look {
+  id: string
+  name: string
+  layers: Layer[]
 }
 
 export interface Settings {
@@ -50,9 +150,10 @@ export interface Settings {
 
 export interface Show {
   rev: number
+  room: Room
   fixtures: Fixture[]
   looks: Look[]
-  profiles: Profile[]
+  drivers: DriverDef[]
   settings: Settings
 }
 
@@ -65,8 +166,13 @@ export interface OutputStatus {
 
 export interface State {
   show: Show
-  profiles: Profile[]
+  drivers: Driver[]
   output: OutputStatus
+}
+
+export interface LightFrame {
+  c: string
+  at: [number, number] | null
 }
 
 export interface Frame {
@@ -75,22 +181,42 @@ export interface Frame {
   look_name: string
   master: number
   blackout: boolean
-  lights: string[]
+  lights: LightFrame[]
   output: OutputStatus
+}
+
+export interface PlanLight {
+  id: string
+  name: string
+  note?: string | null
+  why?: 'colour' | 'reach' | 'covered'
+}
+
+export interface Plan {
+  layers: { used: PlanLight[]; skipped: PlanLight[] }[]
 }
 
 export const EFFECTS: { id: Effect; name: string; says: string }[] = [
   { id: 'solid', name: 'Solid', says: 'Every light the first colour' },
   { id: 'split', name: 'Split', says: 'Lights take turns through the colours' },
   { id: 'fade', name: 'Fade', says: 'Everything drifts from colour to colour' },
-  { id: 'chase', name: 'Chase', says: 'Colour runs along the lights' },
-  { id: 'rainbow', name: 'Rainbow', says: 'A rainbow rolling along the lights' },
+  { id: 'chase', name: 'Chase', says: 'Colour runs across the lights' },
+  { id: 'rainbow', name: 'Rainbow', says: 'A rainbow rolling across the lights' },
   { id: 'pulse', name: 'Breathe', says: 'Slowly brighter and dimmer' },
   { id: 'sparkle', name: 'Twinkle', says: 'Random lights sparkle' },
   { id: 'strobe', name: 'Strobe', says: 'Flashing. Can trigger seizures - use with care' },
 ]
 
-export const ROLES: { id: Role; name: string; color: string }[] = [
+export const PARTS: { id: Part | null; name: string }[] = [
+  { id: null, name: 'All of it' },
+  { id: 'left', name: 'Left' },
+  { id: 'centre', name: 'Centre' },
+  { id: 'right', name: 'Right' },
+  { id: 'front', name: 'Front' },
+  { id: 'back', name: 'Back' },
+]
+
+export const CAPS: { id: Cap; name: string; color: string }[] = [
   { id: 'dimmer', name: 'Brightness (dimmer)', color: '#dddddd' },
   { id: 'red', name: 'Red', color: '#ff3030' },
   { id: 'green', name: 'Green', color: '#30e060' },
@@ -98,11 +224,19 @@ export const ROLES: { id: Role; name: string; color: string }[] = [
   { id: 'white', name: 'White', color: '#ffffff' },
   { id: 'amber', name: 'Amber', color: '#ffae00' },
   { id: 'uv', name: 'UV', color: '#8a3cff' },
+  { id: 'pan', name: 'Pan (side to side)', color: '#888' },
+  { id: 'pan_fine', name: 'Pan fine', color: '#666' },
+  { id: 'tilt', name: 'Tilt (up and down)', color: '#888' },
+  { id: 'tilt_fine', name: 'Tilt fine', color: '#666' },
+  { id: 'zoom', name: 'Zoom', color: '#888' },
   { id: 'fixed', name: 'Leave alone (strobe, mode...)', color: '#555566' },
 ]
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number) {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
     super(message)
   }
 }
@@ -127,9 +261,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   state: () => call<State>('GET', '/api/state'),
-  saveShow: (show: Show) => call<{ show: Show; profiles: Profile[] }>('PUT', '/api/show', show),
+  saveShow: (show: Show) => call<{ show: Show; drivers: Driver[] }>('PUT', '/api/show', show),
   go: (id: string) => call<void>('POST', '/api/go', { id }),
   tryLook: (look: Look, fade_ms = 0) => call<void>('POST', '/api/try', { look, fade_ms }),
+  plan: (look: Look) => call<Plan>('POST', '/api/plan', look),
   master: (value: number) => call<void>('POST', '/api/master', { value }),
   blackout: (on: boolean) => call<void>('POST', '/api/blackout', { on }),
   identify: (id: string, on: boolean) => call<void>('POST', '/api/identify', { id, on }),
@@ -137,6 +272,10 @@ export const api = {
     call<void>('POST', '/api/raw', start === null ? {} : { start, values }),
   calibrate: (id: string, calibration: Calibration) =>
     call<{ rev: number }>('POST', '/api/calibrate', { id, calibration }),
+  manual: (id: string, state: { color: string; pan?: number; tilt?: number; zoom?: number } | null) =>
+    call<void>('POST', '/api/manual', { id, ...(state ?? {}) }),
+  point: (id: string, x: number, y: number) => call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y }),
+  saveAim: (id: string, samples: Sample[]) => call<{ rev: number; pose: Pose | null }>('POST', '/api/aim', { id, samples }),
   ports: () => call<{ port: string; name: string }[]>('GET', '/api/ports'),
 }
 
@@ -167,28 +306,84 @@ export function newId() {
   return Math.random().toString(36).slice(2, 10)
 }
 
+export function newLayer(colors: string[], area: Area = { zones: [] }): Layer {
+  return { area, colors, effect: 'solid', speed: 0.5, brightness: 1, lights: 'all', motion: 'still' }
+}
+
 /** CSS background for a look's tile. */
 export function lookBackground(look: Look) {
-  if (look.effect === 'rainbow') {
+  const layers = look.layers
+  if (layers.length === 0) return '#222'
+  if (layers.length === 1 && layers[0].effect === 'rainbow') {
     return 'linear-gradient(135deg,#ff3b3b,#ffb000,#3bff6a,#2bb6ff,#7a3bff,#ff3bc4)'
   }
-  if (look.colors.length === 1) {
-    const c = look.colors[0]
+  const colors = layers.flatMap((l) => l.colors)
+  if (colors.length === 1) {
+    const c = colors[0]
     return `radial-gradient(circle at 30% 20%, ${c}, ${c}cc 45%, ${c}55)`
   }
-  return `linear-gradient(135deg, ${look.colors.join(', ')})`
+  return `linear-gradient(135deg, ${colors.join(', ')})`
 }
 
 /** Next free DMX address after every light already patched. */
-export function nextFreeAddress(show: Show, profiles: Profile[]) {
+export function nextFreeAddress(show: Show, drivers: DriverDef[]) {
   let end = 0
   for (const f of show.fixtures) {
-    const p = profiles.find((p) => p.id === f.profile)
-    end = Math.max(end, f.address + (p?.channels.length ?? 1) - 1)
+    const d = drivers.find((d) => d.id === f.driver)
+    end = Math.max(end, f.address + (d?.channels.length ?? 1) - 1)
   }
   return end + 1
 }
 
 export function pad3(n: number) {
   return String(n).padStart(3, '0')
+}
+
+export function sameArea(a: Area, b: Area) {
+  return (
+    JSON.stringify([...a.zones].sort()) === JSON.stringify([...b.zones].sort()) &&
+    (a.part ?? null) === (b.part ?? null) &&
+    JSON.stringify(a.rect ?? null) === JSON.stringify(b.rect ?? null)
+  )
+}
+
+/** "Left of the Stage", "Stage and Audience", "Everywhere". */
+export function describeArea(area: Area, room: Room) {
+  if (area.rect) return 'A box on the plan'
+  const names = area.zones.map((id) => room.zones.find((z) => z.id === id)?.name ?? '?')
+  const where = names.length === 0 ? 'everywhere' : names.join(' + ')
+  const part = PARTS.find((p) => p.id === (area.part ?? null))
+  if (!area.part) return where === 'everywhere' ? 'Everywhere' : where
+  return `${part?.name} of ${where}`
+}
+
+export function isMover(f: Fixture, drivers: Driver[]) {
+  return !!drivers.find((d) => d.id === f.driver)?.caps.moves
+}
+
+export function zoneRects(area: Area, room: Room): Rect[] {
+  if (area.rect) return [area.rect]
+  const cut = (r: Rect, front: 'top' | 'bottom'): Rect => {
+    const w = (r.x1 - r.x0) / 3
+    const mid = (r.y0 + r.y1) / 2
+    switch (area.part) {
+      case 'left':
+        return { ...r, x1: r.x0 + w }
+      case 'centre':
+        return { ...r, x0: r.x0 + w, x1: r.x0 + 2 * w }
+      case 'right':
+        return { ...r, x0: r.x0 + 2 * w }
+      case 'front':
+        return front === 'top' ? { ...r, y1: mid } : { ...r, y0: mid }
+      case 'back':
+        return front === 'bottom' ? { ...r, y1: mid } : { ...r, y0: mid }
+      default:
+        return r
+    }
+  }
+  if (area.zones.length === 0) return [cut({ x0: 0, y0: 0, x1: room.width, y1: room.depth }, 'bottom')]
+  return area.zones.flatMap((id) => {
+    const z = room.zones.find((z) => z.id === id)
+    return z ? [cut(z.rect, z.front)] : []
+  })
 }

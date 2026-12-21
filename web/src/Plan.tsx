@@ -1,0 +1,175 @@
+import { ReactNode, useRef } from 'react'
+import { Fixture, LightFrame, Rect, Room } from './api'
+
+export type PointerKind = 'down' | 'move' | 'up'
+
+/**
+ * The room from above: stage at the top, audience below, lights glowing where
+ * they land. Everything inside is in metres.
+ */
+export function Plan({
+  room,
+  fixtures = [],
+  lights = [],
+  highlight = [],
+  selectedZones = [],
+  showMarks = false,
+  markHighlight,
+  onPointer,
+  children,
+  maxHeight = '52vh',
+}: {
+  room: Room
+  fixtures?: Fixture[]
+  lights?: LightFrame[]
+  highlight?: Rect[]
+  selectedZones?: string[]
+  showMarks?: boolean
+  markHighlight?: string
+  onPointer?: (kind: PointerKind, x: number, y: number) => void
+  children?: ReactNode
+  maxHeight?: string
+}) {
+  const ref = useRef<SVGSVGElement>(null)
+  const pad = 0.4
+  const fs = Math.max(room.width, room.depth) / 32
+
+  const toRoom = (e: React.PointerEvent) => {
+    const svg = ref.current!
+    const pt = svg.createSVGPoint()
+    pt.x = e.clientX
+    pt.y = e.clientY
+    const p = pt.matrixTransform(svg.getScreenCTM()!.inverse())
+    return [Math.min(room.width, Math.max(0, p.x)), Math.min(room.depth, Math.max(0, p.y))] as const
+  }
+
+  return (
+    <svg
+      ref={ref}
+      className="plan"
+      viewBox={`${-pad} ${-pad} ${room.width + pad * 2} ${room.depth + pad * 2}`}
+      style={{ maxHeight, touchAction: onPointer ? 'none' : undefined }}
+      onPointerDown={
+        onPointer &&
+        ((e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          onPointer('down', ...toRoom(e))
+        })
+      }
+      onPointerMove={
+        onPointer &&
+        ((e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) onPointer('move', ...toRoom(e))
+        })
+      }
+      onPointerUp={onPointer && ((e) => onPointer('up', ...toRoom(e)))}
+    >
+      <defs>
+        <radialGradient id="glow">
+          <stop offset="0" stopColor="#fff" stopOpacity="1" />
+          <stop offset="0.45" stopColor="#fff" stopOpacity="0.55" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0" />
+        </radialGradient>
+        <mask id="glowmask" maskContentUnits="objectBoundingBox">
+          <rect width="1" height="1" fill="url(#glow)" />
+        </mask>
+      </defs>
+
+      <rect x={0} y={0} width={room.width} height={room.depth} rx={0.2} className="plan-room" />
+      {Array.from({ length: Math.floor(room.width) }, (_, i) => (
+        <line key={`x${i}`} x1={i + 1} y1={0} x2={i + 1} y2={room.depth} className="plan-grid" />
+      ))}
+      {Array.from({ length: Math.floor(room.depth) }, (_, i) => (
+        <line key={`y${i}`} x1={0} y1={i + 1} x2={room.width} y2={i + 1} className="plan-grid" />
+      ))}
+
+      {room.zones.map((z) => {
+        const on = selectedZones.includes(z.id)
+        const color = z.color ?? '#888'
+        return (
+          <g key={z.id}>
+            <rect
+              x={Math.min(z.rect.x0, z.rect.x1)}
+              y={Math.min(z.rect.y0, z.rect.y1)}
+              width={Math.abs(z.rect.x1 - z.rect.x0)}
+              height={Math.abs(z.rect.y1 - z.rect.y0)}
+              rx={0.15}
+              fill={color}
+              fillOpacity={on ? 0.22 : 0.08}
+              stroke={color}
+              strokeOpacity={on ? 1 : 0.5}
+              strokeWidth={on ? 0.08 : 0.04}
+            />
+            <text x={Math.min(z.rect.x0, z.rect.x1) + 0.2} y={Math.min(z.rect.y0, z.rect.y1) + fs * 1.4} fontSize={fs} fill={color}>
+              {z.name}
+            </text>
+          </g>
+        )
+      })}
+
+      {highlight.map((r, i) => (
+        <rect
+          key={i}
+          x={Math.min(r.x0, r.x1)}
+          y={Math.min(r.y0, r.y1)}
+          width={Math.abs(r.x1 - r.x0)}
+          height={Math.abs(r.y1 - r.y0)}
+          rx={0.12}
+          className="plan-highlight"
+        />
+      ))}
+
+      {showMarks &&
+        room.marks.map((m) => {
+          const on = m.id === markHighlight
+          const s = on ? 0.35 : 0.2
+          return (
+            <g key={m.id} className={on ? 'plan-mark on' : 'plan-mark'}>
+              <line x1={m.x - s} y1={m.y} x2={m.x + s} y2={m.y} />
+              <line x1={m.x} y1={m.y - s} x2={m.x} y2={m.y + s} />
+              <text x={m.x + 0.25} y={m.y - 0.2} fontSize={fs * 0.8}>
+                {m.name}
+              </text>
+            </g>
+          )
+        })}
+
+      {fixtures.map((f, i) => {
+        const live = lights[i]
+        const color = live?.c ?? '#000000'
+        const dark = color === '#000000'
+        const pose = f.aim?.pose
+        if (pose) {
+          const [px, py] = pose.pos
+          const hx = Math.min(room.width, Math.max(0, px))
+          const hy = Math.min(room.depth, Math.max(0, py))
+          return (
+            <g key={f.id}>
+              {live?.at && !dark && (
+                <>
+                  <line x1={hx} y1={hy} x2={live.at[0]} y2={live.at[1]} stroke={color} strokeWidth={0.06} strokeOpacity={0.6} />
+                  <circle cx={live.at[0]} cy={live.at[1]} r={0.7} fill={color} mask="url(#glowmask)" />
+                </>
+              )}
+              <rect x={hx - 0.18} y={hy - 0.18} width={0.36} height={0.36} rx={0.06} className="plan-mover" />
+              <text x={hx + 0.3} y={hy + fs * 0.35} fontSize={fs * 0.75} className="plan-label">
+                {f.name}
+              </text>
+            </g>
+          )
+        }
+        if (!f.place) return null
+        const { x, y, r } = f.place
+        return (
+          <g key={f.id}>
+            {!dark && <circle cx={x} cy={y} r={r * 1.3} fill={color} mask="url(#glowmask)" />}
+            <circle cx={x} cy={y} r={r} className="plan-spot" />
+            <circle cx={x} cy={y} r={0.12} fill={dark ? '#444' : color} />
+          </g>
+        )
+      })}
+
+      {children}
+    </svg>
+  )
+}

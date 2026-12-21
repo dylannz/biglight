@@ -1,21 +1,139 @@
-import { useMemo, useState } from 'react'
-import { api, EFFECTS, Look, lookBackground, newId, throttle } from './api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  api,
+  Area,
+  describeArea,
+  Effect,
+  EFFECTS,
+  Look,
+  lookBackground,
+  newId,
+  newLayer,
+  Part,
+  PARTS,
+  Plan as PlanResult,
+  Rect,
+  sameArea,
+  throttle,
+  zoneRects,
+} from './api'
+import { Plan, PointerKind } from './Plan'
 import { useLights } from './store'
-import { ColorPicker, Sheet, Slider } from './ui'
+import { ColorPicker, Sheet, Slider, SWATCHES } from './ui'
 
-/** The screen people actually use: tap a look, move the brightness. */
+const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', 'rainbow']
+
+/** The screen people actually use. */
 export function Run({ openSetup }: { openSetup: () => void }) {
-  const { state, frame, say } = useLights()
+  const { state, frame, say, save } = useLights()
   const [master, setMaster] = useState<number | null>(null)
-  const [picking, setPicking] = useState(false)
   const sendMaster = useMemo(() => throttle((v: number) => api.master(v), 60), [])
-  if (!state) return null
 
-  const looks = state.show.looks
-  const lights = frame?.lights ?? []
-  const shownMaster = master ?? frame?.master ?? 1
+  // Painting: a look being built by tapping areas and colours, not saved yet.
+  const [scratch, setScratch] = useState<Look | null>(null)
+  const [zones, setZones] = useState<string[]>([])
+  const [part, setPart] = useState<Part | null>(null)
+  const [box, setBox] = useState<Rect | null>(null)
+  const [effect, setEffect] = useState<Effect>('solid')
+  const [spot, setSpot] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [plan, setPlan] = useState<PlanResult | null>(null)
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const sendSpot = useMemo(() => throttle((l: Look) => api.tryLook(l, 0), 50), [])
+
   const blackout = frame?.blackout ?? false
-  const go = (look: Look) => api.go(look.id).catch((e) => say(e.message))
+  const painted = scratch && !frame?.look_id
+  useEffect(() => {
+    if (frame?.look_id) setScratch(null)
+  }, [frame?.look_id])
+
+  if (!state) return null
+  const { room, fixtures, looks } = state.show
+  const area: Area = box ? { zones: [], rect: box } : { zones, part }
+  const placed = fixtures.some((f) => f.place || f.aim?.pose)
+  const movers = fixtures.filter((f) => f.aim?.pose).length
+
+  const base = (): Look => {
+    if (scratch) return scratch
+    const active = looks.find((l) => l.id === frame?.look_id)
+    return { id: '', name: 'Painted', layers: active ? structuredClone(active.layers) : [] }
+  }
+
+  const show = async (look: Look, fade = 600) => {
+    setScratch(look)
+    api.tryLook(look, fade).catch((e) => say(e.message))
+    setPlan(await api.plan(look).catch(() => null))
+  }
+
+  const paint = (color: string, fx = effect) => {
+    const look = base()
+    const layer = { ...newLayer([color], area), effect: fx, motion: fx === 'solid' ? ('still' as const) : ('sweep' as const) }
+    if (!area.zones.length && !area.part && !area.rect) look.layers = [layer]
+    else look.layers = [...look.layers.filter((l) => !sameArea(l.area, area)), layer]
+    show(look)
+  }
+
+  const changeEffect = (fx: Effect) => {
+    setEffect(fx)
+    const look = base()
+    const layer = look.layers.find((l) => sameArea(l.area, area))
+    if (layer) {
+      layer.effect = fx
+      layer.motion = fx === 'solid' ? 'still' : 'sweep'
+      show(look)
+    }
+  }
+
+  const spotAt = (x: number, y: number, kind: PointerKind) => {
+    const look = base()
+    const s = 0.25
+    const layer = { ...newLayer(['#ffffff'], { zones: [], rect: { x0: x - s, y0: y - s, x1: x + s, y1: y + s } }), lights: 'movers' as const }
+    look.layers = [...look.layers.filter((l) => l.lights !== 'movers' || !l.area.rect), layer]
+    setScratch(look)
+    if (kind === 'up') show(look, 0)
+    else sendSpot(look)
+  }
+
+  const onPlan = (kind: PointerKind, x: number, y: number) => {
+    if (spot) return spotAt(x, y, kind)
+    if (kind === 'down') drag.current = { x, y, moved: false }
+    const d = drag.current
+    if (!d) return
+    if (kind === 'move' && Math.hypot(x - d.x, y - d.y) > 0.4) {
+      d.moved = true
+      setBox({ x0: d.x, y0: d.y, x1: x, y1: y })
+    }
+    if (kind === 'up') {
+      drag.current = null
+      if (!d.moved) {
+        // A tap: pick the zone under the finger.
+        const z = room.zones.find((z) => {
+          const r = z.rect
+          return x >= Math.min(r.x0, r.x1) && x <= Math.max(r.x0, r.x1) && y >= Math.min(r.y0, r.y1) && y <= Math.max(r.y0, r.y1)
+        })
+        setBox(null)
+        if (z) setZones((zs) => (zs.includes(z.id) ? zs.filter((id) => id !== z.id) : [...zs, z.id]))
+      }
+    }
+  }
+
+  const layerPlan = (() => {
+    if (!scratch || !plan) return null
+    const i = scratch.layers.findIndex((l) => sameArea(l.area, area))
+    return i >= 0 ? plan.layers[i] : null
+  })()
+
+  const saveScratch = async () => {
+    if (!scratch) return
+    const name = prompt('Name this look')
+    if (!name) return
+    const id = newId()
+    const ok = await save((s) => void s.looks.push({ ...scratch, id, name }))
+    if (ok) {
+      say(`Saved "${name}"`)
+      api.go(id)
+    }
+  }
 
   return (
     <div className="run">
@@ -26,19 +144,115 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         </button>
       </header>
 
-      {state.show.fixtures.length === 0 ? (
+      {fixtures.length === 0 ? (
         <button className="empty" onClick={openSetup}>
           <b>No lights set up yet</b>
           <span>Tap here to add your lights - it takes a minute.</span>
         </button>
       ) : (
-        <div className="strip" aria-label="What the lights are doing">
-          {lights.map((c, i) => (
-            <div key={i} className="dot" style={{ background: c, boxShadow: `0 0 14px ${c}` }} />
-          ))}
-        </div>
+        <>
+          <Plan
+            room={room}
+            fixtures={fixtures}
+            lights={frame?.lights}
+            selectedZones={box ? [] : zones}
+            highlight={spot ? [] : zoneRects(area, room)}
+            onPointer={onPlan}
+            maxHeight="40vh"
+          />
+          {!placed && (
+            <p className="hint center">
+              Place your lights on the room plan (Setup → Lights) to light just part of the room.
+            </p>
+          )}
+
+          <div className="paint">
+            <div className="chips scroll">
+              <button
+                className={`chip ${!spot && zones.length === 0 && !box ? 'on' : ''}`}
+                onClick={() => {
+                  setSpot(false)
+                  setZones([])
+                  setBox(null)
+                }}
+              >
+                Everywhere
+              </button>
+              {room.zones.map((z) => (
+                <button
+                  key={z.id}
+                  className={`chip ${!spot && !box && zones.includes(z.id) ? 'on' : ''}`}
+                  style={{ borderColor: z.color ?? undefined }}
+                  onClick={() => {
+                    setSpot(false)
+                    setBox(null)
+                    setZones((zs) => (zs.includes(z.id) ? zs.filter((id) => id !== z.id) : [...zs, z.id]))
+                  }}
+                >
+                  {z.name}
+                </button>
+              ))}
+              {movers > 0 && (
+                <button className={`chip spot ${spot ? 'on' : ''}`} onClick={() => setSpot(!spot)}>
+                  ◎ Follow spot
+                </button>
+              )}
+            </div>
+            {spot ? (
+              <p className="hint center">Touch the plan and drag - the moving heads follow your finger.</p>
+            ) : (
+              <>
+                <div className="chips scroll small">
+                  {PARTS.map((p) => (
+                    <button
+                      key={p.name}
+                      className={`chip ${!box && (part ?? null) === p.id ? 'on' : ''}`}
+                      onClick={() => {
+                        setBox(null)
+                        setPart(p.id)
+                      }}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="where">
+                  <b>{describeArea(area, room)}</b>
+                  {layerPlan && <PlanNote used={layerPlan.used} skipped={layerPlan.skipped} />}
+                </div>
+                <div className="swatch-row">
+                  {SWATCHES.map(([name, hex]) => (
+                    <button key={hex} className="swatch" style={{ background: hex }} onClick={() => paint(hex)}>
+                      <span>{name}</span>
+                    </button>
+                  ))}
+                  <button className="swatch more" onClick={() => setPicking(true)}>
+                    <span>More…</span>
+                  </button>
+                  <button className="swatch off" onClick={() => paint('#000000', 'solid')}>
+                    <span>Off</span>
+                  </button>
+                </div>
+                <div className="chips scroll small">
+                  {PAINT_EFFECTS.map((fx) => (
+                    <button key={fx} className={`chip ${effect === fx ? 'on' : ''}`} onClick={() => changeEffect(fx)}>
+                      {EFFECTS.find((e) => e.id === fx)?.name}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {painted && (
+              <div className="buttons">
+                <button onClick={saveScratch}>Save as a look</button>
+                <button onClick={() => show({ id: '', name: 'Off', layers: [] })}>Clear</button>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
+      <h3>Looks</h3>
       <div className="looks">
         {looks.map((look) => {
           const on = frame?.look_id === look.id && !blackout
@@ -47,25 +261,23 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               key={look.id}
               className={`look ${on ? 'on' : ''}`}
               style={{ background: lookBackground(look) }}
-              onClick={() => go(look)}
+              onClick={() => api.go(look.id).catch((e) => say(e.message))}
             >
               <span className="look-name">{look.name}</span>
-              {look.effect !== 'solid' && (
-                <span className="look-effect">{EFFECTS.find((e) => e.id === look.effect)?.name}</span>
+              {look.layers.length === 1 && look.layers[0].effect !== 'solid' && (
+                <span className="look-effect">{EFFECTS.find((e) => e.id === look.layers[0].effect)?.name}</span>
               )}
+              {look.layers.length > 1 && <span className="look-effect">{look.layers.length} parts</span>}
             </button>
           )
         })}
-        <button className="look pick" onClick={() => setPicking(true)}>
-          <span className="look-name">Pick a colour</span>
-        </button>
       </div>
 
       <footer className="controls">
         <Slider
           tall
           label="Brightness"
-          value={shownMaster}
+          value={master ?? frame?.master ?? 1}
           onChange={(v) => {
             setMaster(v)
             sendMaster(v)
@@ -78,8 +290,48 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         </button>
       </footer>
 
-      {picking && <QuickColor onClose={() => setPicking(false)} />}
+      {picking && (
+        <Sheet title="Pick a colour" onClose={() => setPicking(false)}>
+          <PickAndPaint onPick={(hex) => paint(hex)} />
+        </Sheet>
+      )}
     </div>
+  )
+}
+
+function PickAndPaint({ onPick }: { onPick: (hex: string) => void }) {
+  const [color, setColor] = useState('#ffb46b')
+  const send = useMemo(() => throttle(onPick, 120), [onPick])
+  return (
+    <ColorPicker
+      value={color}
+      onChange={(hex) => {
+        setColor(hex)
+        send(hex)
+      }}
+    />
+  )
+}
+
+export function PlanNote({ used, skipped }: { used: PlanResult['layers'][0]['used']; skipped: PlanResult['layers'][0]['skipped'] }) {
+  const cant = skipped.filter((s) => s.why === 'colour' || s.why === 'reach')
+  return (
+    <span className="plan-note">
+      {used.length === 0 ? (
+        <span className="warn">No lights can do this here</span>
+      ) : (
+        <span>
+          {used.length} light{used.length > 1 ? 's' : ''}
+          {used.some((u) => u.note === 'aimed here') && ' (incl. moving heads)'}
+        </span>
+      )}
+      {cant.length > 0 && (
+        <span className="dim">
+          {' '}
+          · {cant.map((c) => c.name).join(', ')} can't {cant[0].why === 'reach' ? 'reach' : 'make that colour'}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -89,41 +341,4 @@ function Status() {
   if (!online) return <span className="status bad">● Not connected to the light box</span>
   if (!output?.connected) return <span className="status warn">● {output?.problem ?? 'No DMX interface'}</span>
   return <span className="status ok">● Lights connected</span>
-}
-
-/** Drag a colour and every light follows; keep it as a look if you like it. */
-function QuickColor({ onClose }: { onClose: () => void }) {
-  const { save, say } = useLights()
-  const [color, setColor] = useState('#ffb46b')
-  const send = useMemo(
-    () =>
-      throttle(
-        (hex: string) =>
-          api.tryLook({ id: '', name: 'Colour', colors: [hex], effect: 'solid', speed: 0.5, brightness: 1 }, 150),
-        60,
-      ),
-    [],
-  )
-  const keep = async () => {
-    const name = prompt('Name this look', 'My colour')
-    if (!name) return
-    const ok = await save((show) => {
-      show.looks.push({ id: newId(), name, colors: [color], effect: 'solid', speed: 0.5, brightness: 1 })
-    })
-    if (ok) say(`Saved "${name}"`)
-  }
-  return (
-    <Sheet title="Pick a colour" onClose={onClose}>
-      <ColorPicker
-        value={color}
-        onChange={(hex) => {
-          setColor(hex)
-          send(hex)
-        }}
-      />
-      <button className="wide" onClick={keep}>
-        Save as a look
-      </button>
-    </Sheet>
-  )
 }

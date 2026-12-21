@@ -165,3 +165,43 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (hex
     </div>
   )
 }
+
+/** A decimal number with − and + buttons: metres, degrees. */
+export function Num({
+  label,
+  value,
+  onChange,
+  step = 1,
+  min = -Infinity,
+  max = Infinity,
+  unit = '',
+}: {
+  label: string
+  value: number
+  onChange: (v: number) => void
+  step?: number
+  min?: number
+  max?: number
+  unit?: string
+}) {
+  const decimals = step < 1 ? 1 : 0
+  const set = (v: number) => onChange(Math.round(Math.min(max, Math.max(min, v)) / step) * step)
+  return (
+    <label className="num">
+      {label}
+      <div className="stepper">
+        <button onClick={() => set(value - step)}>−</button>
+        <input
+          inputMode="decimal"
+          key={value}
+          defaultValue={`${value.toFixed(decimals)}${unit}`}
+          onBlur={(e) => {
+            const n = parseFloat(e.target.value)
+            if (!isNaN(n)) set(n)
+          }}
+        />
+        <button onClick={() => set(value + step)}>+</button>
+      </div>
+    </label>
+  )
+}

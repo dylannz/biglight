@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { api, ApiError, Frame, Profile, Show, State } from './api'
+import { api, ApiError, Driver, Frame, Show, State } from './api'
 
 interface Ctx {
   state: State | null
@@ -10,7 +10,7 @@ interface Ctx {
   reload: () => Promise<void>
   toast: string | null
   say: (message: string) => void
-  profile: (id: string) => Profile | undefined
+  driver: (id: string) => Driver | undefined
 }
 
 const LightsContext = createContext<Ctx | null>(null)
@@ -52,7 +52,7 @@ export function LightsProvider({ children }: { children: ReactNode }) {
       change(show)
       try {
         const saved = await api.saveShow(show)
-        setState((s) => (s ? { ...s, show: saved.show, profiles: saved.profiles } : s))
+        setState((s) => (s ? { ...s, show: saved.show, drivers: saved.drivers } : s))
         return true
       } catch (e) {
         say(e instanceof Error ? e.message : String(e))
@@ -107,10 +107,10 @@ export function LightsProvider({ children }: { children: ReactNode }) {
     }
   }, [frame?.rev, state?.show.rev, reload]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const profile = useCallback((id: string) => state?.profiles.find((p) => p.id === id), [state])
+  const driver = useCallback((id: string) => state?.drivers.find((d) => d.id === id), [state])
 
   return (
-    <LightsContext.Provider value={{ state, frame, online, save, reload, toast, say, profile }}>
+    <LightsContext.Provider value={{ state, frame, online, save, reload, toast, say, driver }}>
       {children}
     </LightsContext.Provider>
   )

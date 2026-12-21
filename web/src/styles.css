@@ -697,3 +697,238 @@ h3 {
   z-index: 20;
   box-shadow: 0 10px 30px #0008;
 }
+
+/* ------------------------------------------------------------- plan */
+
+.plan {
+  display: block;
+  width: 100%;
+  margin: 6px auto 10px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.plan-room {
+  fill: #101018;
+  stroke: #33334a;
+  stroke-width: 0.05;
+}
+
+.plan-grid {
+  stroke: #ffffff0d;
+  stroke-width: 0.02;
+}
+
+.plan-highlight {
+  fill: #ffffff14;
+  stroke: #fff;
+  stroke-width: 0.06;
+  stroke-dasharray: 0.25 0.15;
+}
+
+.plan-mark line {
+  stroke: #ff5ad1;
+  stroke-width: 0.06;
+}
+
+.plan-mark text {
+  fill: #ff5ad1;
+}
+
+.plan-mark.on line {
+  stroke: #fff;
+  stroke-width: 0.1;
+}
+
+.plan-mark.on text {
+  fill: #fff;
+  font-weight: 700;
+}
+
+.plan-spot {
+  fill: none;
+  stroke: #ffffff33;
+  stroke-width: 0.03;
+  stroke-dasharray: 0.1 0.1;
+}
+
+.plan-mover {
+  fill: #2a2a3a;
+  stroke: #fff;
+  stroke-width: 0.04;
+}
+
+.plan-label {
+  fill: var(--dim);
+}
+
+/* ------------------------------------------------------- painting */
+
+.chips.scroll {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  margin: 6px 0;
+  scrollbar-width: none;
+}
+
+.chips.scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.chip {
+  flex: none;
+  padding: 9px 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chip.on {
+  background: var(--text);
+  color: #000;
+  border-color: var(--text) !important;
+  font-weight: 650;
+}
+
+.chips.small .chip {
+  padding: 6px 12px;
+  font-size: 15px;
+}
+
+.chip.spot.on {
+  background: var(--accent);
+  border-color: var(--accent) !important;
+}
+
+.where {
+  margin: 6px 2px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+
+.plan-note {
+  font-size: 14px;
+  color: var(--dim);
+}
+
+.dim {
+  color: var(--dim);
+}
+
+.center {
+  text-align: center;
+}
+
+.swatch-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+  scrollbar-width: none;
+}
+
+.swatch-row::-webkit-scrollbar {
+  display: none;
+}
+
+.swatch-row .swatch {
+  flex: none;
+  width: 62px;
+}
+
+.swatch.more {
+  background: conic-gradient(#f33, #fb0, #3f6, #3cf, #73f, #f3c, #f33);
+}
+
+.swatch.more span,
+.swatch.off span {
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+}
+
+.swatch.off {
+  background: #000;
+  border: 2px solid #444;
+}
+
+.paint {
+  margin-bottom: 8px;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 4px 14px 14px;
+  margin: 10px 0;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.num .stepper {
+  grid-template-columns: 44px 1fr 44px;
+}
+
+.num .stepper input {
+  font-size: 18px;
+}
+
+.layer-closed {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 10px;
+}
+
+.swatches-inline {
+  display: flex;
+  gap: 3px;
+}
+
+.swatches-inline .dot {
+  width: 16px;
+  height: 16px;
+}
+
+/* ------------------------------------------------------- aiming */
+
+.joypad {
+  height: 190px;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle, #ffffff22 0 8px, transparent 9px),
+    repeating-linear-gradient(0deg, #ffffff08 0 1px, transparent 1px 24px),
+    repeating-linear-gradient(90deg, #ffffff08 0 1px, transparent 1px 24px),
+    var(--panel-2);
+  border: 1px solid var(--line);
+  touch-action: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 10px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0;
+}
+
+.nudges {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+}
+
+.nudges button {
+  font-size: 20px;
+  padding: 10px 0;
+}
+
+.nudges button.on {
+  background: var(--text);
+  color: #000;
+}
