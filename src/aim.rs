@@ -15,8 +15,10 @@
 //! The light's pan/tilt is turned into a direction with the usual spherical
 //! convention, tilt measured from straight out of the base (the middle of
 //! the tilt range). Pan direction and zero don't matter - a pan that runs the
-//! other way just shows up as a mirrored R - but the pan and tilt *ranges* in
-//! the driver must be right.
+//! other way just shows up as a mirrored R. The pan and tilt *ranges* do
+//! matter, and makers' figures are often wrong or missing, so with five or
+//! more marks we also work out how far off the driver's ranges are (the
+//! scale that makes the marks agree best) and correct for it.
 
 use nalgebra::{Matrix3, SMatrix, SymmetricEigen, Vector3};
 use serde::{Deserialize, Serialize};
@@ -43,6 +45,17 @@ pub struct Pose {
     pub pos: [f64; 3],
     /// Worst disagreement between the fit and the samples, in degrees.
     pub error_deg: f64,
+    /// Real degrees per driver degree, for pan and tilt: 1 when the driver's
+    /// ranges are right. Pan/tilt going in and out of a pose are in driver
+    /// degrees (what the DMX value means to the driver); this corrects them.
+    #[serde(default = "one")]
+    pub pan_scale: f64,
+    #[serde(default = "one")]
+    pub tilt_scale: f64,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 /// The beam direction, in the light's own frame, for a pan and tilt.
@@ -51,7 +64,86 @@ pub fn direction(pan_deg: f64, tilt_deg: f64) -> Vector3<f64> {
     Vector3::new(t.sin() * p.cos(), t.sin() * p.sin(), t.cos())
 }
 
+/// Work out where a light hangs from its marks. With five or more marks the
+/// pan and tilt ranges are checked too: if scaling them makes the marks agree
+/// clearly better, the scaled fit is used.
 pub fn solve(samples: &[Sample]) -> Result<Pose, String> {
+    let plain = solve_scaled(samples, 1.0, 1.0)?;
+    // Hand-aimed marks are good to about half a degree; below a degree off,
+    // the driver's ranges are as right as the marks can tell.
+    if samples.len() < 5 || plain.rms < 1.0 {
+        return Ok(plain.pose);
+    }
+    let cost = |v: [f64; 2]| {
+        let (sp, st) = (v[0].exp(), v[1].exp());
+        if !(0.4..=2.5).contains(&sp) || !(0.4..=2.5).contains(&st) {
+            return f64::INFINITY;
+        }
+        solve_scaled(samples, sp, st).map(|f| f.rms).unwrap_or(f64::INFINITY)
+    };
+    // Start from a few guesses: the search surface can have shallow dips.
+    let mut best = ([0.0, 0.0], plain.rms);
+    for start in [[0.0, 0.0], [0.25, 0.0], [-0.25, 0.0], [0.0, 0.25], [0.0, -0.25]] {
+        let found = nelder_mead(&cost, start, 0.1);
+        if found.1 < best.1 {
+            best = found;
+        }
+    }
+    // Only trust a rescale that explains the marks much better.
+    if best.1 < plain.rms * 0.5 {
+        Ok(solve_scaled(samples, best.0[0].exp(), best.0[1].exp())?.pose)
+    } else {
+        Ok(plain.pose)
+    }
+}
+
+/// Minimise `f` over two numbers by the Nelder-Mead simplex method.
+fn nelder_mead(f: &dyn Fn([f64; 2]) -> f64, start: [f64; 2], step: f64) -> ([f64; 2], f64) {
+    let mut pts = [start, [start[0] + step, start[1]], [start[0], start[1] + step]];
+    let mut vals = pts.map(f);
+    for _ in 0..200 {
+        let mut idx = [0, 1, 2];
+        idx.sort_by(|&a, &b| vals[a].total_cmp(&vals[b]));
+        let (b, m, w) = (idx[0], idx[1], idx[2]);
+        if (vals[w] - vals[b]).abs() < 1e-7 && (pts[w][0] - pts[b][0]).abs() < 1e-5 {
+            break;
+        }
+        let c = [(pts[b][0] + pts[m][0]) / 2.0, (pts[b][1] + pts[m][1]) / 2.0];
+        let at = |k: f64| [c[0] + k * (pts[w][0] - c[0]), c[1] + k * (pts[w][1] - c[1])];
+        let r = at(-1.0);
+        let fr = f(r);
+        if fr < vals[b] {
+            let e = at(-2.0);
+            let fe = f(e);
+            (pts[w], vals[w]) = if fe < fr { (e, fe) } else { (r, fr) };
+        } else if fr < vals[m] {
+            (pts[w], vals[w]) = (r, fr);
+        } else {
+            let k = at(0.5);
+            let fk = f(k);
+            if fk < vals[w] {
+                (pts[w], vals[w]) = (k, fk);
+            } else {
+                for i in [m, w] {
+                    pts[i] = [(pts[i][0] + pts[b][0]) / 2.0, (pts[i][1] + pts[b][1]) / 2.0];
+                    vals[i] = f(pts[i]);
+                }
+            }
+        }
+    }
+    let i = (0..3).min_by(|&a, &b| vals[a].total_cmp(&vals[b])).unwrap();
+    (pts[i], vals[i])
+}
+
+struct Fit {
+    pose: Pose,
+    rms: f64,
+}
+
+fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, String> {
+    let samples: Vec<Sample> =
+        raw.iter().map(|s| Sample { pan: s.pan * pan_scale, tilt: s.tilt * tilt_scale, ..*s }).collect();
+    let samples = &samples[..];
     if samples.len() < 4 {
         return Err(format!("Need at least 4 marks, have {}", samples.len()));
     }
@@ -128,16 +220,18 @@ pub fn solve(samples: &[Sample]) -> Result<Pose, String> {
         return Err("Could not make sense of those positions - check each mark was hit".into());
     };
 
-    let mut pose = Pose { rot: to_rows(&rot), pos: [pos.x, pos.y, pos.z + z0], error_deg: 0.0 };
-    pose.error_deg = samples
+    let mut pose = Pose { rot: to_rows(&rot), pos: [pos.x, pos.y, pos.z + z0], error_deg: 0.0, pan_scale, tilt_scale };
+    let errs: Vec<f64> = samples
         .iter()
         .map(|s| {
             let want = pose.local(Vector3::new(s.x, s.y, z0));
             let got = direction(s.pan, s.tilt);
             want.angle(&got).to_degrees()
         })
-        .fold(0.0, f64::max);
-    Ok(pose)
+        .collect();
+    pose.error_deg = errs.iter().copied().fold(0.0, f64::max);
+    let rms = (errs.iter().map(|e| e * e).sum::<f64>() / errs.len() as f64).sqrt();
+    Ok(Fit { pose, rms })
 }
 
 fn to_rows(m: &Matrix3<f64>) -> [[f64; 3]; 3] {
@@ -161,12 +255,15 @@ impl Pose {
     /// outside what the light's pan and tilt can reach.
     pub fn aim(&self, x: f64, y: f64, z: f64, near: (f64, f64), pan_range: f64, tilt_range: f64) -> Option<(f64, f64)> {
         let d = self.local(Vector3::new(x, y, z));
-        let tilt = d.z.clamp(-1.0, 1.0).acos().to_degrees();
-        let pan = d.y.atan2(d.x).to_degrees();
+        // Work in driver degrees: that is what the DMX limits are in.
+        let (ps, ts) = (self.pan_scale, self.tilt_scale);
+        let tilt = d.z.clamp(-1.0, 1.0).acos().to_degrees() / ts;
+        let pan = d.y.atan2(d.x).to_degrees() / ps;
+        let (turn, flip) = (360.0 / ps, 180.0 / ps);
         let (half_pan, half_tilt) = (pan_range / 2.0 + 1e-6, tilt_range / 2.0 + 1e-6);
         let mut best = (f64::INFINITY, (0.0, 0.0), false);
         for k in -2..=2 {
-            for (p, t) in [(pan + 360.0 * k as f64, tilt), (pan + 180.0 + 360.0 * k as f64, -tilt)] {
+            for (p, t) in [(pan + turn * k as f64, tilt), (pan + flip + turn * k as f64, -tilt)] {
                 let outside = (p.abs() - half_pan).max(0.0) + (t.abs() - half_tilt).max(0.0);
                 let cost = outside * 1e6 + (p - near.0).powi(2) + (t - near.1).powi(2);
                 if cost < best.0 {
@@ -179,7 +276,7 @@ impl Pose {
 
     /// Where the beam crosses height `z` at this pan and tilt, if it does.
     pub fn floor_hit(&self, pan: f64, tilt: f64, z: f64) -> Option<(f64, f64)> {
-        let world = self.rot().transpose() * direction(pan, tilt);
+        let world = self.rot().transpose() * direction(pan * self.pan_scale, tilt * self.tilt_scale);
         if world.z > -1e-6 {
             return None;
         }
@@ -295,6 +392,33 @@ mod tests {
         let mut mixed = samples.clone();
         mixed[0].z = 0.0;
         assert!(solve(&mixed).is_err());
+    }
+
+    #[test]
+    fn works_out_wrong_pan_and_tilt_ranges() {
+        // The driver says 540/270 but the light really does 630/200: the
+        // DMX value for a real angle reads as a different driver angle.
+        let rig = Rig::new(false);
+        let (sp, st) = (630.0 / 540.0, 200.0 / 270.0);
+        let marks = [(1.0, 1.0), (7.0, 1.0), (7.0, 4.0), (1.0, 4.0), (4.0, 2.5), (2.5, 3.0)];
+        let samples: Vec<Sample> = marks
+            .iter()
+            .map(|&(x, y)| {
+                let (pan, tilt) = rig.pan_tilt(x, y);
+                Sample { x, y, z: 0.0, pan: pan / sp, tilt: tilt / st }
+            })
+            .collect();
+        let pose = solve(&samples).unwrap();
+        assert!((pose.pan_scale - sp).abs() < 0.02 && (pose.tilt_scale - st).abs() < 0.02, "{pose:?}");
+        assert!(pose.error_deg < 0.2, "{}", pose.error_deg);
+        assert!((pose.pos[2] - 5.0).abs() < 0.1, "{:?}", pose.pos);
+        let (pan, tilt) = pose.aim(5.0, 3.5, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
+        let (hx, hy) = pose.floor_hit(pan, tilt, 0.0).unwrap();
+        assert!((hx - 5.0).abs() < 0.05 && (hy - 3.5).abs() < 0.05, "{hx},{hy}");
+        // and the same marks with right ranges are left alone
+        let right: Vec<Sample> = samples.iter().map(|s| Sample { pan: s.pan * sp, tilt: s.tilt * st, ..*s }).collect();
+        let pose = solve(&right).unwrap();
+        assert_eq!((pose.pan_scale, pose.tilt_scale), (1.0, 1.0));
     }
 
     #[test]

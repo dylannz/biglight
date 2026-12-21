@@ -1,0 +1,100 @@
+{
+  "id": "beamz-panther-40-11",
+  "name": "BeamZ Panther 40, 11 ch",
+  "manufacturer": "BeamZ",
+  "hint": "LED spot moving head. On the light: MODE > DMX > CHS = 11Ch, Addr = start address. Pan/tilt ranges are worked out when you aim it.",
+  "pan_range": 540,
+  "tilt_range": 270,
+  "channels": [
+    {
+      "cap": "pan"
+    },
+    {
+      "cap": "tilt"
+    },
+    {
+      "cap": "pan_fine"
+    },
+    {
+      "cap": "tilt_fine"
+    },
+    {
+      "cap": "speed",
+      "value": 255,
+      "label": "Pan/tilt speed (255 = fastest)"
+    },
+    {
+      "cap": "color_wheel",
+      "slots": [
+        {
+          "value": 5,
+          "name": "White",
+          "color": "#ffffff"
+        },
+        {
+          "value": 16,
+          "name": "Red",
+          "color": "#ff0000"
+        },
+        {
+          "value": 27,
+          "name": "Orange",
+          "color": "#ff7000"
+        },
+        {
+          "value": 38,
+          "name": "Yellow",
+          "color": "#ffe000"
+        },
+        {
+          "value": 49,
+          "name": "Green",
+          "color": "#00ff00"
+        },
+        {
+          "value": 60,
+          "name": "Blue",
+          "color": "#0030ff"
+        },
+        {
+          "value": 71,
+          "name": "Cyan",
+          "color": "#00e0ff"
+        },
+        {
+          "value": 82,
+          "name": "Purple",
+          "color": "#a020ff"
+        }
+      ]
+    },
+    {
+      "cap": "gobo",
+      "slots": [
+        {
+          "value": 0,
+          "name": "Open"
+        }
+      ]
+    },
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "shutter",
+      "open": 0,
+      "closed": 0,
+      "label": "Strobe (0 = no strobe)"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Programs (off)"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Program speed"
+    }
+  ]
+}
