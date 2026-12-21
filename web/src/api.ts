@@ -49,7 +49,38 @@ export interface DriverDef {
   tilt_range?: number
   color?: string
   channels: ChannelDef[]
+  /** How to set the light up by hand; see setupSteps. */
+  setup?: string[]
   builtin: boolean
+}
+
+/** DIP switches for an address: the ones to turn ON (switch n is worth 2^(n-1)). */
+export function dipSwitches(address: number) {
+  return Array.from({ length: 9 }, (_, i) => i + 1).filter((n) => address & (1 << (n - 1)))
+}
+
+/** Step-by-step: how to set this light, by hand, to this address. Lights
+ * without their own instructions get general ones that suit most. */
+export function setupSteps(d: DriverDef | undefined, address: number | null) {
+  const channels = d?.channels.length ?? 1
+  const fill = (s: string) =>
+    s
+      .split('{address3}').join(address === null ? 'its address' : pad3(address))
+      .split('{address}').join(address === null ? 'its address' : String(address))
+      .split('{channels}').join(String(channels))
+  if (d?.setup?.length) return d.setup.map(fill)
+  const steps = [
+    'Find the buttons on the light (usually MODE or MENU, UP, DOWN and ENTER) and press MODE/MENU until you see an address, like A001 or d001.',
+    'Press ENTER, then UP or DOWN until it shows {address3}, then ENTER.',
+  ]
+  if (channels > 1)
+    steps.push('If the menu has a channel mode (shown like 7CH), set it to {channels}CH.')
+  steps.push(
+    address === null
+      ? 'If it has DIP switches instead of a display, the address sheet says which to turn on.'
+      : `If it has DIP switches instead of a display: turn ON switch ${dipSwitches(address).join(', ')} and all the others OFF.`,
+  )
+  return steps.map(fill)
 }
 
 export interface Driver extends DriverDef {

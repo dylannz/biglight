@@ -2,7 +2,7 @@
   "id": "chauvet-slimpar-56-3",
   "name": "Chauvet SlimPAR 56, 3 ch",
   "manufacturer": "Chauvet",
-  "hint": "RGB par. On the light: MENU until 3-CH shows, ENTER, set d 1-510.",
+  "hint": "RGB par, no dimmer. Set to 3-CH mode.",
   "channels": [
     {
       "cap": "red"
@@ -13,5 +13,11 @@
     {
       "cap": "blue"
     }
+  ],
+  "setup": [
+    "Press MENU repeatedly until 3-CH shows on the display.",
+    "Press ENTER.",
+    "Press UP or DOWN until the number reads {address}.",
+    "Press ENTER."
   ]
 }

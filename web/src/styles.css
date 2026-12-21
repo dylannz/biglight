@@ -1019,3 +1019,35 @@ table.patch tr.bad td {
   font-weight: 500;
   font-size: 0.85em;
 }
+.howto {
+  margin: 8px 0;
+  padding-left: 22px;
+  line-height: 1.45;
+}
+.howto li {
+  margin: 4px 0;
+}
+.howto-box {
+  margin: 8px 0 4px;
+}
+.howto-box summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding: 6px 0;
+}
+.card.patch {
+  margin: 10px 0;
+}
+.card.patch.bad {
+  border-color: var(--bad);
+}
+.patch-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.patch-addr {
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

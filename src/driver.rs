@@ -113,6 +113,10 @@ pub struct DriverDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     pub channels: Vec<ChannelDef>,
+    /// How to set the light up by hand, one step per line. `{address}`,
+    /// `{address3}` (zero-padded) and `{channels}` are filled in per light.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup: Vec<String>,
     /// Shipped with biglight (read-only), rather than made in the app.
     #[serde(default)]
     pub builtin: bool,

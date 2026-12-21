@@ -2,7 +2,7 @@
   "id": "chauvet-4bar-lt-quadbt-6",
   "name": "Chauvet 4BAR LT QuadBT, 6 ch",
   "manufacturer": "Chauvet",
-  "hint": "Bar of 4 RGBA heads, all together. On the light: MENU until 6Ch shows, ENTER, set the address.",
+  "hint": "Bar of 4 RGBA heads, all together. Set to 6Ch mode.",
   "channels": [
     {
       "cap": "red"
@@ -25,5 +25,11 @@
       "closed": 0,
       "label": "Strobe (0 = none)"
     }
+  ],
+  "setup": [
+    "Press MENU repeatedly until 6Ch shows on the display.",
+    "Press ENTER.",
+    "Press UP or DOWN until the number reads {address}.",
+    "Press ENTER."
   ]
 }

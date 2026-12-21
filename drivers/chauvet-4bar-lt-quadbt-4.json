@@ -2,7 +2,7 @@
   "id": "chauvet-4bar-lt-quadbt-4",
   "name": "Chauvet 4BAR LT QuadBT, 4 ch",
   "manufacturer": "Chauvet",
-  "hint": "Bar of 4 RGBA heads, all together. On the light: MENU until 4Ch shows, ENTER, set the address.",
+  "hint": "Bar of 4 RGBA heads, all together, no dimmer. Set to 4Ch mode.",
   "channels": [
     {
       "cap": "red"
@@ -16,5 +16,11 @@
     {
       "cap": "amber"
     }
+  ],
+  "setup": [
+    "Press MENU repeatedly until 4Ch shows on the display.",
+    "Press ENTER.",
+    "Press UP or DOWN until the number reads {address}.",
+    "Press ENTER."
   ]
 }

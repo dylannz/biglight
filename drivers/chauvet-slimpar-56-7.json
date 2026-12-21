@@ -2,7 +2,7 @@
   "id": "chauvet-slimpar-56-7",
   "name": "Chauvet SlimPAR 56, 7 ch",
   "manufacturer": "Chauvet",
-  "hint": "RGB par. On the light: MENU until 7-CH shows, ENTER, set d 1-506.",
+  "hint": "RGB par with a dimmer. Set to 7-CH mode.",
   "channels": [
     {
       "cap": "red"
@@ -32,5 +32,11 @@
     {
       "cap": "dimmer"
     }
+  ],
+  "setup": [
+    "Press MENU repeatedly until 7-CH shows on the display.",
+    "Press ENTER.",
+    "Press UP or DOWN until the number reads {address}.",
+    "Press ENTER."
   ]
 }

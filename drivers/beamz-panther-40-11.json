@@ -2,7 +2,7 @@
   "id": "beamz-panther-40-11",
   "name": "BeamZ Panther 40, 11 ch",
   "manufacturer": "BeamZ",
-  "hint": "LED spot moving head. On the light's menu: DMX > CHS = 11Ch.",
+  "hint": "LED spot moving head. Set to 11CH mode.",
   "pan_range": 540,
   "tilt_range": 270,
   "channels": [
@@ -96,5 +96,12 @@
       "value": 0,
       "label": "Program speed"
     }
+  ],
+  "setup": [
+    "Press MODE until the display shows Addr (or an A followed by a number), then press ENTER.",
+    "Press UP or DOWN until it shows A{address3}, then press ENTER.",
+    "Press MODE until you reach the channel mode (shown as CHS or CHnd), then press ENTER.",
+    "Press UP or DOWN until it shows 11CH, then press ENTER.",
+    "If your menu names differ, the menu map in the light's manual lists them."
   ]
 }

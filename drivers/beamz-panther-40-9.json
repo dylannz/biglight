@@ -2,7 +2,7 @@
   "id": "beamz-panther-40-9",
   "name": "BeamZ Panther 40, 9 ch",
   "manufacturer": "BeamZ",
-  "hint": "LED spot moving head. On the light's menu: DMX > CHS = 9Ch.",
+  "hint": "LED spot moving head. Set to 9CH mode.",
   "pan_range": 540,
   "tilt_range": 270,
   "channels": [
@@ -86,5 +86,12 @@
       "closed": 0,
       "label": "Strobe (0 = no strobe)"
     }
+  ],
+  "setup": [
+    "Press MODE until the display shows Addr (or an A followed by a number), then press ENTER.",
+    "Press UP or DOWN until it shows A{address3}, then press ENTER.",
+    "Press MODE until you reach the channel mode (shown as CHS or CHnd), then press ENTER.",
+    "Press UP or DOWN until it shows 9CH, then press ENTER.",
+    "If your menu names differ, the menu map in the light's manual lists them."
   ]
 }

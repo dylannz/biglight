@@ -22,6 +22,7 @@ import {
   nextFreeAddress,
   pad3,
   PARTS,
+  setupSteps,
   Place,
   Plan as PlanResult,
   Pose,
@@ -164,6 +165,17 @@ function LightsTab() {
   )
 }
 
+/** Numbered steps for setting a light up by hand. */
+function HowToSet({ d, address }: { d: DriverDef | undefined; address: number | null }) {
+  return (
+    <ol className="howto">
+      {setupSteps(d, address).map((step, i) => (
+        <li key={i}>{step}</li>
+      ))}
+    </ol>
+  )
+}
+
 /** What to set on each light, for walking the rig with a phone. */
 function AddressSheet({ onClose }: { onClose: () => void }) {
   const { state, save, driver } = useLights()
@@ -187,42 +199,23 @@ function AddressSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="Address sheet" onClose={onClose}>
       <p className="lead">
-        Set each light to its start address, and the channel mode shown. Order doesn't matter on the cable.
+        How to set each light, with its address filled in. The order on the DMX cable doesn't matter.
       </p>
-      <table className="patch">
-        <thead>
-          <tr>
-            <th>Light</th>
-            <th>Address</th>
-            <th>Set on the light</th>
-          </tr>
-        </thead>
-        <tbody>
-          {state.show.fixtures.map((f) => {
-            const d = driver(f.driver)
-            return (
-              <tr key={f.id} className={clashes.has(f.id) ? 'bad' : ''}>
-                <td>
-                  <b>{f.name}</b>
-                  <br />
-                  <small>{d?.name}</small>
-                </td>
-                <td>
-                  <b>{pad3(f.address)}</b>
-                  <br />
-                  <small>{channelSpan(f, state.drivers)}</small>
-                </td>
-                <td>
-                  <small>
-                    Start address {f.address}, {d?.channels.length ?? '?'}-channel mode
-                    {d?.hint ? `. ${d.hint}` : ''}
-                  </small>
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+      {state.show.fixtures.map((f) => {
+        const d = driver(f.driver)
+        return (
+          <div key={f.id} className={clashes.has(f.id) ? 'card patch bad' : 'card patch'}>
+            <div className="patch-head">
+              <b>{f.name}</b>
+              <span className="patch-addr">{pad3(f.address)}</span>
+            </div>
+            <small>
+              {d?.name} · channels {channelSpan(f, state.drivers)}
+            </small>
+            <HowToSet d={d} address={f.address} />
+          </div>
+        )
+      })}
       <div className="button-row">
         <button onClick={() => window.print()}>Print</button>
         <button onClick={tidy}>Space out all addresses</button>
@@ -265,6 +258,7 @@ function LightCheck({ onClose }: { onClose: () => void }) {
                     ? `Nothing lit. Check the light is on and set to address ${pad3(x.address)} in ${driver(x.driver)?.channels.length}-channel mode, and that the DMX cable reaches it - if the lights after it in the chain are dark too, the cable or the light before it is the problem.`
                     : `A different light lit. Two lights are probably set to the same address: check what ${x.name} is set to, and the light that lit.`}
                 </p>
+                <HowToSet d={driver(x.driver)} address={x.address} />
               </div>
             ))}
           </>
@@ -528,21 +522,23 @@ function AddLights({ onClose }: { onClose: () => void }) {
       )}
       {step === 'addresses' && (
         <>
-          <p className="lead">
-            Set the DMX address on the back of each light (often shown as <b>A001</b> or <b>d001</b>). Tap Flash to check
-            each one. Then tap each light in the list to put it on the room plan.
-          </p>
+          <p className="lead">Now set up each light by hand, using the buttons on its back:</p>
+          <HowToSet d={kind ?? undefined} address={added.length === 1 ? (state.show.fixtures.find((f) => f.id === added[0])?.address ?? null) : null} />
+          {added.length > 1 && <p>Each light's address:</p>}
           {state.show.fixtures
             .filter((f) => added.includes(f.id))
             .map((f) => (
               <div key={f.id} className="row">
                 <div className="row-main">
                   <b>{f.name}</b>
-                  <span>Set it to {pad3(f.address)}</span>
+                  <span>
+                    Address <b>{pad3(f.address)}</b>
+                  </span>
                 </div>
                 <FlashButton id={f.id} />
               </div>
             ))}
+          <p className="hint">Tap Flash: the right light should flash. Then tap each light in the list to put it on the room plan.</p>
           <button className="wide primary" onClick={onClose}>
             All done
           </button>
@@ -779,6 +775,10 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
         Address
         <Stepper value={f.address} onChange={(address) => setF({ ...f, address })} format={pad3} />
       </label>
+      <details className="howto-box">
+        <summary>How to set this on the light</summary>
+        <HowToSet d={d} address={f.address} />
+      </details>
 
       {d?.caps.moves ? (
         <>

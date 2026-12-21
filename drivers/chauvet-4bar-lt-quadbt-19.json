@@ -2,7 +2,7 @@
   "id": "chauvet-4bar-lt-quadbt-19",
   "name": "Chauvet 4BAR LT QuadBT, 19 ch (each head)",
   "manufacturer": "Chauvet",
-  "hint": "Bar of 4 RGBA heads, each its own light. On the light: MENU until 19Ch shows, ENTER, set the address.",
+  "hint": "Bar of 4 RGBA heads, each its own light. Set to 19Ch mode.",
   "channels": [
     {
       "cap": "fixed",
@@ -82,5 +82,11 @@
       "cap": "amber",
       "head": 4
     }
+  ],
+  "setup": [
+    "Press MENU repeatedly until 19Ch shows on the display.",
+    "Press ENTER.",
+    "Press UP or DOWN until the number reads {address}.",
+    "Press ENTER."
   ]
 }
