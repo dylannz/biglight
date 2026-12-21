@@ -186,9 +186,10 @@ fn render_loop(app: Arc<App>) {
             (show.fixtures.clone(), show.room.clone(), show.rev, show.settings.dmx_port.clone())
         };
         let registry = app.registry.lock().clone();
+        let units = engine::expand(&fixtures, &registry);
         let frame_json = {
             let mut live = app.live.lock();
-            live.render(&fixtures, &registry, &room, t, dt, &mut universe);
+            live.render(&units, &registry, &room, t, dt, &mut universe);
             frame_no.is_multiple_of(3).then(|| {
                 serde_json::json!({
                     "rev": rev,
@@ -196,10 +197,7 @@ fn render_loop(app: Arc<App>) {
                     "look_name": live.look.name,
                     "master": live.master,
                     "blackout": live.blackout,
-                    "lights": live.shown.iter().map(|s| serde_json::json!({
-                        "c": s.color.hex(),
-                        "at": s.at.map(|(x, y)| [(x as f64 * 100.0).round() / 100.0, (y as f64 * 100.0).round() / 100.0]),
-                    })).collect::<Vec<_>>(),
+                    "lights": engine::frame_lights(&fixtures, &units, &live.shown),
                 })
             })
         };

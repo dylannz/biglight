@@ -224,6 +224,9 @@ pub struct Fixture {
     /// For moving heads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aim: Option<AimCalibration>,
+    /// For a light with several heads: where each head's light lands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heads: Vec<Option<Place>>,
 }
 
 impl Fixture {
@@ -487,6 +490,7 @@ impl Show {
         for f in &mut show.fixtures {
             f.place = None;
             f.aim = None;
+            f.heads.clear();
         }
         show
     }
@@ -688,6 +692,7 @@ mod tests {
             calibration: Calibration::default(),
             place: Some(Place { x: 1.0, y: 1.0, r: 1.0 }),
             aim: None,
+            heads: vec![],
         });
         let festival = home.for_new_venue("Festival / main stage");
         assert_eq!(festival.fixtures[0].address, 1);
@@ -721,6 +726,7 @@ mod tests {
             calibration: Calibration::default(),
             place: None,
             aim: None,
+            heads: vec![],
         });
         assert!(show.validate(&Registry::new(&[])).is_err());
     }

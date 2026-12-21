@@ -158,6 +158,29 @@ export function Plan({
             </g>
           )
         }
+        if (live?.heads || (f.heads?.length ?? 0) > 0) {
+          const n = Math.max(live?.heads?.length ?? 0, f.heads?.length ?? 0)
+          return (
+            <g key={f.id}>
+              {Array.from({ length: n }, (_, h) => {
+                const p = f.heads?.[h] ?? f.place
+                if (!p) return null
+                const c = live?.heads?.[h]?.c ?? '#000000'
+                const off = c === '#000000'
+                return (
+                  <g key={h}>
+                    {!off && <circle cx={p.x} cy={p.y} r={p.r * 1.3} fill={c} mask="url(#glowmask)" />}
+                    <circle cx={p.x} cy={p.y} r={p.r} className="plan-spot" />
+                    <circle cx={p.x} cy={p.y} r={0.12} fill={off ? '#444' : c} />
+                    <text x={p.x + 0.18} y={p.y - 0.15} fontSize={fs * 0.6} className="plan-label">
+                      {h + 1}
+                    </text>
+                  </g>
+                )
+              })}
+            </g>
+          )
+        }
         if (!f.place) return null
         const { x, y, r } = f.place
         return (

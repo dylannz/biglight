@@ -5,6 +5,7 @@ import {
   ApiError,
   Calibration,
   channelSpan,
+  headCount,
   Cap,
   CAPS,
   ChannelDef,
@@ -21,6 +22,7 @@ import {
   nextFreeAddress,
   pad3,
   PARTS,
+  Place,
   Plan as PlanResult,
   Pose,
   Room,
@@ -418,10 +420,24 @@ function AddLights({ onClose }: { onClose: () => void }) {
   const [added, setAdded] = useState<string[]>([])
   if (!state) return null
   const width = kind?.channels.length ?? 1
+  // Named models first; within a model, the mode with the most channels
+  // first (it gives the most control) and marked as the one to pick.
+  const model = (d: Driver) => d.name.replace(/, \d+ ch.*$/, '')
+  const best = new Map<string, number>()
+  for (const d of state.drivers) best.set(model(d), Math.max(best.get(model(d)) ?? 0, d.channels.length))
+  const recommended = (d: Driver) =>
+    !!d.manufacturer && state.drivers.filter((x) => model(x) === model(d)).length > 1 && best.get(model(d)) === d.channels.length
+  const order = (list: Driver[]) =>
+    [...list].sort(
+      (a, b) =>
+        Number(!a.manufacturer) - Number(!b.manufacturer) ||
+        model(a).localeCompare(model(b)) ||
+        b.channels.length - a.channels.length,
+    )
   const groups: [string, Driver[]][] = [
     ['Yours', state.drivers.filter((d) => !d.builtin)],
-    ['Moving heads', state.drivers.filter((d) => d.builtin && d.caps.moves)],
-    ['Colour and white lights', state.drivers.filter((d) => d.builtin && !d.caps.moves)],
+    ['Moving heads', order(state.drivers.filter((d) => d.builtin && d.caps.moves))],
+    ['Colour and white lights', order(state.drivers.filter((d) => d.builtin && !d.caps.moves))],
   ]
 
   const choose = (d: DriverDef) => {
@@ -465,7 +481,10 @@ function AddLights({ onClose }: { onClose: () => void }) {
                   <h3>{title}</h3>
                   {list.map((d) => (
                     <button key={d.id} className="choice" onClick={() => choose(d)}>
-                      <b>{d.name}</b>
+                      <b>
+                        {d.name}
+                        {recommended(d) && <em className="best"> ★ recommended</em>}
+                      </b>
                       <span>{d.hint ?? d.channels.map((c) => c.label ?? c.cap).join(' · ')}</span>
                     </button>
                   ))}
@@ -709,8 +728,20 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const original = state?.show.fixtures.find((f) => f.id === id)
   const [f, setF] = useState<Fixture | undefined>(original)
   const [sub, setSub] = useState<'colour' | 'aim' | null>(null)
+  /** For a light with heads: which one the next tap places (0 = all). */
+  const [head, setHead] = useState(0)
   if (!state || !f) return null
   const d = driver(f.driver)
+  const heads = headCount(d)
+  const spot = head > 0 ? (f.heads?.[head - 1] ?? f.place) : f.place
+  const setSpot = (p: Place) => {
+    if (head === 0) setF({ ...f, place: p, heads: [] })
+    else {
+      const list = Array.from({ length: heads }, (_, i) => f.heads?.[i] ?? null)
+      list[head - 1] = p
+      setF({ ...f, place: f.place ?? p, heads: list })
+    }
+  }
   const room = state.show.room
   const index = state.show.fixtures.findIndex((x) => x.id === id)
 
@@ -722,7 +753,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
     if (await save((s) => (s.fixtures = s.fixtures.filter((x) => x.id !== id)))) onClose()
   }
   const place = (kind: PointerKind, x: number, y: number) => {
-    if (kind === 'up' || kind === 'down' || kind === 'move') setF({ ...f, place: { x, y, r: f.place?.r ?? 1 } })
+    if (kind === 'up' || kind === 'down' || kind === 'move') setSpot({ x, y, r: spot?.r ?? 1 })
   }
 
   if (sub === 'colour') return <MatchColour id={id} onClose={() => setSub(null)} />
@@ -764,7 +795,20 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
       ) : (
         <>
           <h3>Where does its light land?</h3>
-          <p className="hint">Tap the plan where this light shines. Flash it if you're not sure which one it is.</p>
+          <p className="hint">
+            {heads > 0
+              ? `Its ${heads} heads can each light a different spot. Tap the plan where the whole light shines, or pick a head and tap where that head shines.`
+              : "Tap the plan where this light shines. Flash it if you're not sure which one it is."}
+          </p>
+          {heads > 0 && (
+            <div className="chips">
+              {Array.from({ length: heads + 1 }, (_, h) => (
+                <button key={h} className={head === h ? 'chip on' : 'chip'} onClick={() => setHead(h)}>
+                  {h === 0 ? 'All heads' : `Head ${h}`}
+                </button>
+              ))}
+            </div>
+          )}
           <Plan
             room={room}
             fixtures={[{ ...f }]}
@@ -772,12 +816,12 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
             onPointer={place}
             maxHeight="34vh"
           />
-          {f.place && (
+          {spot && (
             <Slider
-              label="Size of the patch of light"
-              value={(f.place.r - 0.3) / 3.7}
+              label={head > 0 ? `Size of head ${head}'s patch of light` : 'Size of the patch of light'}
+              value={(spot.r - 0.3) / 3.7}
               format={(v) => `${(0.3 + v * 3.7).toFixed(1)} m`}
-              onChange={(v) => setF({ ...f, place: { ...f.place!, r: 0.3 + v * 3.7 } })}
+              onChange={(v) => setSpot({ ...spot, r: 0.3 + v * 3.7 })}
             />
           )}
         </>

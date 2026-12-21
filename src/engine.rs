@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use crate::color::Rgb;
 use crate::dmx::UNIVERSE_SIZE;
-use crate::driver::{ColorKind, Driver, LightState, Match, Registry};
+use crate::driver::{ColorKind, Driver, LightState, Match, Registry, head_driver_id};
 use crate::show::{Effect, Fixture, Layer, Look, Motion, Room, Target, Uses};
 
 /// The speed slider (0-1) as cycles per second, spread so the slow end is
@@ -96,6 +96,62 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, t: f32) -> Rgb {
         }
     };
     color.scale(layer.brightness.clamp(0.0, 1.0))
+}
+
+/// The lights as the engine sees them: a light with several heads becomes
+/// one light per head (ids `light#1`, `light#2`...), each in its own place.
+pub fn expand(fixtures: &[Fixture], registry: &Registry) -> Vec<Fixture> {
+    let mut out = Vec::with_capacity(fixtures.len());
+    for f in fixtures {
+        let heads = registry.get(&f.driver).map_or(0, |d| d.def().heads());
+        if heads == 0 {
+            out.push(f.clone());
+            continue;
+        }
+        for h in 1..=heads {
+            out.push(Fixture {
+                id: head_driver_id(&f.id, h),
+                name: format!("{} {h}", f.name),
+                driver: head_driver_id(&f.driver, h),
+                place: f.heads.get(h as usize - 1).copied().flatten().or(f.place),
+                aim: None,
+                heads: vec![],
+                ..f.clone()
+            });
+        }
+    }
+    out
+}
+
+/// The light a head belongs to (or the light itself).
+pub fn parent_id(id: &str) -> &str {
+    id.split('#').next().unwrap_or(id)
+}
+
+/// What the phones show for each light, in the show's order: a light with
+/// heads shows its brightest head, plus each head.
+pub fn frame_lights(fixtures: &[Fixture], units: &[Fixture], shown: &[Shown]) -> Vec<serde_json::Value> {
+    let round = |v: f32| (v as f64 * 100.0).round() / 100.0;
+    let one = |s: &Shown| serde_json::json!({ "c": s.color.hex(), "at": s.at.map(|(x, y)| [round(x), round(y)]) });
+    fixtures
+        .iter()
+        .map(|f| {
+            let mine: Vec<&Shown> =
+                units.iter().zip(shown).filter(|(u, _)| parent_id(&u.id) == f.id).map(|(_, s)| s).collect();
+            match mine.as_slice() {
+                [] => serde_json::json!({ "c": "#000000", "at": null }),
+                [s] if units.iter().any(|u| u.id == f.id) => one(s),
+                heads => {
+                    let brightest = heads.iter().max_by(|a, b| a.color.max().total_cmp(&b.color.max())).unwrap();
+                    serde_json::json!({
+                        "c": brightest.color.hex(),
+                        "at": null,
+                        "heads": heads.iter().map(|s| one(s)).collect::<Vec<_>>(),
+                    })
+                }
+            }
+        })
+        .collect()
 }
 
 /// Why a light is left out of a layer, when that is worth telling someone.
@@ -371,10 +427,10 @@ impl Live {
             last.insert(fixture.id.clone(), state);
             state.color = state.color.scale(master);
 
-            if self.identify.contains(&fixture.id) {
+            if self.identify.contains(parent_id(&fixture.id)) {
                 state.color = if (t * 3.0).fract() < 0.5 { Rgb::WHITE } else { Rgb::BLACK };
             }
-            if let Some(manual) = self.manual.get(&fixture.id) {
+            if let Some(manual) = self.manual.get(parent_id(&fixture.id)) {
                 state = *manual;
                 last.insert(fixture.id.clone(), state);
             }
@@ -382,7 +438,7 @@ impl Live {
             // Where it lands on the plan: the spot it's aimed at (a person's
             // head, say), or for a light steered by hand, where the beam meets
             // the floor.
-            let steered = self.manual.contains_key(&fixture.id);
+            let steered = self.manual.contains_key(parent_id(&fixture.id));
             let at = match (fixture.pose(), state.aim) {
                 (Some(_), _) if !steered && aimed_at.is_some() && state.color.max() > 0.0 => aimed_at,
                 (Some(pose), Some((p, tl))) if state.color.max() > 0.0 => pose
@@ -467,6 +523,7 @@ mod tests {
             address,
             calibration: Calibration::default(),
             place: place.map(|(x, y)| Place { x, y, r: 1.0 }),
+            heads: vec![],
             aim: None,
         }
     }
@@ -543,6 +600,35 @@ mod tests {
         live.go(look(vec![layer("#ff0000", stage_part(Part::Left))]), None, 0.0, Duration::ZERO);
         let out = frame(&mut live, &fixtures, 0.0);
         assert_eq!(&out[0..9], &[255, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn each_head_of_a_bar_is_its_own_light() {
+        // A 4-bar across the stage: heads 1-2 on the left, 3-4 on the right.
+        let at = |x| Some(Place { x, y: 2.0, r: 1.0 });
+        let bar = Fixture {
+            heads: vec![at(1.5), at(2.5), at(7.5), at(8.5)],
+            ..fixture("bar", "chauvet-4bar-lt-quadbt-19", 1, None)
+        };
+        let registry = Registry::new(&[]);
+        let units = expand(std::slice::from_ref(&bar), &registry);
+        assert_eq!(units.len(), 4);
+        let mut live = Live::default();
+        live.go(look(vec![layer("#ff0000", stage_part(Part::Left))]), None, 0.0, Duration::ZERO);
+        let mut out = [0u8; UNIVERSE_SIZE];
+        live.render(&units, &registry, &Room::default(), 1.0, 0.025, &mut out);
+        // programs off, dimmer full, no strobe; red on heads 1 and 2 only
+        assert_eq!(&out[0..3], &[0, 255, 0]);
+        assert_eq!(&out[3..11], &[255, 0, 0, 0, 255, 0, 0, 0]);
+        assert_eq!(&out[11..19], &[0; 8]);
+        let lights = frame_lights(std::slice::from_ref(&bar), &units, &live.shown);
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0]["c"], "#ff0000");
+        assert_eq!(lights[0]["heads"].as_array().unwrap().len(), 4);
+        // flashing the bar flashes every head
+        live.identify.insert("bar".into());
+        live.render(&units, &registry, &Room::default(), 1.0, 0.025, &mut out);
+        assert_eq!(&out[11..15], &[255, 255, 255, 0], "white, not amber");
     }
 
     #[test]

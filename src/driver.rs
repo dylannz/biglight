@@ -54,6 +54,8 @@ pub enum Cap {
     Zoom,
     /// Always sent as `value`: strobe off, manual mode, no reset...
     Fixed,
+    /// Left alone: another head of the same light owns it.
+    Skip,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -80,11 +82,15 @@ pub struct ChannelDef {
     pub closed: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slots: Vec<Slot>,
+    /// For a light with several heads (a 4-bar, say): which head, from 1.
+    /// Channels without a head belong to the whole light.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<u8>,
 }
 
 impl ChannelDef {
     pub fn new(cap: Cap) -> Self {
-        Self { cap, value: None, label: None, open: None, closed: None, slots: vec![] }
+        Self { cap, value: None, label: None, open: None, closed: None, slots: vec![], head: None }
     }
 }
 
@@ -162,6 +168,38 @@ pub trait Driver: Send + Sync {
     fn color_match(&self, color: Rgb) -> Match;
     /// Write one frame into `out`, which is exactly this light's channels.
     fn render(&self, state: &LightState, cal: &Calibration, out: &mut [u8]);
+}
+
+impl DriverDef {
+    /// How many separately controlled heads: 0 for an ordinary light.
+    pub fn heads(&self) -> u8 {
+        self.channels.iter().filter_map(|c| c.head).max().unwrap_or(0)
+    }
+
+    /// The driver for one head: its own channels, the shared ones it needs,
+    /// and the other heads' channels left alone. A shared dimmer is held
+    /// full and a shared shutter open, since every head needs them; each
+    /// head's brightness goes into its colour.
+    pub fn head(&self, h: u8) -> DriverDef {
+        let channels = self
+            .channels
+            .iter()
+            .map(|c| match c.head {
+                Some(x) if x == h => ChannelDef { head: None, ..c.clone() },
+                Some(_) => ChannelDef::new(Cap::Skip),
+                None => match c.cap {
+                    Cap::Dimmer => ChannelDef { cap: Cap::Fixed, value: Some(255), ..c.clone() },
+                    Cap::Shutter => ChannelDef { cap: Cap::Fixed, value: Some(c.open.unwrap_or(255)), ..c.clone() },
+                    _ => c.clone(),
+                },
+            })
+            .collect();
+        DriverDef { id: head_driver_id(&self.id, h), name: format!("{} · head {h}", self.name), channels, ..self.clone() }
+    }
+}
+
+pub fn head_driver_id(id: &str, h: u8) -> String {
+    format!("{id}#{h}")
 }
 
 /// The driver for any light described by a [`DriverDef`].
@@ -274,7 +312,10 @@ impl Driver for ChannelDriver {
                     w *= cal.white;
                 }
                 if self.has(Cap::Amber) {
-                    a = r.min(g * 2.0);
+                    // Only the warm part above any blue goes to amber, so
+                    // white stays white rather than turning orange.
+                    let base = b.min(r).min(g);
+                    a = (r - base).min((g - base) * 2.0).max(0.0);
                     r -= a;
                     g -= a * 0.5;
                 }
@@ -295,6 +336,9 @@ impl Driver for ChannelDriver {
         let wheel_value = self.nearest_slot(color).map(|(s, _)| s.value);
 
         for (ch, slot) in self.def.channels.iter().zip(out.iter_mut()) {
+            if ch.cap == Cap::Skip {
+                continue;
+            }
             *slot = match ch.cap {
                 Cap::Dimmer => byte(curve(level)),
                 Cap::Red => byte(r * k),
@@ -319,6 +363,7 @@ impl Driver for ChannelDriver {
                 Cap::Gobo => ch.slots.first().map(|s| s.value).or(ch.value).unwrap_or(0),
                 Cap::Zoom => state.zoom.map(byte).or(ch.value).unwrap_or(128),
                 Cap::Fixed => ch.value.unwrap_or(0),
+                Cap::Skip => *slot,
             };
         }
     }
@@ -346,6 +391,8 @@ pub fn builtin_defs() -> Vec<DriverDef> {
 pub struct Registry {
     list: Vec<Arc<dyn Driver>>,
     by_id: HashMap<String, usize>,
+    /// How many of `list` are real light types; the rest are single heads.
+    shown: usize,
 }
 
 impl Registry {
@@ -359,8 +406,16 @@ impl Registry {
             d.builtin = false;
             Arc::new(ChannelDriver::new(d)) as Arc<dyn Driver>
         }));
+        let shown = list.len();
+        // Each head of a many-headed light gets a driver of its own, so the
+        // engine can treat the heads as separate lights.
+        let heads: Vec<Arc<dyn Driver>> = list
+            .iter()
+            .flat_map(|d| (1..=d.def().heads()).map(|h| Arc::new(ChannelDriver::new(d.def().head(h))) as Arc<dyn Driver>))
+            .collect();
+        list.extend(heads);
         let by_id = list.iter().enumerate().map(|(i, d)| (d.def().id.clone(), i)).collect();
-        Self { list, by_id }
+        Self { list, by_id, shown }
     }
 
     pub fn get(&self, id: &str) -> Option<&Arc<dyn Driver>> {
@@ -368,13 +423,13 @@ impl Registry {
     }
 
     pub fn all(&self) -> &[Arc<dyn Driver>] {
-        &self.list
+        &self.list[..self.shown]
     }
 
     /// The list the app shows: each driver with what it can do.
     pub fn describe(&self) -> serde_json::Value {
         serde_json::Value::Array(
-            self.list
+            self.all()
                 .iter()
                 .map(|d| {
                     let mut v = serde_json::to_value(d.def()).unwrap_or_default();

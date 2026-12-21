@@ -235,7 +235,7 @@ async fn plan(State(app): State<AppState>, Json(look): Json<Look>) -> Json<Value
         (show.fixtures.clone(), show.room.clone())
     };
     let registry = app.registry.lock().clone();
-    Json(engine::explain(&look, &fixtures, &registry, &room))
+    Json(engine::explain(&look, &engine::expand(&fixtures, &registry), &registry, &room))
 }
 
 #[derive(Deserialize)]

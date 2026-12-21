@@ -1013,3 +1013,9 @@ table.patch tr.bad td {
     color: #333;
   }
 }
+.best {
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 500;
+  font-size: 0.85em;
+}

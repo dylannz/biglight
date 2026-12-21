@@ -23,6 +23,13 @@ export interface ChannelDef {
   cap: Cap
   value?: number
   label?: string
+  /** Which head, for a light with several (a 4-bar). */
+  head?: number
+}
+
+/** How many separately controlled heads a light has: 0 for most. */
+export function headCount(d: DriverDef | undefined) {
+  return Math.max(0, ...(d?.channels ?? []).map((c) => c.head ?? 0))
 }
 
 export interface Caps {
@@ -116,6 +123,8 @@ export interface Fixture {
   calibration: Calibration
   place?: Place | null
   aim?: { samples: Sample[]; pose: Pose | null } | null
+  /** For a light with heads: where each head's light lands (else `place`). */
+  heads?: (Place | null)[]
 }
 
 export type Effect = 'solid' | 'split' | 'fade' | 'chase' | 'rainbow' | 'pulse' | 'sparkle' | 'strobe'
@@ -174,6 +183,7 @@ export interface State {
 export interface LightFrame {
   c: string
   at: [number, number] | null
+  heads?: { c: string; at: [number, number] | null }[]
 }
 
 export interface Frame {

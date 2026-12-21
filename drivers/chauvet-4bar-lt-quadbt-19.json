@@ -1,0 +1,86 @@
+{
+  "id": "chauvet-4bar-lt-quadbt-19",
+  "name": "Chauvet 4BAR LT QuadBT, 19 ch (each head)",
+  "manufacturer": "Chauvet",
+  "hint": "Bar of 4 RGBA heads, each its own light. On the light: MENU until 19Ch shows, ENTER, set the address.",
+  "channels": [
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Auto programs (off)"
+    },
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "shutter",
+      "open": 0,
+      "closed": 0,
+      "label": "Strobe (0 = none)"
+    },
+    {
+      "cap": "red",
+      "head": 1
+    },
+    {
+      "cap": "green",
+      "head": 1
+    },
+    {
+      "cap": "blue",
+      "head": 1
+    },
+    {
+      "cap": "amber",
+      "head": 1
+    },
+    {
+      "cap": "red",
+      "head": 2
+    },
+    {
+      "cap": "green",
+      "head": 2
+    },
+    {
+      "cap": "blue",
+      "head": 2
+    },
+    {
+      "cap": "amber",
+      "head": 2
+    },
+    {
+      "cap": "red",
+      "head": 3
+    },
+    {
+      "cap": "green",
+      "head": 3
+    },
+    {
+      "cap": "blue",
+      "head": 3
+    },
+    {
+      "cap": "amber",
+      "head": 3
+    },
+    {
+      "cap": "red",
+      "head": 4
+    },
+    {
+      "cap": "green",
+      "head": 4
+    },
+    {
+      "cap": "blue",
+      "head": 4
+    },
+    {
+      "cap": "amber",
+      "head": 4
+    }
+  ]
+}
