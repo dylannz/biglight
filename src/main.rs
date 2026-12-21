@@ -189,7 +189,7 @@ fn render_loop(app: Arc<App>) {
         let frame_json = {
             let mut live = app.live.lock();
             live.render(&fixtures, &registry, &room, t, dt, &mut universe);
-            (frame_no % 3 == 0).then(|| {
+            frame_no.is_multiple_of(3).then(|| {
                 serde_json::json!({
                     "rev": rev,
                     "look_id": live.look_id,
@@ -198,7 +198,7 @@ fn render_loop(app: Arc<App>) {
                     "blackout": live.blackout,
                     "lights": live.shown.iter().map(|s| serde_json::json!({
                         "c": s.color.hex(),
-                        "at": s.at.map(|(x, y)| [(x * 100.0).round() / 100.0, (y * 100.0).round() / 100.0]),
+                        "at": s.at.map(|(x, y)| [(x as f64 * 100.0).round() / 100.0, (y as f64 * 100.0).round() / 100.0]),
                     })).collect::<Vec<_>>(),
                 })
             })

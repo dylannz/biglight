@@ -122,13 +122,7 @@ pub fn can_serve(f: &Fixture, d: &dyn Driver, layer: &Layer, room: &Room) -> Res
         Uses::Movers if !mover => return Err(LeftOut::NotHere),
         _ => {}
     }
-    let in_area = if mover {
-        true
-    } else if layer.area.everywhere() {
-        true
-    } else {
-        f.place.is_some_and(|p| layer.area.contains(room, p.x, p.y))
-    };
+    let in_area = mover || layer.area.everywhere() || f.place.is_some_and(|p| layer.area.contains(room, p.x, p.y));
     if !in_area {
         return Err(LeftOut::NotHere);
     }
@@ -342,6 +336,7 @@ impl Live {
             // What this look wants from the light.
             let mut want = LightState { aim: before.aim, ..LightState::default() };
             let mut floor_z = 0.0;
+            let mut aimed_at = None;
             if let Some(slot) = slots[fi] {
                 let layer = &self.look.layers[slot.layer];
                 want.color = layer_color(layer, slot.index, slot.count, t);
@@ -350,6 +345,7 @@ impl Live {
                         let phase = slot.index as f32 / slot.count.max(1) as f32;
                         let (x, y, z) = target_point(layer, target, across, phase, t);
                         floor_z = room.floor_at(x, y);
+                        aimed_at = Some((x, y));
                         let near = before.aim.unwrap_or((0.0, 0.0));
                         if let Some((p, tl)) = pose.aim(
                             x as f64,
@@ -383,7 +379,12 @@ impl Live {
                 last.insert(fixture.id.clone(), state);
             }
 
+            // Where it lands on the plan: the spot it's aimed at (a person's
+            // head, say), or for a light steered by hand, where the beam meets
+            // the floor.
+            let steered = self.manual.contains_key(&fixture.id);
             let at = match (fixture.pose(), state.aim) {
+                (Some(_), _) if !steered && aimed_at.is_some() && state.color.max() > 0.0 => aimed_at,
                 (Some(pose), Some((p, tl))) if state.color.max() > 0.0 => pose
                     .floor_hit(p as f64, tl as f64, floor_z as f64)
                     .map(|(x, y)| (x as f32, y as f32)),
