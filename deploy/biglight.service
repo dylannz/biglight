@@ -1,0 +1,17 @@
+# Runs biglight as dylan's user service on ace. Installed by deploy/update.sh.
+[Unit]
+Description=biglight - DMX lighting
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/biglight
+Environment=BIGLIGHT_PORT=80
+Environment=BIGLIGHT_DATA=%h/biglight-data
+Environment=BIGLIGHT_WEB=%h/biglight/web/dist
+ExecStart=%h/biglight/target/release/biglight
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
