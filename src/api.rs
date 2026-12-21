@@ -19,7 +19,7 @@ use crate::aim::{self, Sample};
 use crate::color::Rgb;
 use crate::driver::{LightState, Registry};
 use crate::engine::{self, RawBlock};
-use crate::show::{AimCalibration, Calibration, Look, Show};
+use crate::show::{same_venue, AimCalibration, Calibration, Look, Show};
 use crate::App;
 
 type AppState = Arc<App>;
@@ -41,6 +41,10 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/point", post(point))
         .route("/api/aim", post(save_aim))
         .route("/api/ports", get(ports))
+        .route("/api/venues", get(venues))
+        .route("/api/venues/open", post(open_venue))
+        .route("/api/venues/new", post(new_venue))
+        .route("/api/venues/forget", post(forget_venue))
         .route("/api/live", get(live))
         .fallback_service(ServeDir::new(web_dir).fallback(ServeFile::new(index)))
         .with_state(app)
@@ -69,6 +73,15 @@ async fn put_show(State(app): State<AppState>, Json(mut incoming): Json<Show>) -
     incoming.drivers.retain(|d| !d.builtin);
     if let Err(e) = incoming.validate(&Registry::new(&incoming.drivers)) {
         return problem(StatusCode::BAD_REQUEST, e);
+    }
+    if !same_venue(&show.venue, &incoming.venue) {
+        if incoming.venue.trim().is_empty() {
+            return problem(StatusCode::BAD_REQUEST, "The venue needs a name");
+        }
+        if app.store.list_venues(&show.venue).iter().any(|v| same_venue(&v.name, &incoming.venue)) {
+            return problem(StatusCode::CONFLICT, format!("There is already a venue called {}", incoming.venue));
+        }
+        app.store.forget_venue(&show.venue); // renamed: no stale copy under the old name
     }
     let message = describe_change(&show, &incoming);
     *show = incoming;
@@ -341,4 +354,80 @@ async fn stream(app: AppState, mut socket: WebSocket) {
             },
         }
     }
+}
+
+// ---- venues ----------------------------------------------------------------
+
+async fn venues(State(app): State<AppState>) -> Json<Value> {
+    let current = app.show.lock().venue.clone();
+    Json(json!({ "current": current, "others": app.store.list_venues(&current) }))
+}
+
+#[derive(Deserialize)]
+struct VenueBody {
+    name: String,
+    /// For a new venue: copy the room, placements and aim too.
+    #[serde(default)]
+    copy: bool,
+}
+
+/// Swap in another venue's show, putting the current one away first.
+fn switch_to(app: &App, show: &mut Show, mut next: Show, message: String) -> Response {
+    if let Err(e) = next.validate(&Registry::new(&next.drivers)) {
+        return problem(StatusCode::BAD_REQUEST, e);
+    }
+    if let Err(e) = app.store.save_venue(show) {
+        return problem(StatusCode::INTERNAL_SERVER_ERROR, format!("Could not put {} away: {e}", show.venue));
+    }
+    next.rev = show.rev;
+    *show = next;
+    app.changed(show, message);
+    {
+        let mut live = app.live.lock();
+        live.manual.clear();
+        live.identify.clear();
+    }
+    app.set_raw(None);
+    let drivers = app.registry.lock().describe();
+    Json(json!({ "show": *show, "drivers": drivers })).into_response()
+}
+
+async fn open_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) -> Response {
+    let mut show = app.show.lock();
+    if same_venue(&show.venue, &body.name) {
+        let drivers = app.registry.lock().describe();
+        return Json(json!({ "show": *show, "drivers": drivers })).into_response();
+    }
+    let Some(next) = app.store.load_venue(&body.name) else {
+        return problem(StatusCode::NOT_FOUND, format!("No venue called {}", body.name));
+    };
+    let message = format!("Switch to {}", next.venue);
+    switch_to(&app, &mut show, next, message)
+}
+
+async fn new_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) -> Response {
+    let mut show = app.show.lock();
+    let name = body.name.trim();
+    if name.is_empty() {
+        return problem(StatusCode::BAD_REQUEST, "The venue needs a name");
+    }
+    if same_venue(&show.venue, name) || app.store.list_venues(&show.venue).iter().any(|v| same_venue(&v.name, name)) {
+        return problem(StatusCode::CONFLICT, format!("There is already a venue called {name}"));
+    }
+    let next = if body.copy {
+        Show { venue: name.to_string(), ..show.clone() }
+    } else {
+        show.for_new_venue(name)
+    };
+    switch_to(&app, &mut show, next, format!("New venue {name}"))
+}
+
+async fn forget_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) -> Response {
+    let mut show = app.show.lock();
+    if same_venue(&show.venue, &body.name) {
+        return problem(StatusCode::BAD_REQUEST, "That's the venue in use - switch to another first");
+    }
+    app.store.forget_venue(&body.name);
+    app.changed(&mut show, format!("Forget venue {}", body.name));
+    StatusCode::NO_CONTENT.into_response()
 }

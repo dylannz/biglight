@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  addressClashes,
   api,
+  ApiError,
   Calibration,
+  channelSpan,
   Cap,
   CAPS,
   ChannelDef,
@@ -31,24 +34,29 @@ import { PlanNote } from './Run'
 import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
 
-type Tab = 'lights' | 'room' | 'looks' | 'box'
+type Tab = 'venue' | 'lights' | 'room' | 'looks' | 'box'
 
 export function Setup({ close }: { close: () => void }) {
   const [tab, setTab] = useState<Tab>('lights')
+  const { state } = useLights()
   return (
     <div className="setup">
       <header className="top">
         <button className="ghost" onClick={close}>
           ‹ Back to lights
         </button>
+        <button className="venue-chip" onClick={() => setTab('venue')}>
+          📍 {state?.show.venue ?? ''}
+        </button>
       </header>
       <nav className="tabs">
         {(
           [
+            ['venue', 'Venue'],
             ['lights', 'Lights'],
             ['room', 'Room'],
             ['looks', 'Looks'],
-            ['box', 'Light box'],
+            ['box', 'Box'],
           ] as [Tab, string][]
         ).map(([id, name]) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
@@ -56,6 +64,7 @@ export function Setup({ close }: { close: () => void }) {
           </button>
         ))}
       </nav>
+      {tab === 'venue' && <VenueTab />}
       {tab === 'lights' && <LightsTab />}
       {tab === 'room' && <RoomTab />}
       {tab === 'looks' && <LooksTab />}
@@ -87,12 +96,27 @@ function LightsTab() {
   const { state, frame, save, driver } = useLights()
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
+  const [sheet, setSheet] = useState(false)
+  const [checking, setChecking] = useState(false)
   if (!state) return null
   const fixtures = state.show.fixtures
+  const { clashes, shared } = addressClashes(state.show, state.drivers)
 
   return (
     <section className="page">
       <p className="lead">Your lights in DMX chain order. Tap one to place it on the room plan, aim it, or match its colour.</p>
+      {fixtures.length > 0 && (
+        <div className="button-row">
+          <button onClick={() => setChecking(true)}>✓ Check each light</button>
+          <button onClick={() => setSheet(true)}>Address sheet</button>
+        </div>
+      )}
+      {clashes.size > 0 && (
+        <p className="warn-box">
+          {clashes.size} lights have addresses that run into each other, so they'll do strange things. Fix the
+          addresses (red below), or use the address sheet to space them all out.
+        </p>
+      )}
       {fixtures.map((f, i) => {
         const d = driver(f.driver)
         const moves = d?.caps.moves
@@ -109,8 +133,10 @@ function LightsTab() {
             <button className="row-main" onClick={() => setEditing(f.id)}>
               <b>{f.name}</b>
               <span>
-                {pad3(f.address)} · {d?.name ?? 'unknown type'}
+                {channelSpan(f, state.drivers)} · {d?.name ?? 'unknown type'}
               </span>
+              {clashes.has(f.id) && <span className="bad">✗ runs into {clashes.get(f.id)!.join(', ')}</span>}
+              {shared.has(f.id) && <span className="ok">shares its address with {shared.get(f.id)!.join(', ')}</span>}
               <span className={status.startsWith('✓') ? 'ok' : 'warn'}>{status}</span>
             </button>
             <FlashButton id={f.id} />
@@ -130,6 +156,238 @@ function LightsTab() {
       </button>
       {adding && <AddLights onClose={() => setAdding(false)} />}
       {editing && <EditLight id={editing} onClose={() => setEditing(null)} />}
+      {sheet && <AddressSheet onClose={() => setSheet(false)} />}
+      {checking && <LightCheck onClose={() => setChecking(false)} />}
+    </section>
+  )
+}
+
+/** What to set on each light, for walking the rig with a phone. */
+function AddressSheet({ onClose }: { onClose: () => void }) {
+  const { state, save, driver } = useLights()
+  if (!state) return null
+  const { clashes } = addressClashes(state.show, state.drivers)
+  const tidy = () => {
+    if (
+      !confirm(
+        'Give every light its own addresses, one after another in this order? You will need to set the new address on each light.',
+      )
+    )
+      return
+    save((s) => {
+      let next = 1
+      for (const f of s.fixtures) {
+        f.address = next
+        next += state.drivers.find((d) => d.id === f.driver)?.channels.length ?? 1
+      }
+    })
+  }
+  return (
+    <Sheet title="Address sheet" onClose={onClose}>
+      <p className="lead">
+        Set each light to its start address, and the channel mode shown. Order doesn't matter on the cable.
+      </p>
+      <table className="patch">
+        <thead>
+          <tr>
+            <th>Light</th>
+            <th>Address</th>
+            <th>Set on the light</th>
+          </tr>
+        </thead>
+        <tbody>
+          {state.show.fixtures.map((f) => {
+            const d = driver(f.driver)
+            return (
+              <tr key={f.id} className={clashes.has(f.id) ? 'bad' : ''}>
+                <td>
+                  <b>{f.name}</b>
+                  <br />
+                  <small>{d?.name}</small>
+                </td>
+                <td>
+                  <b>{pad3(f.address)}</b>
+                  <br />
+                  <small>{channelSpan(f, state.drivers)}</small>
+                </td>
+                <td>
+                  <small>
+                    Start address {f.address}, {d?.channels.length ?? '?'}-channel mode
+                    {d?.hint ? `. ${d.hint}` : ''}
+                  </small>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <div className="button-row">
+        <button onClick={() => window.print()}>Print</button>
+        <button onClick={tidy}>Space out all addresses</button>
+      </div>
+    </Sheet>
+  )
+}
+
+/** Flash each light in turn and ask whether the right one lit. */
+function LightCheck({ onClose }: { onClose: () => void }) {
+  const { state, driver } = useLights()
+  const [i, setI] = useState(0)
+  const [answers, setAnswers] = useState<Record<string, 'ok' | 'none' | 'wrong'>>({})
+  const fixtures = state?.show.fixtures ?? []
+  const f = fixtures[i]
+  useEffect(() => {
+    if (!f) return
+    api.identify(f.id, true)
+    return () => void api.identify(f.id, false)
+  }, [f?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!state) return null
+  const answer = (a: 'ok' | 'none' | 'wrong') => {
+    setAnswers({ ...answers, [f.id]: a })
+    setI(i + 1)
+  }
+  if (!f) {
+    const problems = fixtures.filter((x) => answers[x.id] && answers[x.id] !== 'ok')
+    return (
+      <Sheet title="Light check" onClose={onClose}>
+        {problems.length === 0 ? (
+          <p className="lead">✓ Every light answered. You're good to go.</p>
+        ) : (
+          <>
+            <p className="lead">These need a look:</p>
+            {problems.map((x) => (
+              <div key={x.id} className="card">
+                <b>{x.name}</b> ({pad3(x.address)}, {driver(x.driver)?.name})
+                <p>
+                  {answers[x.id] === 'none'
+                    ? `Nothing lit. Check the light is on and set to address ${pad3(x.address)} in ${driver(x.driver)?.channels.length}-channel mode, and that the DMX cable reaches it - if the lights after it in the chain are dark too, the cable or the light before it is the problem.`
+                    : `A different light lit. Two lights are probably set to the same address: check what ${x.name} is set to, and the light that lit.`}
+                </p>
+              </div>
+            ))}
+          </>
+        )}
+        <div className="button-row">
+          <button onClick={() => (setAnswers({}), setI(0))}>Check again</button>
+          <button className="primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Sheet>
+    )
+  }
+  return (
+    <Sheet title={`Light check · ${i + 1} of ${fixtures.length}`} onClose={onClose}>
+      <p className="lead">Flashing now:</p>
+      <h2 className="check-name">{f.name}</h2>
+      <p>
+        Address {pad3(f.address)} · {driver(f.driver)?.name}
+      </p>
+      <p>Is that light flashing - and only that one?</p>
+      <button className="wide primary" onClick={() => answer('ok')}>
+        ✓ Yes
+      </button>
+      <div className="button-row">
+        <button onClick={() => answer('none')}>Nothing lit</button>
+        <button onClick={() => answer('wrong')}>A different light lit</button>
+      </div>
+      <div className="button-row">
+        <button className="ghost" disabled={i === 0} onClick={() => setI(i - 1)}>
+          ‹ Back
+        </button>
+        <button className="ghost" onClick={() => setI(i + 1)}>
+          Skip ›
+        </button>
+      </div>
+    </Sheet>
+  )
+}
+
+/* ---------------------------------------------------------------- venue */
+
+function VenueTab() {
+  const { state, save, reload, say } = useLights()
+  const [others, setOthers] = useState<{ name: string; lights: number }[]>([])
+  const [name, setName] = useState('')
+  const [newName, setNewName] = useState('')
+  const [copy, setCopy] = useState(false)
+  const venue = state?.show.venue ?? ''
+  useEffect(() => setName(venue), [venue])
+  useEffect(() => {
+    api.venues().then((v) => setOthers(v.others))
+  }, [venue, state?.show.rev])
+  if (!state) return null
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    try {
+      await fn()
+      await reload()
+      say(done)
+    } catch (e) {
+      say(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+  const placed = state.show.fixtures.filter((f) => f.place || f.aim?.pose).length
+  return (
+    <section className="page">
+      <p className="lead">
+        A venue keeps its own room, where each light is, and how the moving heads are aimed. Your lights, looks and
+        addresses go with you from venue to venue.
+      </p>
+      <label>
+        This venue
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => name.trim() && name !== venue && save((s) => void (s.venue = name.trim()))}
+        />
+      </label>
+      <p>
+        {state.show.fixtures.length} lights, {placed} placed or aimed here.
+      </p>
+
+      {others.length > 0 && <h3>Other venues</h3>}
+      {others.map((v) => (
+        <div key={v.name} className="row">
+          <div className="row-main">
+            <b>{v.name}</b>
+            <span>{v.lights} lights</span>
+          </div>
+          <button onClick={() => act(() => api.openVenue(v.name), `Now at ${v.name}`)}>Switch here</button>
+          <button
+            className="ghost"
+            onClick={() => confirm(`Forget ${v.name}? Its room and aiming will be gone.`) && act(() => api.forgetVenue(v.name), `Forgot ${v.name}`)}
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+
+      <h3>New venue</h3>
+      <label>
+        Name
+        <input value={newName} placeholder="e.g. Festival main stage" onChange={(e) => setNewName(e.target.value)} />
+      </label>
+      <div className="chips">
+        <button className={!copy ? 'chip on' : 'chip'} onClick={() => setCopy(false)}>
+          Fresh room
+        </button>
+        <button className={copy ? 'chip on' : 'chip'} onClick={() => setCopy(true)}>
+          Copy of this one
+        </button>
+      </div>
+      <p className="hint">
+        {copy
+          ? 'Everything as it is here, room and aiming too - handy for trying changes.'
+          : 'Same lights and looks; you draw the room, place the lights and aim the moving heads there.'}
+      </p>
+      <button
+        className="wide primary"
+        disabled={!newName.trim()}
+        onClick={() => act(() => api.newVenue(newName.trim(), copy), `Now at ${newName.trim()}`).then(() => setNewName(''))}
+      >
+        Make it and switch to it
+      </button>
+      <p className="hint">{venue} is kept - you can switch back any time.</p>
     </section>
   )
 }

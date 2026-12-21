@@ -436,6 +436,10 @@ pub struct Show {
     /// it edited, so an old tab cannot save over newer changes.
     #[serde(default)]
     pub rev: u64,
+    /// Which venue this is: each venue keeps its own room, placements and
+    /// aim; the others wait in `venues/`.
+    #[serde(default = "default_venue")]
+    pub venue: String,
     #[serde(default)]
     pub room: Room,
     #[serde(default)]
@@ -448,6 +452,44 @@ pub struct Show {
     pub drivers: Vec<DriverDef>,
     #[serde(default)]
     pub settings: Settings,
+}
+
+fn default_venue() -> String {
+    "Home".into()
+}
+
+/// A venue waiting on disk, for the list.
+#[derive(Debug, Clone, Serialize)]
+pub struct VenueInfo {
+    pub name: String,
+    pub lights: usize,
+}
+
+/// A safe file name for a venue.
+fn venue_file(name: &str) -> String {
+    let slug: String =
+        name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let slug = slug.trim_matches('-').to_string();
+    format!("{}.json", if slug.is_empty() { "venue".into() } else { slug })
+}
+
+pub fn same_venue(a: &str, b: &str) -> bool {
+    venue_file(a) == venue_file(b)
+}
+
+impl Show {
+    /// The same lights, looks and light types, for a different place: no
+    /// room, no placements, no aim. Addresses stay - it's the same cabling.
+    pub fn for_new_venue(&self, name: &str) -> Show {
+        let mut show = self.clone();
+        show.venue = name.trim().to_string();
+        show.room = Room::default();
+        for f in &mut show.fixtures {
+            f.place = None;
+            f.aim = None;
+        }
+        show
+    }
 }
 
 pub fn new_id() -> String {
@@ -475,6 +517,7 @@ impl Default for Show {
     fn default() -> Self {
         Self {
             rev: 1,
+            venue: default_venue(),
             room: Room::default(),
             fixtures: vec![],
             looks: vec![
@@ -566,6 +609,44 @@ impl Store {
         Ok(())
     }
 
+    fn venues(&self) -> PathBuf {
+        self.dir.join("venues")
+    }
+
+    /// Put a venue away (the one being left, when switching).
+    pub fn save_venue(&self, show: &Show) -> anyhow::Result<()> {
+        std::fs::create_dir_all(self.venues())?;
+        let path = self.venues().join(venue_file(&show.venue));
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(show)?)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    pub fn load_venue(&self, name: &str) -> Option<Show> {
+        let text = std::fs::read_to_string(self.venues().join(venue_file(name))).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    pub fn forget_venue(&self, name: &str) {
+        let _ = std::fs::remove_file(self.venues().join(venue_file(name)));
+    }
+
+    /// Venues put away, not counting `current`.
+    pub fn list_venues(&self, current: &str) -> Vec<VenueInfo> {
+        let mut out: Vec<VenueInfo> = std::fs::read_dir(self.venues())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| serde_json::from_str::<Show>(&std::fs::read_to_string(e.path()).ok()?).ok())
+            .filter(|s| !same_venue(&s.venue, current))
+            .map(|s| VenueInfo { name: s.venue, lights: s.fixtures.len() })
+            .collect();
+        out.sort_by_key(|v| v.name.to_lowercase());
+        out
+    }
+
     /// Commit the show to the data directory's own git history.
     pub fn commit(&self, message: &str) {
         let dir = &self.dir;
@@ -583,6 +664,9 @@ impl Store {
             return; // no git installed: saving still works, just no history
         }
         let _ = git(&["add", "show.json"]);
+        if self.venues().exists() {
+            let _ = git(&["add", "-A", "venues"]);
+        }
         let _ = git(&["commit", "-q", "-m", message]);
     }
 }
@@ -590,6 +674,33 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn venues_are_put_away_and_brought_back() {
+        let dir = std::env::temp_dir().join(format!("biglight-venues-{}", new_id()));
+        let store = Store::new(&dir);
+        let mut home = Show::default();
+        home.fixtures.push(Fixture {
+            id: "a".into(),
+            name: "Par".into(),
+            driver: "par-7".into(),
+            address: 1,
+            calibration: Calibration::default(),
+            place: Some(Place { x: 1.0, y: 1.0, r: 1.0 }),
+            aim: None,
+        });
+        let festival = home.for_new_venue("Festival / main stage");
+        assert_eq!(festival.fixtures[0].address, 1);
+        assert!(festival.fixtures[0].place.is_none());
+        store.save_venue(&home).unwrap();
+        store.save_venue(&festival).unwrap();
+        let names: Vec<String> = store.list_venues("Home").into_iter().map(|v| v.name).collect();
+        assert_eq!(names, ["Festival / main stage"]);
+        assert_eq!(store.load_venue("Home").unwrap(), home);
+        store.forget_venue("Festival / main stage");
+        assert!(store.list_venues("Home").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn the_default_show_is_valid_and_round_trips() {

@@ -151,7 +151,7 @@ fn likely_ports() -> Vec<PortInfo> {
                     usb.manufacturer.as_deref().unwrap_or("")
                 )
                 .to_lowercase();
-                usb.vid == 0x0403 || text.contains("ftdi") || text.contains("dmx") || text.contains("enttec")
+                usb.vid == 0x0403 || usb.vid == 0x1fc9 && text.contains("dmxking") || text.contains("ftdi") || text.contains("dmx") || text.contains("enttec")
             }
             _ => false,
         })

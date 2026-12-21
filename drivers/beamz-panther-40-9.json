@@ -2,7 +2,7 @@
   "id": "beamz-panther-40-9",
   "name": "BeamZ Panther 40, 9 ch",
   "manufacturer": "BeamZ",
-  "hint": "LED spot moving head. On the light: MODE > DMX > CHS = 9Ch, Addr = start address. Pan/tilt ranges are worked out when you aim it.",
+  "hint": "LED spot moving head. On the light's menu: DMX > CHS = 9Ch.",
   "pan_range": 540,
   "tilt_range": 270,
   "channels": [

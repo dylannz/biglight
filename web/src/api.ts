@@ -150,6 +150,7 @@ export interface Settings {
 
 export interface Show {
   rev: number
+  venue: string
   room: Room
   fixtures: Fixture[]
   looks: Look[]
@@ -277,6 +278,11 @@ export const api = {
   point: (id: string, x: number, y: number) => call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y }),
   saveAim: (id: string, samples: Sample[]) => call<{ rev: number; pose: Pose | null }>('POST', '/api/aim', { id, samples }),
   ports: () => call<{ port: string; name: string }[]>('GET', '/api/ports'),
+  venues: () => call<{ current: string; others: { name: string; lights: number }[] }>('GET', '/api/venues'),
+  openVenue: (name: string) => call<{ show: Show; drivers: Driver[] }>('POST', '/api/venues/open', { name }),
+  newVenue: (name: string, copy: boolean) =>
+    call<{ show: Show; drivers: Driver[] }>('POST', '/api/venues/new', { name, copy }),
+  forgetVenue: (name: string) => call<void>('POST', '/api/venues/forget', { name }),
 }
 
 /** Call at most every `ms`, always delivering the last value. */
@@ -333,6 +339,30 @@ export function nextFreeAddress(show: Show, drivers: DriverDef[]) {
     end = Math.max(end, f.address + (d?.channels.length ?? 1) - 1)
   }
   return end + 1
+}
+
+/** Lights whose channels run into each other. Two lights of the same type
+ * on the same address are fine - they just do the same thing. */
+export function addressClashes(show: Show, drivers: DriverDef[]) {
+  const width = (f: Fixture) => drivers.find((d) => d.id === f.driver)?.channels.length ?? 1
+  const out = new Map<string, string[]>()
+  const shared = new Map<string, string[]>()
+  for (const a of show.fixtures) {
+    for (const b of show.fixtures) {
+      if (a === b) continue
+      const overlap = a.address <= b.address + width(b) - 1 && b.address <= a.address + width(a) - 1
+      if (!overlap) continue
+      const twin = a.address === b.address && a.driver === b.driver
+      const into = twin ? shared : out
+      into.set(a.id, [...(into.get(a.id) ?? []), b.name])
+    }
+  }
+  return { clashes: out, shared }
+}
+
+export function channelSpan(f: Fixture, drivers: DriverDef[]) {
+  const n = drivers.find((d) => d.id === f.driver)?.channels.length ?? 1
+  return n === 1 ? pad3(f.address) : `${pad3(f.address)}–${pad3(f.address + n - 1)}`
 }
 
 export function pad3(n: number) {

@@ -932,3 +932,84 @@ h3 {
   background: var(--text);
   color: #000;
 }
+
+/* ---- venues and on-site checks ---- */
+.venue-chip {
+  margin-left: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 14px;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.button-row {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+}
+.button-row > button {
+  flex: 1;
+}
+.warn-box {
+  border: 1px solid var(--bad);
+  background: #ff4d4d18;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.row-main .bad,
+.bad {
+  color: var(--bad);
+}
+table.patch {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+table.patch th {
+  text-align: left;
+  color: var(--dim);
+  font-weight: 500;
+  padding: 6px 4px;
+}
+table.patch td {
+  vertical-align: top;
+  padding: 8px 4px;
+  border-top: 1px solid var(--line);
+}
+table.patch td small {
+  color: var(--dim);
+}
+table.patch tr.bad td {
+  background: #ff4d4d18;
+}
+.check-name {
+  font-size: 30px;
+  margin: 4px 0;
+}
+@media print {
+  body {
+    background: #fff;
+    color: #000;
+  }
+  .setup > :not(section),
+  .page > :not(.sheet-back),
+  .sheet-head button,
+  .sheet .button-row {
+    display: none;
+  }
+  .sheet-back,
+  .sheet {
+    position: static;
+    background: #fff;
+    color: #000;
+    max-height: none;
+    overflow: visible;
+  }
+  table.patch td small {
+    color: #333;
+  }
+}
