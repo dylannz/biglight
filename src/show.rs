@@ -89,10 +89,6 @@ pub struct Zone {
     /// Height of this floor above the room floor (a raised stage).
     #[serde(default)]
     pub floor: f32,
-    /// Height above this floor that moving heads aim at: chest height for
-    /// people on a stage, heads in an audience, 0 for the floor itself.
-    #[serde(default = "default_aim_height")]
-    pub aim_height: f32,
     /// Which edge of the zone is its front: the stage's front faces the
     /// audience (down the plan), the audience's front faces the stage.
     #[serde(default)]
@@ -100,10 +96,6 @@ pub struct Zone {
     /// Drawing colour on the plan.
     #[serde(default)]
     pub color: Option<String>,
-}
-
-fn default_aim_height() -> f32 {
-    1.2
 }
 
 /// A spot on the floor to steer moving heads onto while calibrating them.
@@ -158,7 +150,6 @@ impl Default for Room {
                     name: "Stage".into(),
                     rect: stage,
                     floor: 0.0,
-                    aim_height: 1.2,
                     front: Edge::Bottom,
                     color: Some("#ffb547".into()),
                 },
@@ -167,7 +158,6 @@ impl Default for Room {
                     name: "Audience".into(),
                     rect: Rect { x0: 0.0, y0: 5.0, x1: 10.0, y1: 12.0 },
                     floor: 0.0,
-                    aim_height: 1.5,
                     front: Edge::Top,
                     color: Some("#5aa9ff".into()),
                 },
@@ -305,6 +295,30 @@ pub struct Area {
     pub rect: Option<Rect>,
 }
 
+/// How high moving heads aim, above the floor of wherever they point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Height {
+    /// Spots on the floor.
+    Floor,
+    /// Upper body and faces of someone standing there.
+    #[default]
+    People,
+    /// Beams up into the air (and the haze) over the area.
+    Air,
+}
+
+impl Height {
+    /// Metres above the floor: an average adult's shoulders, or well overhead.
+    pub fn above_floor(self) -> f32 {
+        match self {
+            Height::Floor => 0.0,
+            Height::People => 1.5,
+            Height::Air => 8.0,
+        }
+    }
+}
+
 /// A rectangle of the room, the floor height there and the height to aim at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Target {
@@ -317,12 +331,17 @@ impl Area {
         self.zones.is_empty() && self.part.is_none() && self.rect.is_none()
     }
 
-    /// The rectangles this area covers.
+    /// The rectangles this area covers, with moving heads aiming at people.
     pub fn targets(&self, room: &Room) -> Vec<Target> {
+        self.targets_at(room, Height::People)
+    }
+
+    /// The rectangles this area covers, aiming this high above each floor.
+    pub fn targets_at(&self, room: &Room, height: Height) -> Vec<Target> {
+        let up = height.above_floor();
         if let Some(rect) = self.rect {
             let (cx, cy) = rect.centre();
-            let z = room.zone_at(cx, cy);
-            return vec![Target { rect, aim_z: z.map(|z| z.floor + z.aim_height).unwrap_or(1.2) }];
+            return vec![Target { rect, aim_z: room.floor_at(cx, cy) + up }];
         }
         let cut = |rect: Rect, front: Edge| match self.part {
             None => rect,
@@ -333,12 +352,12 @@ impl Area {
             Some(Part::Back) => rect.half(front == Edge::Bottom),
         };
         if self.zones.is_empty() {
-            return vec![Target { rect: cut(room.rect(), Edge::Bottom), aim_z: 1.2 }];
+            return vec![Target { rect: cut(room.rect(), Edge::Bottom), aim_z: up }];
         }
         self.zones
             .iter()
             .filter_map(|id| room.zone(id))
-            .map(|z| Target { rect: cut(z.rect, z.front), aim_z: z.floor + z.aim_height })
+            .map(|z| Target { rect: cut(z.rect, z.front), aim_z: z.floor + up })
             .collect()
     }
 
@@ -365,6 +384,9 @@ pub struct Layer {
     pub lights: Uses,
     #[serde(default)]
     pub motion: Motion,
+    /// How high moving heads aim.
+    #[serde(default)]
+    pub height: Height,
 }
 
 fn half() -> f32 {
@@ -411,6 +433,7 @@ impl From<LookWire> for Look {
                     brightness: w.brightness.unwrap_or(1.0),
                     lights: Uses::All,
                     motion: Motion::Still,
+                    height: Default::default(),
                 });
             }
         }
@@ -512,6 +535,7 @@ fn look(name: &str, colors: &[&str], effect: Effect, speed: f32) -> Look {
             brightness: 1.0,
             lights: Uses::All,
             motion: if effect == Effect::Solid { Motion::Still } else { Motion::Sweep },
+            height: Height::People,
         }],
     }
 }

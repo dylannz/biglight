@@ -109,7 +109,6 @@ export interface Zone {
   name: string
   rect: Rect
   floor: number
-  aim_height: number
   front: 'top' | 'bottom'
   color?: string | null
 }
@@ -177,7 +176,16 @@ export interface Layer {
   brightness: number
   lights: 'all' | 'fixed' | 'movers'
   motion: 'still' | 'sweep' | 'circle'
+  height?: Height
 }
+
+/** How high moving heads aim, above the floor wherever they point. */
+export type Height = 'floor' | 'people' | 'air'
+export const HEIGHTS: { id: Height; name: string; icon: string }[] = [
+  { id: 'floor', name: 'Floor', icon: '⤓' },
+  { id: 'people', name: 'People', icon: '☺︎' },
+  { id: 'air', name: 'In the air', icon: '⤒' },
+]
 
 export interface Look {
   id: string
@@ -359,7 +367,7 @@ export function newId() {
 }
 
 export function newLayer(colors: string[], area: Area = { zones: [] }): Layer {
-  return { area, colors, effect: 'solid', speed: 0.5, brightness: 1, lights: 'all', motion: 'still' }
+  return { area, colors, effect: 'solid', speed: 0.5, brightness: 1, lights: 'all', motion: 'still', height: 'people' }
 }
 
 /** CSS background for a look's tile. */

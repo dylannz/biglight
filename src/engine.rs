@@ -192,7 +192,7 @@ pub fn can_serve(f: &Fixture, d: &dyn Driver, layer: &Layer, room: &Room) -> Res
     if mover {
         let pose = f.pose().unwrap();
         let caps = d.caps();
-        let reachable = layer.area.targets(room).iter().any(|t| {
+        let reachable = layer.area.targets_at(room, layer.height).iter().any(|t| {
             let (x, y) = t.rect.centre();
             pose.aim(x as f64, y as f64, t.aim_z as f64, (0.0, 0.0), caps.pan_range as f64, caps.tilt_range as f64)
                 .is_some()
@@ -249,7 +249,7 @@ pub fn assign(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Roo
             .copied()
             .filter(|&i| registry.get(&fixtures[i].driver).is_some_and(|d| is_mover(&fixtures[i], d.as_ref())))
             .collect();
-        let targets = layer.area.targets(room).len().max(1);
+        let targets = layer.area.targets_at(room, layer.height).len().max(1);
         for (index, &fi) in members.iter().enumerate() {
             let target = movers.iter().position(|&m| m == fi).map(|j| {
                 // Movers are dealt out across the target rectangles, then
@@ -397,7 +397,7 @@ impl Live {
                 let layer = &self.look.layers[slot.layer];
                 want.color = layer_color(layer, slot.index, slot.count, t);
                 if let (Some((ti, across)), Some(pose)) = (slot.target, fixture.pose()) {
-                    if let Some(target) = layer.area.targets(room).get(ti) {
+                    if let Some(target) = layer.area.targets_at(room, layer.height).get(ti) {
                         let phase = slot.index as f32 / slot.count.max(1) as f32;
                         let (x, y, z) = target_point(layer, target, across, phase, t);
                         floor_z = room.floor_at(x, y);
@@ -513,7 +513,7 @@ pub fn explain(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Ro
 mod tests {
     use super::*;
     use crate::aim::{solve, Sample};
-    use crate::show::{AimCalibration, Area, Calibration, Part, Place};
+    use crate::show::{AimCalibration, Area, Calibration, Height, Part, Place};
 
     fn fixture(id: &str, driver: &str, address: u16, place: Option<(f32, f32)>) -> Fixture {
         Fixture {
@@ -537,6 +537,7 @@ mod tests {
             brightness: 1.0,
             lights: Uses::All,
             motion: Motion::Still,
+            height: Default::default(),
         }
     }
 
@@ -552,7 +553,15 @@ mod tests {
     /// synthetic marks.
     fn mover(id: &str, address: u16) -> Fixture {
         let rot = nalgebra::Rotation3::from_euler_angles(std::f64::consts::PI, 0.0, 0.0).inverse().into_inner();
-        let pos = nalgebra::Vector3::new(5.0, 4.5, 5.0);
+        mover_at(id, address, rot, nalgebra::Vector3::new(5.0, 4.5, 5.0))
+    }
+
+    /// A moving head standing on the floor in front of the stage, facing up.
+    fn standing_mover(id: &str, address: u16) -> Fixture {
+        mover_at(id, address, nalgebra::Matrix3::identity(), nalgebra::Vector3::new(5.0, 6.0, 0.3))
+    }
+
+    fn mover_at(id: &str, address: u16, rot: nalgebra::Matrix3<f64>, pos: nalgebra::Vector3<f64>) -> Fixture {
         let samples = [(2.0, 1.0), (8.0, 1.0), (8.0, 3.2), (2.0, 3.2), (5.0, 2.0)]
             .iter()
             .map(|&(x, y)| {
@@ -670,6 +679,32 @@ mod tests {
         frame(&mut live, &fixtures, 0.0);
         let (_, y) = live.shown[0].at.expect("beam lands");
         assert!(y > 5.0, "in the audience: {y}");
+    }
+
+    #[test]
+    fn movers_aim_at_the_floor_at_people_or_up_into_the_air() {
+        let area = Area { zones: vec!["stage".into()], part: Some(Part::Centre), rect: None };
+        let aim = |fixtures: &[Fixture], height| {
+            let mut live = Live::default();
+            live.go(look(vec![Layer { height, ..layer("#ffffff", area.clone()) }]), None, 0.0, Duration::ZERO);
+            frame(&mut live, fixtures, 0.0);
+            live.last["m"].aim
+        };
+        // Hung over the stage, pointing down.
+        let hung = vec![mover("m", 1)];
+        let pose = hung[0].pose().unwrap();
+        let (p, t) = aim(&hung, Height::Floor).unwrap();
+        let (x, y) = pose.floor_hit(p as f64, t as f64, 0.0).expect("the floor aim hits the floor");
+        assert!((x - 5.0).abs() < 0.1 && (y - 2.0).abs() < 0.1, "centre of the stage: {x},{y}");
+        let (p, t) = aim(&hung, Height::People).unwrap();
+        let (_, y) = pose.floor_hit(p as f64, t as f64, 0.0).unwrap();
+        assert!(y < 2.0 - 0.1, "aiming at chests, the beam carries on and lands nearer the light: {y}");
+        assert!(aim(&hung, Height::Air).is_none(), "a light hung facing down can't point up into the air");
+        // Standing on the floor, facing up: it can.
+        let standing = vec![standing_mover("m", 1)];
+        let pose = standing[0].pose().unwrap();
+        let (p, t) = aim(&standing, Height::Air).expect("reaches up");
+        assert!(pose.floor_hit(p as f64, t as f64, 0.0).is_none(), "beams in the air never reach the floor");
     }
 
     #[test]

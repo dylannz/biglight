@@ -161,6 +161,8 @@ h3 {
 }
 
 .run {
+  --plan-max: 40vh;
+  max-width: 1500px;
   padding-bottom: calc(env(safe-area-inset-bottom) + 170px);
 }
 
@@ -302,7 +304,7 @@ h3 {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 12px;
-  max-width: 1100px;
+  max-width: 1500px;
   margin: 0 auto;
 }
 
@@ -1059,4 +1061,101 @@ table.patch tr.bad td {
 .spot-title b {
   font-size: 21px;
   color: var(--text);
+}
+
+/* Floor / People / In the air: three big buttons for how high movers aim. */
+.heights {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 10px 0;
+}
+.heights button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 4px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+.heights button span {
+  font-size: 20px;
+  line-height: 1;
+}
+.heights button.on {
+  background: var(--accent);
+  color: #241600;
+  border-color: var(--accent);
+}
+
+/* ---------------------------------------------- bigger screens */
+
+/* Tablets and up: rows wrap instead of scrolling sideways, so every colour
+   and effect is in view at once. */
+@media (min-width: 600px) {
+  .run .chips.scroll {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .run .swatch-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+    overflow-x: visible;
+  }
+  .run .swatch-row .swatch {
+    width: auto;
+    height: 60px;
+  }
+  .run {
+    --plan-max: 46vh;
+  }
+}
+
+/* Wide screens (an iPad on its side, a laptop, a phone on its side): the room
+   plan on the left as big as fits, the controls and looks beside it. */
+@media (min-width: 900px), (orientation: landscape) and (min-width: 640px) {
+  .run-main.split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(340px, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .run-plan {
+    position: sticky;
+    top: 8px;
+  }
+  .run {
+    --plan-max: calc(100vh - 150px);
+    --plan-max: calc(100dvh - 150px);
+  }
+  .run-side > h3:first-of-type,
+  .run-side .paint + h3 {
+    margin-top: 18px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .run-main.split {
+    grid-template-columns: minmax(0, 1.25fr) minmax(400px, 1fr);
+  }
+}
+
+/* Short screens (a phone on its side): slimmer header and brightness bar so
+   the plan gets the height. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .run {
+    --plan-max: calc(100dvh - 130px);
+    padding-bottom: calc(env(safe-area-inset-bottom) + 90px);
+  }
+  .run .top {
+    min-height: 34px;
+  }
+  .controls {
+    padding-top: 8px;
+    padding-bottom: calc(env(safe-area-inset-bottom) + 8px);
+  }
+  .controls .slider.tall {
+    height: 50px;
+  }
 }

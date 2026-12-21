@@ -34,7 +34,7 @@ import {
   zoneRects,
 } from './api'
 import { Plan, PointerKind } from './Plan'
-import { PlanNote } from './Run'
+import { HeightButtons, PlanNote } from './Run'
 import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
 
@@ -960,6 +960,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const [listening, setListening] = useState<boolean | null>(null)
   const [zoneId, setZoneId] = useState<string | null>(null)
   const [size, setSize] = useState<{ w: number; d: number } | null>(null)
+  const [raised, setRaised] = useState<number | null>(null)
   const [si, setSi] = useState(0)
   const [pan, setPan] = useState(0)
   const [tilt, setTilt] = useState(0)
@@ -1059,9 +1060,11 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     }
   }
   const saveSize = async () => {
-    if (!size) return true
+    if (!size && raised === null) return true
     return save((s) => {
       const z = s.room.zones.find((x) => x.id === zone.id)!
+      if (raised !== null) z.floor = raised
+      if (!size) return
       const x0 = Math.min(z.rect.x0, z.rect.x1)
       const y0 = Math.min(z.rect.y0, z.rect.y1)
       z.rect = { x0, y0, x1: x0 + size.w, y1: y0 + size.d }
@@ -1123,6 +1126,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
                 onClick={() => {
                   setZoneId(z.id)
                   setSize(null)
+                  setRaised(null)
                 }}
               >
                 {z.name}
@@ -1149,6 +1153,18 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             unit=" m"
             onChange={(dd) => setSize({ w: size?.w ?? zw, d: dd })}
           />
+          <Num
+            label="How high its floor is off the ground (0 if it isn't raised)"
+            value={raised ?? zone.floor}
+            step={0.1}
+            min={0}
+            max={5}
+            unit=" m"
+            onChange={setRaised}
+          />
+          <p className="hint">
+            From this the light works out where people's heads and shoulders will be, so you never set that by hand.
+          </p>
           <button
             className="wide primary"
             onClick={async () => {
@@ -1398,7 +1414,6 @@ function RoomTab() {
           name: 'New zone',
           rect: { x0: (room.width - w) / 2, y0: (room.depth - h) / 2, x1: (room.width + w) / 2, y1: (room.depth + h) / 2 },
           floor: 0,
-          aim_height: 1.2,
           front: 'top',
           color: ['#7ee081', '#ff7ab6', '#b38cff', '#5ad1e6'][room.zones.length % 4],
         },
@@ -1473,15 +1488,6 @@ function RoomTab() {
             max={5}
             unit="m"
             onChange={(floor) => updateZone(zone.id, { floor })}
-          />
-          <Num
-            label="Moving heads aim this high above it"
-            value={zone.aim_height}
-            step={0.1}
-            min={0}
-            max={4}
-            unit="m"
-            onChange={(aim_height) => updateZone(zone.id, { aim_height })}
           />
           <label>
             Its front is the
@@ -1780,6 +1786,8 @@ function LayerEditor({
               </button>
             ))}
           </div>
+          <h3>Moving heads point at</h3>
+          <HeightButtons value={layer.height ?? 'people'} onChange={(height) => onChange({ height })} />
         </>
       )}
       {onRemove && (
