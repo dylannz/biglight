@@ -566,7 +566,7 @@ mod tests {
             .iter()
             .map(|&(x, y)| {
                 let d = (rot * (nalgebra::Vector3::new(x, y, 0.0) - pos)).normalize();
-                Sample { x, y, z: 0.0, pan: d.y.atan2(d.x).to_degrees(), tilt: d.z.acos().to_degrees() }
+                Sample { x, y, z: 0.0, pan: d.y.atan2(d.x).to_degrees(), tilt: d.z.acos().to_degrees(), ceiling: false }
             })
             .collect::<Vec<_>>();
         let pose = solve(&samples).unwrap();

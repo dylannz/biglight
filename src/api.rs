@@ -279,6 +279,9 @@ struct PointBody {
     id: String,
     x: f32,
     y: f32,
+    /// Height to point at; the floor there if left out.
+    #[serde(default)]
+    z: Option<f32>,
 }
 
 /// Point a calibrated moving head at a spot on the floor, to check it.
@@ -288,7 +291,7 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
         let Some(f) = show.fixtures.iter().find(|f| f.id == body.id).cloned() else {
             return problem(StatusCode::NOT_FOUND, "That light has been removed");
         };
-        (f, show.room.floor_at(body.x, body.y))
+        (f, body.z.unwrap_or_else(|| show.room.floor_at(body.x, body.y)))
     };
     let registry = app.registry.lock().clone();
     let (Some(pose), Some(driver)) = (fixture.pose(), registry.get(&fixture.driver)) else {

@@ -97,7 +97,9 @@ function LightsTab() {
 
   return (
     <section className="page">
-      <p className="lead">Your lights in DMX chain order. Tap one to place it on the room plan, aim it, or match its colour.</p>
+      <p className="lead">
+        Your lights in DMX chain order. Tap one to place it on the room plan, aim it, or match its colour.
+      </p>
       {fixtures.length > 0 && (
         <div className="button-row">
           <button onClick={() => setChecking(true)}>✓ Check each light</button>
@@ -106,8 +108,8 @@ function LightsTab() {
       )}
       {clashes.size > 0 && (
         <p className="warn-box">
-          {clashes.size} lights have addresses that run into each other, so they'll do strange things. Fix the
-          addresses (red below), or use the address sheet to space them all out.
+          {clashes.size} lights have addresses that run into each other, so they'll do strange things. Fix the addresses
+          (red below), or use the address sheet to space them all out.
         </p>
       )}
       {fixtures.map((f, i) => {
@@ -341,7 +343,10 @@ function VenueTab() {
           <button onClick={() => act(() => api.openVenue(v.name), `Now at ${v.name}`)}>Switch here</button>
           <button
             className="ghost"
-            onClick={() => confirm(`Forget ${v.name}? Its room and aiming will be gone.`) && act(() => api.forgetVenue(v.name), `Forgot ${v.name}`)}
+            onClick={() =>
+              confirm(`Forget ${v.name}? Its room and aiming will be gone.`) &&
+              act(() => api.forgetVenue(v.name), `Forgot ${v.name}`)
+            }
           >
             ✕
           </button>
@@ -369,7 +374,9 @@ function VenueTab() {
       <button
         className="wide primary"
         disabled={!newName.trim()}
-        onClick={() => act(() => api.newVenue(newName.trim(), copy), `Now at ${newName.trim()}`).then(() => setNewName(''))}
+        onClick={() =>
+          act(() => api.newVenue(newName.trim(), copy), `Now at ${newName.trim()}`).then(() => setNewName(''))
+        }
       >
         Make it and switch to it
       </button>
@@ -410,7 +417,9 @@ function AddLights({ onClose }: { onClose: () => void }) {
   const best = new Map<string, number>()
   for (const d of state.drivers) best.set(model(d), Math.max(best.get(model(d)) ?? 0, d.channels.length))
   const recommended = (d: Driver) =>
-    !!d.manufacturer && state.drivers.filter((x) => model(x) === model(d)).length > 1 && best.get(model(d)) === d.channels.length
+    !!d.manufacturer &&
+    state.drivers.filter((x) => model(x) === model(d)).length > 1 &&
+    best.get(model(d)) === d.channels.length
   const order = (list: Driver[]) =>
     [...list].sort(
       (a, b) =>
@@ -483,7 +492,8 @@ function AddLights({ onClose }: { onClose: () => void }) {
       {step === 'count' && kind && (
         <>
           <p className="lead">
-            <b>{kind.name}</b> - each one uses {width} channel{width > 1 ? 's' : ''}.
+            <b>{kind.name}</b> - each one uses {width} channel
+            {width > 1 ? 's' : ''}.
           </p>
           <label>
             Call them (they're numbered for you)
@@ -513,7 +523,10 @@ function AddLights({ onClose }: { onClose: () => void }) {
       {step === 'addresses' && (
         <>
           <p className="lead">Now set up each light by hand, using the buttons on its back:</p>
-          <HowToSet d={kind ?? undefined} address={added.length === 1 ? (state.show.fixtures.find((f) => f.id === added[0])?.address ?? null) : null} />
+          <HowToSet
+            d={kind ?? undefined}
+            address={added.length === 1 ? (state.show.fixtures.find((f) => f.id === added[0])?.address ?? null) : null}
+          />
           {added.length > 1 && <p>Each light's address:</p>}
           {state.show.fixtures
             .filter((f) => added.includes(f.id))
@@ -528,7 +541,9 @@ function AddLights({ onClose }: { onClose: () => void }) {
                 <FlashButton id={f.id} />
               </div>
             ))}
-          <p className="hint">Tap Flash: the right light should flash. Then tap each light in the list to put it on the room plan.</p>
+          <p className="hint">
+            Tap Flash: the right light should flash. Then tap each light in the list to put it on the room plan.
+          </p>
           <button className="wide primary" onClick={onClose}>
             All done
           </button>
@@ -695,7 +710,9 @@ function Discover({ start, onClose, onMade }: { start: number; onClose: () => vo
           ))}
           {moves && (
             <>
-              <p className="hint">How far does it turn? It's in the manual's specs (often pan 540°, tilt 270° or 180°).</p>
+              <p className="hint">
+                How far does it turn? It's in the manual's specs (often pan 540°, tilt 270° or 180°).
+              </p>
               <Num label="Pan range" value={panRange} onChange={setPanRange} step={10} min={90} max={720} unit="°" />
               <Num label="Tilt range" value={tiltRange} onChange={setTiltRange} step={10} min={45} max={360} unit="°" />
             </>
@@ -902,8 +919,8 @@ function MatchColour({ id, onClose }: { id: string; onClose: () => void }) {
   return (
     <Sheet title={`Match colours: ${fixture.name}`} onClose={onClose}>
       <p className="lead">
-        All lights are showing the test colour. If this one looks different, turn down whichever colour is too strong until
-        it matches.
+        All lights are showing the test colour. If this one looks different, turn down whichever colour is too strong
+        until it matches.
       </p>
       <div className="chips">
         {TEST_COLORS.map(([name, hex]) => (
@@ -935,7 +952,62 @@ interface Spot {
   y: number
   z: number
   name: string
+  ceiling?: boolean
 }
+
+/** For a light standing on the floor, which can't reach it: six spots on
+ * the ceiling, where it meets the walls, so no tape is needed. The stage is
+ * at the top of the plan, so "behind the stage" is the top wall. */
+function ceilingSpots(room: Room): Spot[] {
+  const { width: w, depth: d } = room
+  const z = room.ceiling ?? 3
+  return [
+    {
+      x: 0,
+      y: 0,
+      z,
+      ceiling: true,
+      name: 'Ceiling corner behind the stage, on the left',
+    },
+    {
+      x: w,
+      y: 0,
+      z,
+      ceiling: true,
+      name: 'Ceiling corner behind the stage, on the right',
+    },
+    {
+      x: w,
+      y: d,
+      z,
+      ceiling: true,
+      name: 'Ceiling corner at the far end, on the right',
+    },
+    {
+      x: 0,
+      y: d,
+      z,
+      ceiling: true,
+      name: 'Ceiling corner at the far end, on the left',
+    },
+    {
+      x: w / 2,
+      y: 0,
+      z,
+      ceiling: true,
+      name: 'Middle of the wall behind the stage, where it meets the ceiling',
+    },
+    {
+      x: 0,
+      y: d / 2,
+      z,
+      ceiling: true,
+      name: 'Middle of the left wall, where it meets the ceiling',
+    },
+  ]
+}
+
+const CEILING = 'ceiling'
 
 /** Six spots on a zone: its corners, the middle of its front edge and its
  * centre, described the way people think of them. Left and right are as you
@@ -988,7 +1060,13 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const caps = d?.caps
   const [step, setStep] = useState<AimStep>('check')
   const [listening, setListening] = useState<boolean | null>(null)
-  const [zoneId, setZoneId] = useState<string | null>(null)
+  // A zone's id, or CEILING; a light set up on the ceiling before starts there.
+  const [zoneId, setZoneId] = useState<string | null>(() => (fixture?.aim?.samples?.[0]?.ceiling ? CEILING : null))
+  const [roomSize, setRoomSize] = useState<{
+    w: number
+    d: number
+    h: number
+  } | null>(null)
   const [size, setSize] = useState<{ w: number; d: number } | null>(null)
   const [raised, setRaised] = useState<number | null>(null)
   const [si, setSi] = useState(0)
@@ -1024,8 +1102,11 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const r = zone.rect
   const zw = Math.abs(r.x1 - r.x0)
   const zd = Math.abs(r.y1 - r.y0)
-  const spots = spotsFor(zone)
+  const onCeiling = zoneId === CEILING
+  const spots = onCeiling ? ceilingSpots(room) : spotsFor(zone)
   const spot = spots[si]
+  /** What the beam is steered onto: tape, or a corner of the ceiling. */
+  const mark = onCeiling ? 'the spot' : 'the tape'
   const index = state.show.fixtures.findIndex((f) => f.id === id)
   const hp = caps.pan_range / 2
   const ht = caps.tilt_range / 2
@@ -1076,7 +1157,18 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       .then(reload)
       .catch((e) => say(`Couldn't save that spot: ${e instanceof Error ? e.message : e}`))
   const onSpot = () => {
-    const got = [...samples.filter((s) => s.spot !== si), { spot: si, x: spot.x, y: spot.y, z: spot.z, pan, tilt }]
+    const got = [
+      ...samples.filter((s) => s.spot !== si),
+      {
+        spot: si,
+        x: spot.x,
+        y: spot.y,
+        z: spot.z,
+        pan,
+        tilt,
+        ceiling: spot.ceiling,
+      },
+    ]
     setSamples(got)
     keep(got)
     goTo(si + 1, got)
@@ -1085,12 +1177,19 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const carryOn = () => {
     const draft = fixture.aim?.draft ?? []
     const near = (a: number, b: number) => Math.abs(a - b) < 0.02
-    const home = zones.find((z) => draft.every((s) => spotsFor(z).some((p) => near(p.x, s.x) && near(p.y, s.y))))
+    const home = draft[0]?.ceiling
+      ? CEILING
+      : zones.find((z) => draft.every((s) => spotsFor(z).some((p) => near(p.x, s.x) && near(p.y, s.y))))?.id
     setResume(false)
     if (!home) return
-    const theirs = spotsFor(home)
-    const got = draft.map((s) => ({ ...s, spot: theirs.findIndex((p) => near(p.x, s.x) && near(p.y, s.y)) }))
-    setZoneId(home.id)
+    const theirs = home === CEILING ? ceilingSpots(room) : spotsFor(zones.find((z) => z.id === home)!)
+    const got = draft
+      .map((s) => ({
+        ...s,
+        spot: theirs.findIndex((p) => near(p.x, s.x) && near(p.y, s.y)),
+      }))
+      .filter((s) => s.spot >= 0)
+    setZoneId(home)
     setSamples(got)
     setStep('spot')
     const first = theirs.findIndex((_, i) => !got.some((s) => s.spot === i))
@@ -1125,6 +1224,14 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     }
   }
   const saveSize = async () => {
+    if (onCeiling) {
+      if (!roomSize) return true
+      return save((s) => {
+        s.room.width = roomSize.w
+        s.room.depth = roomSize.d
+        s.room.ceiling = roomSize.h
+      })
+    }
     if (!size && raised === null) return true
     return save((s) => {
       const z = s.room.zones.find((x) => x.id === zone.id)!
@@ -1199,10 +1306,10 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       {step === 'floor' && (
         <>
           {progress(2)}
-          <h3>Which floor can it see?</h3>
+          <h3>Where can it reach?</h3>
           <p className="lead">
-            You'll point the light at 6 spots on one area of floor. Pick the area it can reach most easily - usually the
-            stage.
+            You'll point the light at 6 spots. Pick an area it can reach easily - usually the stage. If it stands on the
+            floor and can only point up, pick the ceiling.
           </p>
           <div className="chips">
             {zones.map((z) => (
@@ -1218,39 +1325,96 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
                 {z.name}
               </button>
             ))}
+            <button className={onCeiling ? 'chip on' : 'chip'} onClick={() => setZoneId(CEILING)}>
+              The ceiling
+            </button>
           </div>
-          <p>
-            Measure the real {zone.name.toLowerCase()} and put in its size. Everything is aimed from this, so the closer
-            the better.
-          </p>
-          <Num
-            label="Width (left to right)"
-            value={size?.w ?? zw}
-            step={0.1}
-            min={0.5}
-            unit=" m"
-            onChange={(w) => setSize({ w, d: size?.d ?? zd })}
-          />
-          <Num
-            label="Depth (front to back)"
-            value={size?.d ?? zd}
-            step={0.1}
-            min={0.5}
-            unit=" m"
-            onChange={(dd) => setSize({ w: size?.w ?? zw, d: dd })}
-          />
-          <Num
-            label="How high its floor is off the ground (0 if it isn't raised)"
-            value={raised ?? zone.floor}
-            step={0.1}
-            min={0}
-            max={5}
-            unit=" m"
-            onChange={setRaised}
-          />
-          <p className="hint">
-            From this the light works out where people's heads and shoulders will be, so you never set that by hand.
-          </p>
+          {onCeiling ? (
+            <>
+              <p>
+                Measure the room wall to wall, and how high the ceiling is. Everything is aimed from this, so the closer
+                the better.
+              </p>
+              <Num
+                label="Room width (left to right)"
+                value={roomSize?.w ?? room.width}
+                step={0.1}
+                min={1}
+                unit=" m"
+                onChange={(w) =>
+                  setRoomSize({
+                    w,
+                    d: roomSize?.d ?? room.depth,
+                    h: roomSize?.h ?? room.ceiling ?? 3,
+                  })
+                }
+              />
+              <Num
+                label="Room depth (stage end to far end)"
+                value={roomSize?.d ?? room.depth}
+                step={0.1}
+                min={1}
+                unit=" m"
+                onChange={(d) =>
+                  setRoomSize({
+                    w: roomSize?.w ?? room.width,
+                    d,
+                    h: roomSize?.h ?? room.ceiling ?? 3,
+                  })
+                }
+              />
+              <Num
+                label="Ceiling height"
+                value={roomSize?.h ?? room.ceiling ?? 3}
+                step={0.1}
+                min={1.5}
+                max={30}
+                unit=" m"
+                onChange={(h) =>
+                  setRoomSize({
+                    w: roomSize?.w ?? room.width,
+                    d: roomSize?.d ?? room.depth,
+                    h,
+                  })
+                }
+              />
+            </>
+          ) : (
+            <>
+              <p>
+                Measure the real {zone.name.toLowerCase()} and put in its size. Everything is aimed from this, so the
+                closer the better.
+              </p>
+              <Num
+                label="Width (left to right)"
+                value={size?.w ?? zw}
+                step={0.1}
+                min={0.5}
+                unit=" m"
+                onChange={(w) => setSize({ w, d: size?.d ?? zd })}
+              />
+              <Num
+                label="Depth (front to back)"
+                value={size?.d ?? zd}
+                step={0.1}
+                min={0.5}
+                unit=" m"
+                onChange={(dd) => setSize({ w: size?.w ?? zw, d: dd })}
+              />
+              <Num
+                label="How high its floor is off the ground (0 if it isn't raised)"
+                value={raised ?? zone.floor}
+                step={0.1}
+                min={0}
+                max={5}
+                unit=" m"
+                onChange={setRaised}
+              />
+              <p className="hint">
+                From this the light works out where people's heads and shoulders will be, so you never set that by hand.
+              </p>
+            </>
+          )}
           <button
             className="wide primary"
             onClick={async () => {
@@ -1265,9 +1429,13 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       {step === 'tape' && (
         <>
           {progress(3)}
-          <h3>Put tape on the floor</h3>
-          <p className="lead">Stick a small piece of tape at each of these 6 spots:</p>
-          <Plan room={room} selectedZones={[zone.id]} maxHeight="30vh">
+          <h3>{onCeiling ? 'Find these spots on the ceiling' : 'Put tape on the floor'}</h3>
+          <p className="lead">
+            {onCeiling
+              ? "No tape needed - they're where the ceiling meets the walls:"
+              : 'Stick a small piece of tape at each of these 6 spots:'}
+          </p>
+          <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="30vh">
             <SpotMarks spots={spots} />
           </Plan>
           <ol className="howto">
@@ -1283,7 +1451,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
               goTo(0, samples)
             }}
           >
-            The tape's down
+            {onCeiling ? 'Got it' : "The tape's down"}
           </button>
         </>
       )}
@@ -1296,13 +1464,13 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             <br />
             <b>{spot.name}</b>
           </p>
-          <Plan room={room} selectedZones={[zone.id]} maxHeight="18vh">
+          <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="18vh">
             <SpotMarks spots={spots} current={si} done={doneSpots} />
           </Plan>
           <p className="lead">
             {guessed
-              ? "I've pointed it where I think this spot is. Nudge it until the middle of the beam is on the tape."
-              : 'Steer the beam until its middle is on the tape.'}
+              ? `I've pointed it where I think this spot is. Nudge it until the middle of the beam is on ${mark}.`
+              : `Steer the beam until its middle is on ${mark}.`}
           </p>
           <div
             className="joypad"
@@ -1321,10 +1489,18 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             <span>Drag here, or use the arrows: ◀ ▶ swing it, ▲ ▼ tip it</span>
           </div>
           <div className="nudges">
-            <button aria-label="Swing one way" onClick={() => nudge(-big, 0)}>◀</button>
-            <button aria-label="Swing the other way" onClick={() => nudge(big, 0)}>▶</button>
-            <button aria-label="Tip one way" onClick={() => nudge(0, -big)}>▲</button>
-            <button aria-label="Tip the other way" onClick={() => nudge(0, big)}>▼</button>
+            <button aria-label="Swing one way" onClick={() => nudge(-big, 0)}>
+              ◀
+            </button>
+            <button aria-label="Swing the other way" onClick={() => nudge(big, 0)}>
+              ▶
+            </button>
+            <button aria-label="Tip one way" onClick={() => nudge(0, -big)}>
+              ▲
+            </button>
+            <button aria-label="Tip the other way" onClick={() => nudge(0, big)}>
+              ▼
+            </button>
           </div>
           <div className="chips">
             <button className={!small ? 'chip on' : 'chip'} onClick={() => setSmall(false)}>
@@ -1337,14 +1513,21 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
           <details className="howto-box">
             <summary>Can't see the beam? Going the wrong way?</summary>
             <ul className="howto">
-              <li>It may be pointing at the ceiling or a wall. Keep tipping (▲ or ▼) until it lands on the floor.</li>
-              <li>If swinging right moves the beam left, that's normal - it depends which way the light faces. Just go the other way.</li>
+              <li>
+                {onCeiling
+                  ? 'It may be pointing at a wall or the floor. Keep tipping (▲ or ▼) until it lands on the ceiling.'
+                  : 'It may be pointing at the ceiling or a wall. Keep tipping (▲ or ▼) until it lands on the floor.'}
+              </li>
+              <li>
+                If swinging right moves the beam left, that's normal - it depends which way the light faces. Just go the
+                other way.
+              </li>
               <li>Use big moves to get close, then tiny moves to land it exactly.</li>
               <li>If it really can't reach this spot, skip it.</li>
             </ul>
           </details>
           <button className="wide primary" onClick={onSpot} disabled={busy}>
-            ✓ It's on the tape
+            ✓ It's on {mark}
           </button>
           <div className="buttons">
             <button onClick={() => goTo(si + 1, samples)} disabled={busy}>
@@ -1365,18 +1548,22 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
           <p className="ok">{poseSummary(pose)}</p>
           {pose.error_deg > 2 && (
             <p className="warn">
-              It doesn't quite add up - maybe a spot was missed, or the size of the {zone.name.toLowerCase()} is off.
-              Measure it again and redo it for the best aim.
+              It doesn't quite add up - maybe a spot was missed, or the size of the{' '}
+              {onCeiling ? 'room' : zone.name.toLowerCase()} is off. Measure it again and redo it for the best aim.
             </p>
           )}
-          <p className="lead">Try it: tap anywhere on the plan and the light should go there.</p>
+          <p className="lead">
+            Try it: tap anywhere on the plan and the light should go there
+            {onCeiling ? ', on the ceiling' : ''}.
+          </p>
           <Plan
             room={room}
             fixtures={state.show.fixtures}
             lights={frame?.lights}
             maxHeight="40vh"
             onPointer={(kind, x, y) => {
-              if (kind !== 'move') api.point(id, x, y).catch((e) => say(e.message))
+              if (kind !== 'move')
+                api.point(id, x, y, onCeiling ? room.ceiling : undefined).catch((e) => say(e.message))
             }}
           >
             <SpotMarks spots={spots} />
@@ -1385,7 +1572,9 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             )}
           </Plan>
           <p className="hint">
-            The other moving heads can use the same tape - set up each one the same way.
+            {onCeiling
+              ? 'Set up the other moving heads the same way, on the same spots.'
+              : 'The other moving heads can use the same tape - set up each one the same way.'}
           </p>
           <div className="buttons">
             <button
@@ -1431,7 +1620,12 @@ function RoomTab() {
   const box = (z: Zone) => {
     const x0 = Math.min(z.rect.x0, z.rect.x1)
     const y0 = Math.min(z.rect.y0, z.rect.y1)
-    return { x0, y0, w: Math.abs(z.rect.x1 - z.rect.x0), d: Math.abs(z.rect.y1 - z.rect.y0) }
+    return {
+      x0,
+      y0,
+      w: Math.abs(z.rect.x1 - z.rect.x0),
+      d: Math.abs(z.rect.y1 - z.rect.y0),
+    }
   }
   const setBox = (z: Zone, b: { x0: number; y0: number; w: number; d: number }) => {
     const r = (v: number) => Math.round(v * 100) / 100
@@ -1467,7 +1661,12 @@ function RoomTab() {
         {
           id,
           name: `Zone ${room.zones.length + 1}`,
-          rect: { x0: (room.width - w) / 2, y0: (room.depth - h) / 2, x1: (room.width + w) / 2, y1: (room.depth + h) / 2 },
+          rect: {
+            x0: (room.width - w) / 2,
+            y0: (room.depth - h) / 2,
+            x1: (room.width + w) / 2,
+            y1: (room.depth + h) / 2,
+          },
           floor: 0,
           front: 'top',
           color: ['#7ee081', '#ff7ab6', '#b38cff', '#5ad1e6'][room.zones.length % 4],
@@ -1517,7 +1716,10 @@ function RoomTab() {
           onDone={() => setSelected(null)}
           onDelete={() => {
             if (confirm(`Delete the zone ${zone.name}?`)) {
-              saveRoom({ ...room, zones: room.zones.filter((z) => z.id !== zone.id) })
+              saveRoom({
+                ...room,
+                zones: room.zones.filter((z) => z.id !== zone.id),
+              })
               setSelected(null)
             }
           }}
@@ -1526,9 +1728,34 @@ function RoomTab() {
         <>
           <h3>Room size</h3>
           <div className="grid2">
-            <Num label="Width" value={room.width} step={0.5} min={2} max={100} unit="m" onChange={(width) => saveRoom({ ...room, width })} />
-            <Num label="Depth" value={room.depth} step={0.5} min={2} max={100} unit="m" onChange={(depth) => saveRoom({ ...room, depth })} />
+            <Num
+              label="Width"
+              value={room.width}
+              step={0.5}
+              min={2}
+              max={100}
+              unit="m"
+              onChange={(width) => saveRoom({ ...room, width })}
+            />
+            <Num
+              label="Depth"
+              value={room.depth}
+              step={0.5}
+              min={2}
+              max={100}
+              unit="m"
+              onChange={(depth) => saveRoom({ ...room, depth })}
+            />
           </div>
+          <Num
+            label="Ceiling height"
+            value={room.ceiling ?? 3}
+            step={0.1}
+            min={1.5}
+            max={30}
+            unit="m"
+            onChange={(ceiling) => saveRoom({ ...room, ceiling })}
+          />
           <p className="hint">To put a light on the plan, tap it in the Lights tab.</p>
         </>
       )}
@@ -1561,7 +1788,9 @@ function ZoneCard({
           className="zone-name"
           defaultValue={zone.name}
           aria-label="Zone name"
-          onBlur={(e) => e.target.value.trim() && e.target.value !== zone.name && onChange({ name: e.target.value.trim() })}
+          onBlur={(e) =>
+            e.target.value.trim() && e.target.value !== zone.name && onChange({ name: e.target.value.trim() })
+          }
         />
         <button className="primary" onClick={onDone}>
           Done
@@ -1604,7 +1833,10 @@ function ZoneCard({
       <label>
         Which edge faces the action?
         <div className="chips">
-          <button className={`chip ${zone.front === 'bottom' ? 'on' : ''}`} onClick={() => onChange({ front: 'bottom' })}>
+          <button
+            className={`chip ${zone.front === 'bottom' ? 'on' : ''}`}
+            onClick={() => onChange({ front: 'bottom' })}
+          >
             ↓ Bottom (a stage)
           </button>
           <button className={`chip ${zone.front === 'top' ? 'on' : ''}`} onClick={() => onChange({ front: 'top' })}>
@@ -1648,7 +1880,16 @@ function LooksTab() {
           </div>
         </div>
       ))}
-      <button className="wide primary" onClick={() => setEditing({ id: '', name: 'New look', layers: [newLayer(['#ff9a3c'])] })}>
+      <button
+        className="wide primary"
+        onClick={() =>
+          setEditing({
+            id: '',
+            name: 'New look',
+            layers: [newLayer(['#ff9a3c'])],
+          })
+        }
+      >
         + New look
       </button>
       {editing && <LookEditor look={editing} onClose={() => setEditing(null)} />}
@@ -1680,7 +1921,10 @@ function LookEditor({ look: start, onClose }: { look: Look; onClose: () => void 
     preview(l)
   }
   const setLayer = (i: number, change: Partial<Layer>) =>
-    update({ ...look, layers: look.layers.map((l, j) => (j === i ? { ...l, ...change } : l)) })
+    update({
+      ...look,
+      layers: look.layers.map((l, j) => (j === i ? { ...l, ...change } : l)),
+    })
 
   const commit = async () => {
     const ok = await save((s) => {
@@ -1700,8 +1944,15 @@ function LookEditor({ look: start, onClose }: { look: Look; onClose: () => void 
         Name
         <input value={look.name} onChange={(e) => setLook({ ...look, name: e.target.value })} />
       </label>
-      <Plan room={room} fixtures={state.show.fixtures} highlight={look.layers[open] ? zoneRects(look.layers[open].area, room) : []} maxHeight="28vh" />
-      <p className="hint">A look is made of parts. Later parts go on top - e.g. everything warm, then the left of the stage red.</p>
+      <Plan
+        room={room}
+        fixtures={state.show.fixtures}
+        highlight={look.layers[open] ? zoneRects(look.layers[open].area, room) : []}
+        maxHeight="28vh"
+      />
+      <p className="hint">
+        A look is made of parts. Later parts go on top - e.g. everything warm, then the left of the stage red.
+      </p>
       {look.layers.map((layer, i) =>
         i === open ? (
           <LayerEditor
@@ -1714,7 +1965,10 @@ function LookEditor({ look: start, onClose }: { look: Look; onClose: () => void 
             onRemove={
               look.layers.length > 1
                 ? () => {
-                    update({ ...look, layers: look.layers.filter((_, j) => j !== i) })
+                    update({
+                      ...look,
+                      layers: look.layers.filter((_, j) => j !== i),
+                    })
                     setOpen(0)
                   }
                 : undefined
@@ -1736,7 +1990,16 @@ function LookEditor({ look: start, onClose }: { look: Look; onClose: () => void 
         className="wide"
         onClick={() => {
           const stage = room.zones[0]?.id
-          update({ ...look, layers: [...look.layers, newLayer(['#1b4dff'], { zones: stage ? [stage] : [], part: 'left' })] })
+          update({
+            ...look,
+            layers: [
+              ...look.layers,
+              newLayer(['#1b4dff'], {
+                zones: stage ? [stage] : [],
+                part: 'left',
+              }),
+            ],
+          })
           setOpen(look.layers.length)
         }}
       >
@@ -1780,18 +2043,29 @@ function LayerEditor({
     <div className="card">
       <h3>Where</h3>
       <div className="chips">
-        <button className={`chip ${area.zones.length === 0 && !area.rect ? 'on' : ''}`} onClick={() => onChange({ area: { zones: [], part: area.part } })}>
+        <button
+          className={`chip ${area.zones.length === 0 && !area.rect ? 'on' : ''}`}
+          onClick={() => onChange({ area: { zones: [], part: area.part } })}
+        >
           Everywhere
         </button>
         {room.zones.map((z) => (
-          <button key={z.id} className={`chip ${area.zones.includes(z.id) ? 'on' : ''}`} onClick={() => toggleZone(z.id)}>
+          <button
+            key={z.id}
+            className={`chip ${area.zones.includes(z.id) ? 'on' : ''}`}
+            onClick={() => toggleZone(z.id)}
+          >
             {z.name}
           </button>
         ))}
       </div>
       <div className="chips small">
         {PARTS.map((p) => (
-          <button key={p.name} className={`chip ${(area.part ?? null) === p.id ? 'on' : ''}`} onClick={() => onChange({ area: { ...area, part: p.id } })}>
+          <button
+            key={p.name}
+            className={`chip ${(area.part ?? null) === p.id ? 'on' : ''}`}
+            onClick={() => onChange({ area: { ...area, part: p.id } })}
+          >
             {p.name}
           </button>
         ))}
@@ -1805,7 +2079,12 @@ function LayerEditor({
       <h3>Colours</h3>
       <div className="colors">
         {layer.colors.map((c, i) => (
-          <button key={i} className={`color ${i === which ? 'on' : ''}`} style={{ background: c }} onClick={() => setWhich(i)} />
+          <button
+            key={i}
+            className={`color ${i === which ? 'on' : ''}`}
+            style={{ background: c }}
+            onClick={() => setWhich(i)}
+          />
         ))}
         {layer.colors.length < 6 && (
           <button
@@ -1832,7 +2111,11 @@ function LayerEditor({
       </div>
       <ColorPicker
         value={layer.colors[which] ?? '#ffffff'}
-        onChange={(hex) => onChange({ colors: layer.colors.map((c, i) => (i === which ? hex : c)) })}
+        onChange={(hex) =>
+          onChange({
+            colors: layer.colors.map((c, i) => (i === which ? hex : c)),
+          })
+        }
       />
 
       <h3>Effect</h3>
@@ -1865,7 +2148,11 @@ function LayerEditor({
                 ['movers', 'Moving heads only'],
               ] as const
             ).map(([id, name]) => (
-              <button key={id} className={`chip ${layer.lights === id ? 'on' : ''}`} onClick={() => onChange({ lights: id })}>
+              <button
+                key={id}
+                className={`chip ${layer.lights === id ? 'on' : ''}`}
+                onClick={() => onChange({ lights: id })}
+              >
                 {name}
               </button>
             ))}
@@ -1879,7 +2166,11 @@ function LayerEditor({
                 ['circle', 'Circle'],
               ] as const
             ).map(([id, name]) => (
-              <button key={id} className={`chip ${layer.motion === id ? 'on' : ''}`} onClick={() => onChange({ motion: id })}>
+              <button
+                key={id}
+                className={`chip ${layer.motion === id ? 'on' : ''}`}
+                onClick={() => onChange({ motion: id })}
+              >
                 {name}
               </button>
             ))}
@@ -1917,7 +2208,10 @@ function BoxTab() {
       <p className={output.connected ? 'ok' : 'warn'}>
         {output.connected ? `Connected: ${output.name} (${output.port})` : (output.problem ?? 'Not connected')}
       </p>
-      <button className={`choice ${!chosen ? 'on' : ''}`} onClick={() => save((s) => void (s.settings.dmx_port = null))}>
+      <button
+        className={`choice ${!chosen ? 'on' : ''}`}
+        onClick={() => save((s) => void (s.settings.dmx_port = null))}
+      >
         <b>Find it automatically</b>
         <span>Recommended. Works with Enttec DMX USB Pro and DMXking ultraDMX.</span>
       </button>
@@ -1944,8 +2238,8 @@ function BoxTab() {
 
       <h3>On your phone or iPad</h3>
       <p className="hint">
-        Open <b>{location.host}</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens like an
-        app.
+        Open <b>{location.host}</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens like
+        an app.
       </p>
       <p className="hint">Every change to the setup is saved with its history on the light box, so nothing is lost.</p>
     </section>

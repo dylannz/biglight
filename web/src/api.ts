@@ -66,17 +66,20 @@ export function setupSteps(d: DriverDef | undefined, address: number | null) {
   const channels = d?.channels.length ?? 1
   const fill = (s: string) =>
     s
-      .split('{address3}').join(address === null ? 'its address' : pad3(address))
-      .split('{address}').join(address === null ? 'its address' : String(address))
-      .split('{channels}').join(String(channels))
-      .split('{dips}').join(address === null ? '(see the address sheet)' : dipSwitches(address).join(', '))
+      .split('{address3}')
+      .join(address === null ? 'its address' : pad3(address))
+      .split('{address}')
+      .join(address === null ? 'its address' : String(address))
+      .split('{channels}')
+      .join(String(channels))
+      .split('{dips}')
+      .join(address === null ? '(see the address sheet)' : dipSwitches(address).join(', '))
   if (d?.setup?.length) return d.setup.map(fill)
   const steps = [
     'Find the buttons on the light (usually MODE or MENU, UP, DOWN and ENTER) and press MODE/MENU until you see an address, like A001 or d001.',
     'Press ENTER, then UP or DOWN until it shows {address3}, then ENTER.',
   ]
-  if (channels > 1)
-    steps.push('If the menu has a channel mode (shown like 7CH), set it to {channels}CH.')
+  if (channels > 1) steps.push('If the menu has a channel mode (shown like 7CH), set it to {channels}CH.')
   steps.push(
     address === null
       ? 'If it has DIP switches instead of a display, the address sheet says which to turn on.'
@@ -123,6 +126,7 @@ export interface Mark {
 export interface Room {
   width: number
   depth: number
+  ceiling?: number
   zones: Zone[]
   marks: Mark[]
 }
@@ -139,6 +143,8 @@ export interface Sample {
   z: number
   pan: number
   tilt: number
+  /** Marked on the ceiling: the light is below it. */
+  ceiling?: boolean
 }
 
 export interface Pose {
@@ -327,7 +333,8 @@ export const api = {
     call<{ rev: number }>('POST', '/api/calibrate', { id, calibration }),
   manual: (id: string, state: { color: string; pan?: number; tilt?: number; zoom?: number } | null) =>
     call<void>('POST', '/api/manual', { id, ...(state ?? {}) }),
-  point: (id: string, x: number, y: number) => call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y }),
+  point: (id: string, x: number, y: number, z?: number) =>
+    call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y, z }),
   guessAim: (id: string, samples: Sample[], x: number, y: number) =>
     call<{ pan: number; tilt: number }>('POST', '/api/aim/guess', { id, samples, x, y }),
   saveAim: (id: string, samples: Sample[], draft = false) =>

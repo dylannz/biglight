@@ -34,6 +34,11 @@ pub struct Sample {
     pub z: f64,
     pub pan: f64,
     pub tilt: f64,
+    /// The mark is overhead (on the ceiling), so the light is below it.
+    /// Marks seen from below look just like their mirror image seen from
+    /// above; this says which.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ceiling: bool,
 }
 
 /// Where a moving head hangs and how it is turned, worked out from samples.
@@ -205,14 +210,15 @@ fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, 
     let (r1, r2, t) = (h1 * scale, h2 * scale, h3 * scale);
 
     // The third column is r1 × r2 or its mirror image; the right one puts
-    // the light above the floor.
+    // the light above the floor (or below the ceiling).
+    let overhead = samples[0].ceiling;
     let mut best: Option<(Matrix3<f64>, Vector3<f64>)> = None;
     for sign in [1.0, -1.0] {
         let raw = Matrix3::from_columns(&[r1, r2, r1.cross(&r2) * sign]);
         let svd = raw.svd(true, true);
         let rot = svd.u.unwrap() * svd.v_t.unwrap();
         let pos = -(rot.transpose() * t);
-        if pos.z > 0.0 && best.is_none() {
+        if (pos.z > 0.0) != overhead && best.is_none() {
             best = Some((rot, pos));
         }
     }
@@ -323,7 +329,7 @@ mod tests {
                 .map(|(i, &(x, y))| {
                     let (pan, tilt) = self.pan_tilt(x, y);
                     let wobble = noise * if i % 2 == 0 { 1.0 } else { -1.0 };
-                    Sample { x, y, z: 0.0, pan: pan + wobble, tilt: tilt - wobble }
+                    Sample { x, y, z: 0.0, pan: pan + wobble, tilt: tilt - wobble, ceiling: false }
                 })
                 .collect()
         }
@@ -378,13 +384,44 @@ mod tests {
     }
 
     #[test]
+    fn marks_on_the_ceiling_for_a_light_standing_on_the_floor() {
+        // Base on the floor, facing up, turned a little; the room's ceiling
+        // corners and two wall middles, 2.6 m up.
+        let rot = Rotation3::from_euler_angles(0.05, -0.08, 0.7).into_inner();
+        let pos = Vector3::new(4.0, 5.0, 0.3);
+        let (w, d, h) = (8.0, 10.0, 2.6);
+        let marks = [(0.0, 0.0), (w, 0.0), (w, d), (0.0, d), (w / 2.0, 0.0), (0.0, d / 2.0)];
+        let sample = |ceiling| {
+            marks
+                .iter()
+                .map(|&(x, y)| {
+                    let v = (rot * (Vector3::new(x, y, h) - pos)).normalize();
+                    Sample { x, y, z: h, pan: v.y.atan2(v.x).to_degrees(), tilt: v.z.acos().to_degrees(), ceiling }
+                })
+                .collect::<Vec<_>>()
+        };
+        let pose = solve(&sample(true)).unwrap();
+        let at = Vector3::from(pose.pos);
+        assert!((at - pos).norm() < 0.01, "found it on the floor: {at:?}");
+        // and it can be sent anywhere, at any height, from there
+        let want = (rot * (Vector3::new(6.0, 2.0, 1.5) - pos)).normalize();
+        let (p, t) = pose.aim(6.0, 2.0, 1.5, (0.0, 0.0), 540.0, 270.0).unwrap();
+        let got = direction(p, t);
+        assert!(want.angle(&got).to_degrees() < 0.1);
+        // Without saying the marks are overhead, it puts the light above
+        // the ceiling instead: the mirror image.
+        let mirrored = solve(&sample(false)).unwrap();
+        assert!(mirrored.pos[2] > h, "{:?}", mirrored.pos);
+    }
+
+    #[test]
     fn marks_on_a_raised_stage() {
         let rig = Rig::new(false);
         let samples: Vec<Sample> = [(1.0, 1.0), (7.0, 1.0), (7.0, 4.0), (1.0, 4.0)]
             .iter()
             .map(|&(x, y)| {
                 let d = (rig.rot * (Vector3::new(x, y, 0.8) - rig.pos)).normalize();
-                Sample { x, y, z: 0.8, pan: d.y.atan2(d.x).to_degrees(), tilt: d.z.acos().to_degrees() }
+                Sample { x, y, z: 0.8, pan: d.y.atan2(d.x).to_degrees(), tilt: d.z.acos().to_degrees(), ceiling: false }
             })
             .collect();
         let pose = solve(&samples).unwrap();
@@ -405,7 +442,7 @@ mod tests {
             .iter()
             .map(|&(x, y)| {
                 let (pan, tilt) = rig.pan_tilt(x, y);
-                Sample { x, y, z: 0.0, pan: pan / sp, tilt: tilt / st }
+                Sample { x, y, z: 0.0, pan: pan / sp, tilt: tilt / st, ceiling: false }
             })
             .collect();
         let pose = solve(&samples).unwrap();
@@ -436,7 +473,7 @@ mod tests {
             .map(|i| {
                 let x = 1.0 + i as f64;
                 let (pan, tilt) = rig.pan_tilt(x, 2.0);
-                Sample { x, y: 2.0, z: 0.0, pan, tilt }
+                Sample { x, y: 2.0, z: 0.0, pan, tilt, ceiling: false }
             })
             .collect();
         assert!(solve(&line).is_err());

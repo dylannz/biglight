@@ -112,8 +112,16 @@ pub struct Mark {
 pub struct Room {
     pub width: f32,
     pub depth: f32,
+    /// Ceiling height: moving heads standing on the floor are set up by
+    /// aiming at the corners up there.
+    #[serde(default = "default_ceiling")]
+    pub ceiling: f32,
     pub zones: Vec<Zone>,
     pub marks: Vec<Mark>,
+}
+
+fn default_ceiling() -> f32 {
+    3.0
 }
 
 impl Room {
@@ -144,6 +152,7 @@ impl Default for Room {
         Self {
             width: 10.0,
             depth: 12.0,
+            ceiling: default_ceiling(),
             zones: vec![
                 Zone {
                     id: "stage".into(),
