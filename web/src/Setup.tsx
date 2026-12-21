@@ -1336,8 +1336,17 @@ function RoomTab() {
   const fixtures = state.show.fixtures.map((f) => (placing[f.id] && f.place ? { ...f, place: { ...f.place, ...placing[f.id] } } : f))
 
   const saveRoom = (next: Room) => save((s) => void (s.room = next)).then(() => setDraft(null))
-  const updateZone = (id: string, change: Partial<Zone>) =>
-    saveRoom({ ...room, zones: room.zones.map((z) => (z.id === id ? { ...z, ...change } : z)) })
+  const updateZone = (id: string, change: Partial<Zone>) => {
+    const zones = room.zones.map((z) => (z.id === id ? { ...z, ...change } : z))
+    // A zone made bigger than the room makes the room bigger too.
+    const r = change.rect
+    saveRoom({
+      ...room,
+      zones,
+      width: r ? Math.max(room.width, r.x0, r.x1) : room.width,
+      depth: r ? Math.max(room.depth, r.y0, r.y1) : room.depth,
+    })
+  }
 
   const onPointer = (kind: PointerKind, x: number, y: number) => {
     if (kind === 'down') {
@@ -1480,6 +1489,32 @@ function RoomTab() {
             Name
             <input defaultValue={zone.name} key={zone.id} onBlur={(e) => updateZone(zone.id, { name: e.target.value || zone.name })} />
           </label>
+          <div className="grid2">
+            <Num
+              label="Width (left to right)"
+              value={Math.abs(zone.rect.x1 - zone.rect.x0)}
+              step={0.1}
+              min={0.5}
+              max={100}
+              unit="m"
+              onChange={(w) => {
+                const x0 = Math.min(zone.rect.x0, zone.rect.x1)
+                updateZone(zone.id, { rect: { ...zone.rect, x0, x1: x0 + w } })
+              }}
+            />
+            <Num
+              label="Depth (front to back)"
+              value={Math.abs(zone.rect.y1 - zone.rect.y0)}
+              step={0.1}
+              min={0.5}
+              max={100}
+              unit="m"
+              onChange={(d) => {
+                const y0 = Math.min(zone.rect.y0, zone.rect.y1)
+                updateZone(zone.id, { rect: { ...zone.rect, y0, y1: y0 + d } })
+              }}
+            />
+          </div>
           <Num
             label="Floor height (a raised stage)"
             value={zone.floor}
