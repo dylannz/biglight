@@ -1,0 +1,36 @@
+{
+  "id": "chauvet-slimpar-56-7",
+  "name": "Chauvet SlimPAR 56, 7 ch",
+  "manufacturer": "Chauvet",
+  "hint": "RGB par. On the light: MENU until 7-CH shows, ENTER, set d 1-506.",
+  "channels": [
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Colour macros (off)"
+    },
+    {
+      "cap": "shutter",
+      "open": 0,
+      "closed": 0,
+      "label": "Strobe / auto speed (0 = none)"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Auto / sound programs (off)"
+    },
+    {
+      "cap": "dimmer"
+    }
+  ]
+}

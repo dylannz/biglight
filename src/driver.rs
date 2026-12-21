@@ -418,6 +418,10 @@ mod tests {
     #[test]
     fn red_on_a_seven_channel_par() {
         assert_eq!(render("par-7", lit("#ff0000")), vec![255, 255, 0, 0, 0, 0, 0]);
+        assert_eq!(render("chauvet-slimpar-56-7", lit("#ff0000")), vec![255, 0, 0, 0, 0, 0, 255]);
+        assert_eq!(render("chauvet-4bar-lt-quadbt-6", lit("#0000ff")), vec![0, 0, 255, 0, 255, 0]);
+        let orange = render("chauvet-4bar-lt-quadbt-4", lit("#ff8000"));
+        assert!(orange[3] > 0 && orange[2] == 0, "amber helps make orange: {orange:?}");
     }
 
     #[test]
