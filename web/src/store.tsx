@@ -24,6 +24,7 @@ export function useLights() {
 export function LightsProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State | null>(null)
   const [frame, setFrame] = useState<Frame | null>(null)
+  const build = useRef<string | null>(null)
   const [online, setOnline] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const stateRef = useRef<State | null>(null)
@@ -75,7 +76,15 @@ export function LightsProvider({ children }: { children: ReactNode }) {
         setOnline(true)
         reload()
       }
-      socket.onmessage = (e) => setFrame(JSON.parse(e.data))
+      socket.onmessage = (e) => {
+        const f = JSON.parse(e.data) as Frame
+        // A new version of the app was installed on the light box: load it.
+        if (f.build) {
+          if (build.current && build.current !== f.build) location.reload()
+          build.current = f.build
+        }
+        setFrame(f)
+      }
       socket.onclose = () => {
         setOnline(false)
         if (!closed) retry = setTimeout(connect, 1500)

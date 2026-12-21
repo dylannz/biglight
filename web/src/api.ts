@@ -221,6 +221,7 @@ export interface LightFrame {
 
 export interface Frame {
   rev: number
+  build?: string
   look_id: string | null
   look_name: string
   master: number

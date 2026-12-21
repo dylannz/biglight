@@ -14,6 +14,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::aim::{self, Sample};
 use crate::color::Rgb;
@@ -48,6 +49,12 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/venues/forget", post(forget_venue))
         .route("/api/live", get(live))
         .fallback_service(ServeDir::new(web_dir).fallback(ServeFile::new(index)))
+        // Phones must check for a new app each time (a 304 when nothing
+        // changed), or an installed home-screen app keeps an old version.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-cache"),
+        ))
         .with_state(app)
 }
 

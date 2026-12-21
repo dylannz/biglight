@@ -39,6 +39,9 @@ pub struct App {
     raw_set_at: Mutex<Option<Instant>>,
 }
 
+/// The web app's build, so open phones can tell when to reload.
+static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// What survives a restart besides the show: which look was on.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Resume {
@@ -81,6 +84,14 @@ async fn main() -> anyhow::Result<()> {
 
     let data_dir = std::env::var("BIGLIGHT_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("data"));
     let web_dir = std::env::var("BIGLIGHT_WEB").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("web/dist"));
+    // Which app the phones should be running: changes when a new one is built.
+    let index = std::fs::read(web_dir.join("index.html")).unwrap_or_default();
+    let _ = BUILD.set(format!("{:x}", {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        index.hash(&mut h);
+        h.finish()
+    }));
     let port: u16 = std::env::var("BIGLIGHT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
 
     let store = Store::new(&data_dir);
@@ -193,6 +204,7 @@ fn render_loop(app: Arc<App>) {
             frame_no.is_multiple_of(3).then(|| {
                 serde_json::json!({
                     "rev": rev,
+                    "build": BUILD.get().map(String::as_str).unwrap_or(""),
                     "look_id": live.look_id,
                     "look_name": live.look.name,
                     "master": live.master,
