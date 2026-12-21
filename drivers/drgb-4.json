@@ -1,0 +1,18 @@
+{
+  "id": "drgb-4",
+  "name": "Dimmer + RGB (4 ch)",
+  "channels": [
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    }
+  ]
+}

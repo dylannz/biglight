@@ -4,8 +4,11 @@
 //! small web server for the phone app (REST to change things, a WebSocket that
 //! streams what the lights are doing).
 
+mod aim;
 mod api;
+mod color;
 mod dmx;
+mod driver;
 mod engine;
 mod show;
 
@@ -19,14 +22,15 @@ use tokio::sync::{mpsc, watch};
 
 use dmx::{DmxOutput, OutputStatus, UNIVERSE_SIZE};
 use engine::Live;
-use show::{Profile, Show, Store};
+use driver::Registry;
+use show::{Show, Store};
 
 const FRAME: Duration = Duration::from_millis(25);
 
 pub struct App {
     pub store: Store,
     pub show: Mutex<Show>,
-    pub profiles: Mutex<Vec<Profile>>,
+    pub registry: Mutex<Arc<Registry>>,
     pub live: Mutex<Live>,
     pub status: Mutex<OutputStatus>,
     pub started: Instant,
@@ -50,7 +54,7 @@ impl App {
     /// Record a change to the show: bump the revision and save soon.
     pub fn changed(&self, show: &mut Show, message: impl Into<String>) {
         show.rev += 1;
-        *self.profiles.lock() = show.all_profiles();
+        *self.registry.lock() = Arc::new(Registry::new(&show.drivers));
         let _ = self.save_tx.send(message.into());
     }
 
@@ -83,14 +87,14 @@ async fn main() -> anyhow::Result<()> {
     let show = store.load();
     store.save(&show)?;
     store.commit("Start biglight");
-    let profiles = show.all_profiles();
+    let registry = Arc::new(Registry::new(&show.drivers));
 
     let (save_tx, save_rx) = mpsc::unbounded_channel();
     let (frames, _) = watch::channel(String::new());
     let app = Arc::new(App {
         store,
         show: Mutex::new(show),
-        profiles: Mutex::new(profiles),
+        registry: Mutex::new(registry),
         live: Mutex::new(Live::default()),
         status: Mutex::new(OutputStatus::default()),
         started: Instant::now(),
@@ -177,14 +181,14 @@ fn render_loop(app: Arc<App>) {
             app.set_raw(None);
         }
 
-        let (fixtures, rev, port) = {
+        let (fixtures, room, rev, port) = {
             let show = app.show.lock();
-            (show.fixtures.clone(), show.rev, show.settings.dmx_port.clone())
+            (show.fixtures.clone(), show.room.clone(), show.rev, show.settings.dmx_port.clone())
         };
-        let profiles = app.profiles.lock().clone();
+        let registry = app.registry.lock().clone();
         let frame_json = {
             let mut live = app.live.lock();
-            live.render(&fixtures, &profiles, t, dt, &mut universe);
+            live.render(&fixtures, &registry, &room, t, dt, &mut universe);
             (frame_no % 3 == 0).then(|| {
                 serde_json::json!({
                     "rev": rev,
@@ -192,7 +196,10 @@ fn render_loop(app: Arc<App>) {
                     "look_name": live.look.name,
                     "master": live.master,
                     "blackout": live.blackout,
-                    "lights": live.shown.iter().map(|c| c.hex()).collect::<Vec<_>>(),
+                    "lights": live.shown.iter().map(|s| serde_json::json!({
+                        "c": s.color.hex(),
+                        "at": s.at.map(|(x, y)| [(x * 100.0).round() / 100.0, (y * 100.0).round() / 100.0]),
+                    })).collect::<Vec<_>>(),
                 })
             })
         };

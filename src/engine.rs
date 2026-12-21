@@ -1,78 +1,27 @@
-//! Turns "what look is on" into DMX channel values, about 40 times a second.
+//! Turns "what look is on" into DMX, about 40 times a second.
 //!
-//! A look is described in colours, never in channels, so one "Warm" button
-//! works on an RGB par, an RGBW bar and a plain white dimmer alike. Each tick:
+//! A look is layers of "in this area, these colours doing this". Each tick:
 //!
-//! 1. every light gets a colour and a level from the look's effect, based on
-//!    its place in the chain (the order of the light list);
-//! 2. the outgoing look and the incoming one are cross-faded;
-//! 3. master, blackout and the light's calibration trims are applied;
-//! 4. the colour is split into whatever channels that kind of light has.
+//! 1. every light is given to the topmost layer it can serve: a light that
+//!    stays put serves a layer if the patch it lights is in the layer's area
+//!    and it can make the colour; a calibrated moving head serves any layer
+//!    whose area it can reach, and is aimed there;
+//! 2. each light gets its colour from its layer's effect, by its place in the
+//!    layer from left to right;
+//! 3. the outgoing look and the incoming one are cross-faded;
+//! 4. master, blackout and identify are applied;
+//! 5. each light's driver turns that into its DMX channels.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::f32::consts::TAU;
 use std::time::Duration;
 
+use serde::Serialize;
+
+use crate::color::Rgb;
 use crate::dmx::UNIVERSE_SIZE;
-use crate::show::{Calibration, Effect, Fixture, Look, Profile, Role};
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Rgb {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-}
-
-impl Rgb {
-    pub const WHITE: Rgb = Rgb { r: 1.0, g: 1.0, b: 1.0 };
-    pub const BLACK: Rgb = Rgb { r: 0.0, g: 0.0, b: 0.0 };
-
-    pub fn parse(hex: &str) -> Rgb {
-        let h = hex.trim_start_matches('#');
-        let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255) as f32 / 255.0;
-        if h.len() != 6 {
-            return Rgb::WHITE;
-        }
-        Rgb { r: byte(0), g: byte(2), b: byte(4) }
-    }
-
-    pub fn hex(self) -> String {
-        let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("#{:02x}{:02x}{:02x}", c(self.r), c(self.g), c(self.b))
-    }
-
-    fn scale(self, k: f32) -> Rgb {
-        Rgb { r: self.r * k, g: self.g * k, b: self.b * k }
-    }
-
-    fn lerp(self, other: Rgb, t: f32) -> Rgb {
-        Rgb {
-            r: self.r + (other.r - self.r) * t,
-            g: self.g + (other.g - self.g) * t,
-            b: self.b + (other.b - self.b) * t,
-        }
-    }
-
-    fn max(self) -> f32 {
-        self.r.max(self.g).max(self.b)
-    }
-
-    fn hsv(h: f32, s: f32, v: f32) -> Rgb {
-        let h6 = h.rem_euclid(1.0) * 6.0;
-        let c = v * s;
-        let x = c * (1.0 - ((h6 % 2.0) - 1.0).abs());
-        let (r, g, b) = match h6 as u32 {
-            0 => (c, x, 0.0),
-            1 => (x, c, 0.0),
-            2 => (0.0, c, x),
-            3 => (0.0, x, c),
-            4 => (x, 0.0, c),
-            _ => (c, 0.0, x),
-        };
-        let m = v - c;
-        Rgb { r: r + m, g: g + m, b: b + m }
-    }
-}
+use crate::driver::{ColorKind, Driver, LightState, Match, Registry};
+use crate::show::{Effect, Fixture, Layer, Look, Motion, Room, Target, Uses};
 
 /// The speed slider (0-1) as cycles per second, spread so the slow end is
 /// properly slow: 0.03 Hz (half a minute per cycle) up to 3 Hz.
@@ -93,18 +42,18 @@ fn hash(a: u32, b: u32) -> f32 {
     (x & 0xFFFF) as f32 / 65535.0
 }
 
-/// The colour of light `i` of `n` at time `t` seconds, with its level folded
-/// in (so black means off).
-pub fn look_color(look: &Look, i: usize, n: usize, t: f32) -> Rgb {
-    let palette: Vec<Rgb> = if look.colors.is_empty() {
+/// The colour of light `i` of `n` in a layer at time `t` seconds, with its
+/// level folded in (black means off).
+pub fn layer_color(layer: &Layer, i: usize, n: usize, t: f32) -> Rgb {
+    let palette: Vec<Rgb> = if layer.colors.is_empty() {
         vec![Rgb::WHITE]
     } else {
-        look.colors.iter().map(|c| Rgb::parse(c)).collect()
+        layer.colors.iter().map(|c| Rgb::parse(c)).collect()
     };
     let len = palette.len();
     let n = n.max(1);
-    let f = hz(look.speed);
-    let color = match look.effect {
+    let f = hz(layer.speed);
+    let color = match layer.effect {
         Effect::Solid => palette[0],
         Effect::Split => palette[i % len],
         Effect::Fade => {
@@ -138,7 +87,7 @@ pub fn look_color(look: &Look, i: usize, n: usize, t: f32) -> Rgb {
         Effect::Strobe => {
             // 1-12 flashes a second. Fast strobe can trigger seizures in
             // photosensitive people; the app warns when this effect is picked.
-            let rate = 1.0 + look.speed.clamp(0.0, 1.0) * 11.0;
+            let rate = 1.0 + layer.speed.clamp(0.0, 1.0) * 11.0;
             if (t * rate).fract() < 0.25 {
                 palette[0]
             } else {
@@ -146,7 +95,144 @@ pub fn look_color(look: &Look, i: usize, n: usize, t: f32) -> Rgb {
             }
         }
     };
-    color.scale(look.brightness.clamp(0.0, 1.0))
+    color.scale(layer.brightness.clamp(0.0, 1.0))
+}
+
+/// Why a light is left out of a layer, when that is worth telling someone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOut {
+    /// It is in the area but cannot make the colour.
+    Colour,
+    /// It moves but cannot point that far.
+    Reach,
+    /// Not in the area, or not the kind of light the layer uses: say nothing.
+    NotHere,
+}
+
+fn is_mover(f: &Fixture, d: &dyn Driver) -> bool {
+    d.caps().moves && f.pose().is_some()
+}
+
+/// Can this light take part in this layer?
+pub fn can_serve(f: &Fixture, d: &dyn Driver, layer: &Layer, room: &Room) -> Result<(), LeftOut> {
+    let mover = is_mover(f, d);
+    match layer.lights {
+        Uses::Fixed if mover => return Err(LeftOut::NotHere),
+        Uses::Movers if !mover => return Err(LeftOut::NotHere),
+        _ => {}
+    }
+    let in_area = if mover {
+        true
+    } else if layer.area.everywhere() {
+        true
+    } else {
+        f.place.is_some_and(|p| layer.area.contains(room, p.x, p.y))
+    };
+    if !in_area {
+        return Err(LeftOut::NotHere);
+    }
+    let makes_colour = match layer.effect {
+        Effect::Rainbow => d.caps().color != ColorKind::Single,
+        _ => layer.colors.iter().any(|c| d.color_match(Rgb::parse(c)) != Match::No),
+    };
+    if !makes_colour {
+        return Err(LeftOut::Colour);
+    }
+    if mover {
+        let pose = f.pose().unwrap();
+        let caps = d.caps();
+        let reachable = layer.area.targets(room).iter().any(|t| {
+            let (x, y) = t.rect.centre();
+            pose.aim(x as f64, y as f64, t.aim_z as f64, (0.0, 0.0), caps.pan_range as f64, caps.tilt_range as f64)
+                .is_some()
+        });
+        if !reachable {
+            return Err(LeftOut::Reach);
+        }
+    }
+    Ok(())
+}
+
+/// Which layer a light serves, and where it sits in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slot {
+    pub layer: usize,
+    /// Position left to right among the layer's lights, and how many there are.
+    pub index: usize,
+    pub count: usize,
+    /// For a moving head: which target rectangle, and where across it (0-1).
+    pub target: Option<(usize, f32)>,
+}
+
+/// Give every light to the topmost layer it can serve.
+pub fn assign(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Room) -> Vec<Option<Slot>> {
+    let mut chosen: Vec<Option<usize>> = vec![None; fixtures.len()];
+    for (li, layer) in look.layers.iter().enumerate().rev() {
+        for (fi, f) in fixtures.iter().enumerate() {
+            if chosen[fi].is_none() {
+                if let Some(d) = registry.get(&f.driver) {
+                    if can_serve(f, d.as_ref(), layer, room).is_ok() {
+                        chosen[fi] = Some(li);
+                    }
+                }
+            }
+        }
+    }
+
+    let x_of = |f: &Fixture, i: usize| -> f32 {
+        if let Some(p) = f.place {
+            p.x
+        } else if let Some(pose) = f.pose() {
+            pose.pos[0] as f32
+        } else {
+            i as f32 * 1e-3 // unplaced: keep chain order
+        }
+    };
+
+    let mut slots = vec![None; fixtures.len()];
+    for (li, layer) in look.layers.iter().enumerate() {
+        let mut members: Vec<usize> = (0..fixtures.len()).filter(|&i| chosen[i] == Some(li)).collect();
+        members.sort_by(|&a, &b| x_of(&fixtures[a], a).total_cmp(&x_of(&fixtures[b], b)));
+        let movers: Vec<usize> = members
+            .iter()
+            .copied()
+            .filter(|&i| registry.get(&fixtures[i].driver).is_some_and(|d| is_mover(&fixtures[i], d.as_ref())))
+            .collect();
+        let targets = layer.area.targets(room).len().max(1);
+        for (index, &fi) in members.iter().enumerate() {
+            let target = movers.iter().position(|&m| m == fi).map(|j| {
+                // Movers are dealt out across the target rectangles, then
+                // spread evenly across each one.
+                let t = j % targets;
+                let in_t = movers.len().div_ceil(targets).max(1);
+                let k = j / targets;
+                (t, (k as f32 + 0.5) / in_t as f32)
+            });
+            slots[fi] = Some(Slot { layer: li, index, count: members.len(), target });
+        }
+    }
+    slots
+}
+
+/// Where a moving head in a layer should point right now.
+fn target_point(layer: &Layer, target: &Target, across: f32, phase: f32, t: f32) -> (f32, f32, f32) {
+    let r = target.rect;
+    let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
+    let (y0, y1) = (r.y0.min(r.y1), r.y0.max(r.y1));
+    let (cx, cy) = r.centre();
+    let w = x1 - x0;
+    let f = hz(layer.speed);
+    let (x, y) = match layer.motion {
+        Motion::Still => (x0 + w * across, cy),
+        Motion::Sweep => (x0 + w * (0.5 + 0.42 * (TAU * (f * t + phase)).sin()), cy),
+        Motion::Circle => {
+            let rad = 0.35 * w.min(y1 - y0);
+            let a = TAU * (f * t + phase);
+            (cx + rad * a.cos(), cy + rad * a.sin())
+        }
+    };
+    (x, y, target.aim_z)
 }
 
 /// Raw channel values sent over the top of everything, for the setup wizard
@@ -157,12 +243,20 @@ pub struct RawBlock {
     pub values: Vec<u8>,
 }
 
+/// What the phones are shown for one light.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Shown {
+    pub color: Rgb,
+    /// Where its light lands on the plan.
+    pub at: Option<(f32, f32)>,
+}
+
 /// Everything the phones can change while the show runs.
 #[derive(Debug, Clone)]
 pub struct Live {
     pub look: Look,
     pub look_id: Option<String>,
-    from: Vec<Rgb>,
+    from: HashMap<String, LightState>,
     fade_start: f32,
     fade_secs: f32,
     pub master: f32,
@@ -170,37 +264,38 @@ pub struct Live {
     /// 0 = blacked out, 1 = not, eased over a quarter of a second.
     dark: f32,
     pub identify: BTreeSet<String>,
+    /// Lights under direct control (aim calibration), master ignored.
+    pub manual: HashMap<String, LightState>,
     pub raw: Option<RawBlock>,
-    /// The colours last sent, per light, before master; the starting point of
-    /// the next fade.
-    last: Vec<Rgb>,
-    /// The colours shown on the phones, per light, after master.
-    pub shown: Vec<Rgb>,
+    /// The state last sent to each light, before master: where fades start.
+    last: HashMap<String, LightState>,
+    pub shown: Vec<Shown>,
 }
 
 impl Default for Live {
     fn default() -> Self {
         Self {
-            look: Look {
-                id: String::new(),
-                name: "Off".into(),
-                colors: vec!["#000000".into()],
-                effect: Effect::Solid,
-                speed: 0.5,
-                brightness: 0.0,
-            },
+            look: Look { id: String::new(), name: "Off".into(), layers: vec![] },
             look_id: None,
-            from: vec![],
+            from: HashMap::new(),
             fade_start: 0.0,
             fade_secs: 0.0,
             master: 1.0,
             blackout: false,
             dark: 1.0,
             identify: BTreeSet::new(),
+            manual: HashMap::new(),
             raw: None,
-            last: vec![],
+            last: HashMap::new(),
             shown: vec![],
         }
+    }
+}
+
+fn lerp_aim(a: Option<(f32, f32)>, b: Option<(f32, f32)>, t: f32) -> Option<(f32, f32)> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)),
+        (_, b) => b.or(a),
     }
 }
 
@@ -215,31 +310,96 @@ impl Live {
     }
 
     /// Work out one frame. `dt` is the time since the last frame.
-    pub fn render(&mut self, fixtures: &[Fixture], profiles: &[Profile], t: f32, dt: f32, out: &mut [u8; UNIVERSE_SIZE]) {
+    pub fn render(
+        &mut self,
+        fixtures: &[Fixture],
+        registry: &Registry,
+        room: &Room,
+        t: f32,
+        dt: f32,
+        out: &mut [u8; UNIVERSE_SIZE],
+    ) {
         out.fill(0);
-        let n = fixtures.len();
         let fade = if self.fade_secs <= 0.0 { 1.0 } else { ((t - self.fade_start) / self.fade_secs).clamp(0.0, 1.0) };
+        let fade = smooth(fade);
         let target_dark = if self.blackout { 0.0 } else { 1.0 };
         let step = dt / 0.25;
         self.dark += (target_dark - self.dark).clamp(-step, step);
         let master = self.master.clamp(0.0, 1.0) * self.dark;
 
-        self.last.resize(n, Rgb::BLACK);
-        self.shown.resize(n, Rgb::BLACK);
-        for (i, fixture) in fixtures.iter().enumerate() {
-            let target = look_color(&self.look, i, n, t);
-            let from = self.from.get(i).copied().unwrap_or(Rgb::BLACK);
-            let mut color = from.lerp(target, smooth(fade));
-            self.last[i] = color;
-            color = color.scale(master);
-            if self.identify.contains(&fixture.id) {
-                color = if (t * 3.0).fract() < 0.5 { Rgb::WHITE } else { Rgb::BLACK };
+        let slots = assign(&self.look, fixtures, registry, room);
+        self.shown.clear();
+        let mut last = HashMap::with_capacity(fixtures.len());
+
+        for (fi, fixture) in fixtures.iter().enumerate() {
+            let Some(driver) = registry.get(&fixture.driver) else {
+                self.shown.push(Shown::default());
+                continue;
+            };
+            let caps = driver.caps();
+            let before = self.last.get(&fixture.id).copied().unwrap_or_default();
+
+            // What this look wants from the light.
+            let mut want = LightState { aim: before.aim, ..LightState::default() };
+            let mut floor_z = 0.0;
+            if let Some(slot) = slots[fi] {
+                let layer = &self.look.layers[slot.layer];
+                want.color = layer_color(layer, slot.index, slot.count, t);
+                if let (Some((ti, across)), Some(pose)) = (slot.target, fixture.pose()) {
+                    if let Some(target) = layer.area.targets(room).get(ti) {
+                        let phase = slot.index as f32 / slot.count.max(1) as f32;
+                        let (x, y, z) = target_point(layer, target, across, phase, t);
+                        floor_z = room.floor_at(x, y);
+                        let near = before.aim.unwrap_or((0.0, 0.0));
+                        if let Some((p, tl)) = pose.aim(
+                            x as f64,
+                            y as f64,
+                            z as f64,
+                            (near.0 as f64, near.1 as f64),
+                            caps.pan_range as f64,
+                            caps.tilt_range as f64,
+                        ) {
+                            want.aim = Some((p as f32, tl as f32));
+                        }
+                    }
+                }
             }
-            self.shown[i] = color;
-            if let Some(profile) = profiles.iter().find(|p| p.id == fixture.profile) {
-                write_fixture(profile, &fixture.calibration, color, fixture.address, out);
+
+            // Cross-fade from where it was when this look started.
+            let from = self.from.get(&fixture.id).copied().unwrap_or_default();
+            let mut state = LightState {
+                color: from.color.lerp(want.color, fade),
+                aim: lerp_aim(from.aim, want.aim, fade),
+                zoom: want.zoom,
+            };
+            last.insert(fixture.id.clone(), state);
+            state.color = state.color.scale(master);
+
+            if self.identify.contains(&fixture.id) {
+                state.color = if (t * 3.0).fract() < 0.5 { Rgb::WHITE } else { Rgb::BLACK };
+            }
+            if let Some(manual) = self.manual.get(&fixture.id) {
+                state = *manual;
+                last.insert(fixture.id.clone(), state);
+            }
+
+            let at = match (fixture.pose(), state.aim) {
+                (Some(pose), Some((p, tl))) if state.color.max() > 0.0 => pose
+                    .floor_hit(p as f64, tl as f64, floor_z as f64)
+                    .map(|(x, y)| (x as f32, y as f32)),
+                (Some(_), _) => None,
+                _ => fixture.place.map(|p| (p.x, p.y)),
+            };
+            self.shown.push(Shown { color: state.color, at });
+
+            let start = fixture.address as usize - 1;
+            let end = (start + driver.def().channels.len()).min(UNIVERSE_SIZE);
+            if start < end {
+                driver.render(&state, &fixture.calibration, &mut out[start..end]);
             }
         }
+        self.last = last;
+
         if let Some(raw) = &self.raw {
             for (k, v) in raw.values.iter().enumerate() {
                 let ch = raw.start as usize + k;
@@ -251,161 +411,188 @@ impl Live {
     }
 }
 
-/// Perceived brightness is far from linear in LED power: square the level so
-/// that fades and the master slider feel even.
-fn curve(level: f32) -> f32 {
-    level.clamp(0.0, 1.0).powi(2)
-}
-
-/// Split a colour into one light's channels.
-pub fn write_fixture(profile: &Profile, cal: &Calibration, color: Rgb, address: u16, out: &mut [u8; UNIVERSE_SIZE]) {
-    let level = (color.max() * cal.level).clamp(0.0, 1.0);
-    let hue = if color.max() > 0.0 { color.scale(1.0 / color.max()) } else { Rgb::BLACK };
-    let mut r = hue.r * cal.red;
-    let mut g = hue.g * cal.green;
-    let mut b = hue.b * cal.blue;
-    let has_rgb = profile.has(Role::Red) || profile.has(Role::Green) || profile.has(Role::Blue);
-
-    // Use the white and amber emitters for the part of the colour they can
-    // make; they are brighter and better looking than mixing RGB.
-    let mut w = 0.0;
-    let mut a = 0.0;
-    if has_rgb && profile.has(Role::White) {
-        w = r.min(g).min(b);
-        r -= w;
-        g -= w;
-        b -= w;
-        w *= cal.white;
-    }
-    if has_rgb && profile.has(Role::Amber) {
-        a = r.min(g * 2.0);
-        r -= a;
-        g -= a * 0.5;
-    }
-    if !has_rgb {
-        // A white or single-colour light: just follow the level.
-        w = 1.0;
-        a = 1.0;
-    }
-
-    let has_dimmer = profile.has(Role::Dimmer);
-    let k = if has_dimmer { 1.0 } else { curve(level) };
-    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    for (offset, ch) in profile.channels.iter().enumerate() {
-        let index = address as usize - 1 + offset;
-        if index >= UNIVERSE_SIZE {
-            break;
-        }
-        out[index] = match ch.role {
-            Role::Dimmer => byte(curve(level)),
-            Role::Red => byte(r * k),
-            Role::Green => byte(g * k),
-            Role::Blue => byte(b * k),
-            Role::White => byte(w * k),
-            Role::Amber => byte(a * k),
-            Role::Uv => 0,
-            Role::Fixed => ch.value.unwrap_or(0),
-        };
-    }
+/// For the app: which lights each layer of a look will use, and which lights
+/// in its area it can't (and why), so people know what to expect.
+pub fn explain(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Room) -> serde_json::Value {
+    let slots = assign(look, fixtures, registry, room);
+    let layers: Vec<serde_json::Value> = look
+        .layers
+        .iter()
+        .enumerate()
+        .map(|(li, layer)| {
+            let mut used = vec![];
+            let mut skipped = vec![];
+            for (fi, f) in fixtures.iter().enumerate() {
+                let Some(d) = registry.get(&f.driver) else { continue };
+                if slots[fi].is_some_and(|s| s.layer == li) {
+                    let note = if is_mover(f, d.as_ref()) {
+                        Some("aimed here".to_string())
+                    } else {
+                        match layer.colors.first().map(|c| d.color_match(Rgb::parse(c))) {
+                            Some(Match::Close { name }) => Some(format!("closest it has: {name}")),
+                            _ => None,
+                        }
+                    };
+                    used.push(serde_json::json!({ "id": f.id, "name": f.name, "note": note }));
+                } else {
+                    match can_serve(f, d.as_ref(), layer, room) {
+                        Err(why @ (LeftOut::Colour | LeftOut::Reach)) => {
+                            skipped.push(serde_json::json!({ "id": f.id, "name": f.name, "why": why }))
+                        }
+                        Ok(()) => {
+                            skipped.push(serde_json::json!({ "id": f.id, "name": f.name, "why": "covered" }))
+                        }
+                        Err(LeftOut::NotHere) => {}
+                    }
+                }
+            }
+            serde_json::json!({ "used": used, "skipped": skipped })
+        })
+        .collect();
+    serde_json::json!({ "layers": layers })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::show::{builtin_profiles, Calibration};
+    use crate::aim::{solve, Sample};
+    use crate::show::{AimCalibration, Area, Calibration, Part, Place};
 
-    fn profile(id: &str) -> Profile {
-        builtin_profiles().into_iter().find(|p| p.id == id).unwrap()
-    }
-
-    fn fixture(id: &str, profile: &str, address: u16) -> Fixture {
+    fn fixture(id: &str, driver: &str, address: u16, place: Option<(f32, f32)>) -> Fixture {
         Fixture {
             id: id.into(),
             name: id.into(),
-            profile: profile.into(),
+            driver: driver.into(),
             address,
             calibration: Calibration::default(),
+            place: place.map(|(x, y)| Place { x, y, r: 1.0 }),
+            aim: None,
         }
     }
 
-    fn solid(hex: &str) -> Look {
-        Look {
-            id: "x".into(),
-            name: "x".into(),
+    fn layer(hex: &str, area: Area) -> Layer {
+        Layer {
+            area,
             colors: vec![hex.into()],
             effect: Effect::Solid,
             speed: 0.5,
             brightness: 1.0,
+            lights: Uses::All,
+            motion: Motion::Still,
         }
     }
 
-    #[test]
-    fn hex_round_trips() {
-        assert_eq!(Rgb::parse("#ff8000").hex(), "#ff8000");
-        assert_eq!(Rgb::parse("junk"), Rgb::WHITE);
+    fn look(layers: Vec<Layer>) -> Look {
+        Look { id: "x".into(), name: "x".into(), layers }
     }
 
-    #[test]
-    fn red_on_a_seven_channel_par_uses_the_dimmer_and_holds_strobe_off() {
-        let mut out = [0u8; UNIVERSE_SIZE];
-        write_fixture(&profile("par-7"), &Calibration::default(), Rgb::parse("#ff0000"), 10, &mut out);
-        assert_eq!(&out[9..16], &[255, 255, 0, 0, 0, 0, 0]);
+    fn stage_part(part: Part) -> Area {
+        Area { zones: vec!["stage".into()], part: Some(part), rect: None }
     }
 
-    #[test]
-    fn white_on_rgbw_uses_the_white_emitter() {
-        let mut out = [0u8; UNIVERSE_SIZE];
-        write_fixture(&profile("rgbw-4"), &Calibration::default(), Rgb::WHITE, 1, &mut out);
-        assert_eq!(&out[..4], &[0, 0, 0, 255]);
+    /// A moving head hung over the front of the stage, calibrated from
+    /// synthetic marks.
+    fn mover(id: &str, address: u16) -> Fixture {
+        let rot = nalgebra::Rotation3::from_euler_angles(std::f64::consts::PI, 0.0, 0.0).inverse().into_inner();
+        let pos = nalgebra::Vector3::new(5.0, 4.5, 5.0);
+        let samples = [(2.0, 1.0), (8.0, 1.0), (8.0, 3.2), (2.0, 3.2), (5.0, 2.0)]
+            .iter()
+            .map(|&(x, y)| {
+                let d = (rot * (nalgebra::Vector3::new(x, y, 0.0) - pos)).normalize();
+                Sample { x, y, z: 0.0, pan: d.y.atan2(d.x).to_degrees(), tilt: d.z.acos().to_degrees() }
+            })
+            .collect::<Vec<_>>();
+        let pose = solve(&samples).unwrap();
+        Fixture { aim: Some(AimCalibration { samples, pose: Some(pose) }), ..fixture(id, "generic-wash-rgbw-14", address, None) }
     }
 
-    #[test]
-    fn a_plain_dimmer_follows_the_level_of_any_colour() {
+    fn frame(live: &mut Live, fixtures: &[Fixture], t: f32) -> [u8; UNIVERSE_SIZE] {
         let mut out = [0u8; UNIVERSE_SIZE];
-        write_fixture(&profile("dimmer-1"), &Calibration::default(), Rgb::parse("#0000ff"), 1, &mut out);
-        assert_eq!(out[0], 255);
-        write_fixture(&profile("dimmer-1"), &Calibration::default(), Rgb::BLACK, 1, &mut out);
-        assert_eq!(out[0], 0);
-    }
-
-    #[test]
-    fn calibration_trims_a_channel() {
-        let mut out = [0u8; UNIVERSE_SIZE];
-        let cal = Calibration { blue: 0.5, ..Calibration::default() };
-        write_fixture(&profile("rgb-3"), &cal, Rgb::WHITE, 1, &mut out);
-        assert_eq!(&out[..3], &[255, 255, 128]);
+        live.render(fixtures, &Registry::new(&[]), &Room::default(), t, 0.025, &mut out);
+        out
     }
 
     #[test]
     fn a_look_fades_in_and_master_and_blackout_apply() {
-        let profiles = builtin_profiles();
-        let fixtures = vec![fixture("a", "rgb-3", 1)];
+        let fixtures = vec![fixture("a", "rgb-3", 1, None)];
         let mut live = Live::default();
-        let mut out = [0u8; UNIVERSE_SIZE];
-        live.render(&fixtures, &profiles, 0.0, 0.025, &mut out);
-        live.go(solid("#ff0000"), None, 0.0, Duration::from_secs(1));
-        live.render(&fixtures, &profiles, 0.5, 0.025, &mut out);
+        frame(&mut live, &fixtures, 0.0);
+        live.go(look(vec![layer("#ff0000", Area::default())]), None, 0.0, Duration::from_secs(1));
+        let out = frame(&mut live, &fixtures, 0.5);
         assert!(out[0] > 0 && out[0] < 255, "halfway through the fade: {}", out[0]);
-        live.render(&fixtures, &profiles, 1.0, 0.025, &mut out);
-        assert_eq!(out[0], 255);
+        assert_eq!(frame(&mut live, &fixtures, 1.0)[0], 255);
         live.master = 0.5;
-        live.render(&fixtures, &profiles, 1.1, 0.025, &mut out);
-        assert_eq!(out[0], 64, "half master is a quarter power on the curve");
+        assert_eq!(frame(&mut live, &fixtures, 1.1)[0], 64, "half master is a quarter power on the curve");
         live.blackout = true;
+        let mut out = [0; UNIVERSE_SIZE];
         for k in 0..20 {
-            live.render(&fixtures, &profiles, 1.2 + k as f32 * 0.025, 0.025, &mut out);
+            out = frame(&mut live, &fixtures, 1.2 + k as f32 * 0.025);
         }
         assert_eq!(out[0], 0);
     }
 
     #[test]
-    fn raw_values_win_for_the_setup_wizard() {
-        let profiles = builtin_profiles();
-        let fixtures = vec![fixture("a", "rgb-3", 1)];
-        let mut live = Live { raw: Some(RawBlock { start: 2, values: vec![200] }), ..Live::default() };
-        let mut out = [0u8; UNIVERSE_SIZE];
-        live.render(&fixtures, &profiles, 0.0, 0.025, &mut out);
-        assert_eq!(out[1], 200);
+    fn left_of_the_stage_red_only_lights_the_left() {
+        let fixtures = vec![
+            fixture("left", "rgb-3", 1, Some((2.0, 2.0))),
+            fixture("right", "rgb-3", 4, Some((8.0, 2.0))),
+            fixture("crowd", "rgb-3", 7, Some((5.0, 8.0))),
+        ];
+        let mut live = Live::default();
+        live.go(look(vec![layer("#ff0000", stage_part(Part::Left))]), None, 0.0, Duration::ZERO);
+        let out = frame(&mut live, &fixtures, 0.0);
+        assert_eq!(&out[0..9], &[255, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn upper_layers_win_and_lights_that_cannot_make_the_colour_fall_through() {
+        let fixtures = vec![
+            fixture("rgb", "rgb-3", 1, Some((2.0, 2.0))),
+            fixture("white", "dimmer-1", 4, Some((2.5, 2.0))),
+        ];
+        let mut live = Live::default();
+        let l = look(vec![layer("#ffffff", Area::default()), layer("#ff0000", stage_part(Part::Left))]);
+        live.go(l.clone(), None, 0.0, Duration::ZERO);
+        let out = frame(&mut live, &fixtures, 0.0);
+        assert_eq!(&out[0..3], &[255, 0, 0], "the RGB light goes red");
+        assert_eq!(out[3], 255, "the white light can't, so it stays on the white layer underneath");
+
+        let why = explain(&l, &fixtures, &Registry::new(&[]), &Room::default());
+        assert_eq!(why["layers"][1]["used"][0]["id"], "rgb");
+        assert_eq!(why["layers"][1]["skipped"][0]["why"], "colour");
+    }
+
+    #[test]
+    fn a_mover_is_aimed_into_the_area_and_lands_there() {
+        let fixtures = vec![mover("m", 1)];
+        let mut live = Live::default();
+        let area = Area { zones: vec!["stage".into()], part: Some(Part::Right), rect: None };
+        live.go(look(vec![layer("#0000ff", area)]), None, 0.0, Duration::ZERO);
+        let out = frame(&mut live, &fixtures, 0.0);
+        assert!(out[5] > 0, "dimmer up");
+        let (x, y) = live.shown[0].at.expect("beam lands somewhere");
+        assert!(x > 6.3 && x < 9.0 && y > 0.0 && y < 4.0, "on the right of the stage: {x},{y}");
+    }
+
+    #[test]
+    fn movers_can_be_sent_to_the_audience() {
+        let fixtures = vec![mover("m", 1)];
+        let mut live = Live::default();
+        let area = Area { zones: vec!["audience".into()], part: None, rect: None };
+        live.go(look(vec![layer("#ffffff", area)]), None, 0.0, Duration::ZERO);
+        frame(&mut live, &fixtures, 0.0);
+        let (_, y) = live.shown[0].at.expect("beam lands");
+        assert!(y > 5.0, "in the audience: {y}");
+    }
+
+    #[test]
+    fn manual_control_and_raw_channels_win() {
+        let fixtures = vec![fixture("a", "rgb-3", 1, None)];
+        let mut live = Live::default();
+        live.manual.insert("a".into(), LightState { color: Rgb::parse("#00ff00"), ..LightState::default() });
+        live.raw = Some(RawBlock { start: 3, values: vec![99] });
+        let out = frame(&mut live, &fixtures, 0.0);
+        assert_eq!(&out[0..3], &[0, 255, 99]);
     }
 
     #[test]
@@ -420,10 +607,10 @@ mod tests {
             Effect::Sparkle,
             Effect::Strobe,
         ] {
-            let look = Look { effect, colors: vec!["#ff0000".into(), "#00ff00".into()], ..solid("#fff") };
+            let l = Layer { effect, colors: vec!["#ff0000".into(), "#00ff00".into()], ..layer("#fff", Area::default()) };
             for i in 0..5 {
                 for k in 0..50 {
-                    let c = look_color(&look, i, 5, k as f32 * 0.37);
+                    let c = layer_color(&l, i, 5, k as f32 * 0.37);
                     assert!(c.max() <= 1.0001 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0, "{effect:?}");
                 }
             }

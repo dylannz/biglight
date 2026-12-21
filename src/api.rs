@@ -15,8 +15,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::engine::RawBlock;
-use crate::show::{Calibration, Look, Show};
+use crate::aim::{self, Sample};
+use crate::color::Rgb;
+use crate::driver::{LightState, Registry};
+use crate::engine::{self, RawBlock};
+use crate::show::{AimCalibration, Calibration, Look, Show};
 use crate::App;
 
 type AppState = Arc<App>;
@@ -33,6 +36,10 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/identify", post(identify))
         .route("/api/raw", post(raw))
         .route("/api/calibrate", post(calibrate))
+        .route("/api/plan", post(plan))
+        .route("/api/manual", post(manual))
+        .route("/api/point", post(point))
+        .route("/api/aim", post(save_aim))
         .route("/api/ports", get(ports))
         .route("/api/live", get(live))
         .fallback_service(ServeDir::new(web_dir).fallback(ServeFile::new(index)))
@@ -45,9 +52,9 @@ fn problem(status: StatusCode, message: impl Into<String>) -> Response {
 
 async fn state(State(app): State<AppState>) -> Json<Value> {
     let show = app.show.lock().clone();
-    let profiles = app.profiles.lock().clone();
+    let drivers = app.registry.lock().describe();
     let output = app.status.lock().clone();
-    Json(json!({ "show": show, "profiles": profiles, "output": output }))
+    Json(json!({ "show": show, "drivers": drivers, "output": output }))
 }
 
 /// Replace the show. The phone must say which revision it edited.
@@ -59,14 +66,15 @@ async fn put_show(State(app): State<AppState>, Json(mut incoming): Json<Show>) -
             "Someone else changed the setup while you were editing. Your screen has been refreshed - please make the change again.",
         );
     }
-    if let Err(e) = incoming.validate() {
+    incoming.drivers.retain(|d| !d.builtin);
+    if let Err(e) = incoming.validate(&Registry::new(&incoming.drivers)) {
         return problem(StatusCode::BAD_REQUEST, e);
     }
-    incoming.profiles.retain(|p| !p.builtin);
     let message = describe_change(&show, &incoming);
     *show = incoming;
     app.changed(&mut show, message);
-    Json(json!({ "show": *show, "profiles": *app.profiles.lock() })).into_response()
+    let drivers = app.registry.lock().describe();
+    Json(json!({ "show": *show, "drivers": drivers })).into_response()
 }
 
 fn describe_change(old: &Show, new: &Show) -> String {
@@ -77,7 +85,10 @@ fn describe_change(old: &Show, new: &Show) -> String {
     if old.looks != new.looks {
         parts.push(format!("looks: {}", new.looks.len()));
     }
-    if old.profiles != new.profiles {
+    if old.room != new.room {
+        parts.push("room".to_string());
+    }
+    if old.drivers != new.drivers {
         parts.push("light types".to_string());
     }
     if old.settings != new.settings {
@@ -202,6 +213,109 @@ async fn calibrate(State(app): State<AppState>, Json(body): Json<CalibrateBody>)
     let message = format!("Calibrate {}", fixture.name);
     app.changed(&mut show, message);
     Json(json!({ "rev": show.rev })).into_response()
+}
+
+/// Which lights a look would use, for the look editor and the run screen.
+async fn plan(State(app): State<AppState>, Json(look): Json<Look>) -> Json<Value> {
+    let (fixtures, room) = {
+        let show = app.show.lock();
+        (show.fixtures.clone(), show.room.clone())
+    };
+    let registry = app.registry.lock().clone();
+    Json(engine::explain(&look, &fixtures, &registry, &room))
+}
+
+#[derive(Deserialize)]
+struct ManualBody {
+    id: String,
+    /// Leave out to hand the light back to the show.
+    color: Option<String>,
+    pan: Option<f32>,
+    tilt: Option<f32>,
+    zoom: Option<f32>,
+}
+
+/// Drive one light directly: steering a moving head onto a mark.
+async fn manual(State(app): State<AppState>, Json(body): Json<ManualBody>) -> StatusCode {
+    let mut live = app.live.lock();
+    match body.color {
+        Some(color) => {
+            let aim = match (body.pan, body.tilt) {
+                (Some(p), Some(t)) => Some((p, t)),
+                _ => None,
+            };
+            live.manual.insert(body.id, LightState { color: Rgb::parse(&color), aim, zoom: body.zoom });
+        }
+        None => {
+            live.manual.remove(&body.id);
+        }
+    }
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct PointBody {
+    id: String,
+    x: f32,
+    y: f32,
+}
+
+/// Point a calibrated moving head at a spot on the floor, to check it.
+async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Response {
+    let (fixture, z) = {
+        let show = app.show.lock();
+        let Some(f) = show.fixtures.iter().find(|f| f.id == body.id).cloned() else {
+            return problem(StatusCode::NOT_FOUND, "That light has been removed");
+        };
+        (f, show.room.floor_at(body.x, body.y))
+    };
+    let registry = app.registry.lock().clone();
+    let (Some(pose), Some(driver)) = (fixture.pose(), registry.get(&fixture.driver)) else {
+        return problem(StatusCode::BAD_REQUEST, "Calibrate this light's aim first");
+    };
+    let caps = driver.caps();
+    let mut live = app.live.lock();
+    let near = live.manual.get(&body.id).and_then(|m| m.aim).unwrap_or((0.0, 0.0));
+    let Some((pan, tilt)) = pose.aim(
+        body.x as f64,
+        body.y as f64,
+        z as f64,
+        (near.0 as f64, near.1 as f64),
+        caps.pan_range as f64,
+        caps.tilt_range as f64,
+    ) else {
+        return problem(StatusCode::BAD_REQUEST, "This light can't point that far");
+    };
+    let aim = Some((pan as f32, tilt as f32));
+    live.manual.insert(body.id, LightState { color: Rgb::WHITE, aim, zoom: Some(0.0) });
+    Json(json!({ "pan": pan, "tilt": tilt })).into_response()
+}
+
+#[derive(Deserialize)]
+struct AimBody {
+    id: String,
+    samples: Vec<Sample>,
+}
+
+/// Work out where a moving head hangs from the marks it was steered onto,
+/// and keep it. Send no samples to forget the calibration.
+async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Response {
+    let pose = if body.samples.is_empty() {
+        None
+    } else {
+        match aim::solve(&body.samples) {
+            Ok(pose) => Some(pose),
+            Err(e) => return problem(StatusCode::BAD_REQUEST, e),
+        }
+    };
+    let mut show = app.show.lock();
+    let Some(fixture) = show.fixtures.iter_mut().find(|f| f.id == body.id) else {
+        return problem(StatusCode::NOT_FOUND, "That light has been removed");
+    };
+    fixture.aim = Some(AimCalibration { samples: body.samples, pose });
+    let message = format!("Calibrate aim of {}", fixture.name);
+    app.changed(&mut show, message);
+    Json(json!({ "rev": show.rev, "pose": pose })).into_response()
 }
 
 async fn ports() -> Json<Value> {

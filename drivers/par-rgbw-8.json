@@ -1,0 +1,36 @@
+{
+  "id": "par-rgbw-8",
+  "name": "LED par, 8 ch (Dim RGBW Strobe Mode Speed)",
+  "channels": [
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "cap": "white"
+    },
+    {
+      "value": 0,
+      "label": "Strobe (off)",
+      "cap": "fixed"
+    },
+    {
+      "value": 0,
+      "label": "Mode (manual)",
+      "cap": "fixed"
+    },
+    {
+      "value": 0,
+      "label": "Speed",
+      "cap": "fixed"
+    }
+  ]
+}

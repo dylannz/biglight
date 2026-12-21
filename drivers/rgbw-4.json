@@ -1,0 +1,18 @@
+{
+  "id": "rgbw-4",
+  "name": "RGBW (4 ch)",
+  "channels": [
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "cap": "white"
+    }
+  ]
+}

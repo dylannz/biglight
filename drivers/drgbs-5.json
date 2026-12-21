@@ -1,0 +1,23 @@
+{
+  "id": "drgbs-5",
+  "name": "Dimmer + RGB + Strobe (5 ch)",
+  "channels": [
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "value": 0,
+      "label": "Strobe (off)",
+      "cap": "fixed"
+    }
+  ]
+}

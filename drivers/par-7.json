@@ -1,0 +1,34 @@
+{
+  "id": "par-7",
+  "name": "LED par, 7 ch (Dim RGB Strobe Mode Speed)",
+  "hint": "The most common cheap LED par layout.",
+  "channels": [
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "value": 0,
+      "label": "Strobe (off)",
+      "cap": "fixed"
+    },
+    {
+      "value": 0,
+      "label": "Mode (manual)",
+      "cap": "fixed"
+    },
+    {
+      "value": 0,
+      "label": "Speed",
+      "cap": "fixed"
+    }
+  ]
+}

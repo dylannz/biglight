@@ -1,0 +1,42 @@
+{
+  "id": "hex-par-10",
+  "name": "Hex par, 10 ch (Dim RGBWA UV Strobe Mode Speed)",
+  "channels": [
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "cap": "white"
+    },
+    {
+      "cap": "amber"
+    },
+    {
+      "cap": "uv"
+    },
+    {
+      "value": 0,
+      "label": "Strobe (off)",
+      "cap": "fixed"
+    },
+    {
+      "value": 0,
+      "label": "Mode (manual)",
+      "cap": "fixed"
+    },
+    {
+      "value": 0,
+      "label": "Speed",
+      "cap": "fixed"
+    }
+  ]
+}

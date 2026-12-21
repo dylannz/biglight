@@ -1,0 +1,16 @@
+{
+  "id": "rgb-3",
+  "name": "RGB (3 ch)",
+  "hint": "Red, Green, Blue. Many LED strips and cheap pars in 3-channel mode.",
+  "channels": [
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    }
+  ]
+}

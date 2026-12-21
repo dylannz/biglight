@@ -1,0 +1,24 @@
+{
+  "id": "rgbwauv-6",
+  "name": "RGBWA+UV (6 ch)",
+  "channels": [
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "cap": "white"
+    },
+    {
+      "cap": "amber"
+    },
+    {
+      "cap": "uv"
+    }
+  ]
+}

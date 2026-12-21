@@ -1,0 +1,10 @@
+{
+  "id": "dimmer-1",
+  "name": "Dimmer / single colour (1 ch)",
+  "hint": "Plain white or single-colour lights, smoke-machine fans, dimmer packs.",
+  "channels": [
+    {
+      "cap": "dimmer"
+    }
+  ]
+}

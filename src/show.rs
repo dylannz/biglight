@@ -1,56 +1,20 @@
-//! The show: the lights we have, what each kind of light expects on its DMX
-//! channels, and the looks you can tap on the phone.
+//! The show: the room and its zones, the lights in it and where each one
+//! shines, the light types we have drivers for, and the looks.
 //!
 //! It is one JSON file in the data directory. That directory is its own little
 //! git repository, and every save is committed, so a bad edit on the phone can
 //! always be rolled back.
+//!
+//! Positions are metres on a plan of the room seen from above: x to the right
+//! and y down the screen, with the stage drawn at the top and the audience
+//! below it, so "left" means left as the audience sees it.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// What one DMX channel of a light does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Dimmer,
-    Red,
-    Green,
-    Blue,
-    White,
-    Amber,
-    Uv,
-    /// Always sent as `value`: strobe off, "manual" mode, a pan position...
-    Fixed,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Channel {
-    pub role: Role,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub value: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-}
-
-/// A kind of light: its channels in DMX order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Profile {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
-    pub channels: Vec<Channel>,
-    /// True for the ones that ship with biglight; they cannot be edited.
-    #[serde(default)]
-    pub builtin: bool,
-}
-
-impl Profile {
-    pub fn has(&self, role: Role) -> bool {
-        self.channels.iter().any(|c| c.role == role)
-    }
-}
+use crate::aim::{Pose, Sample};
+use crate::driver::{DriverDef, Registry};
 
 /// Per-light trims, set in the calibration screen so that every light's
 /// white looks the same white and every light is about as bright.
@@ -70,16 +34,202 @@ impl Default for Calibration {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+impl Rect {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        let (ax, bx) = (self.x0.min(self.x1), self.x0.max(self.x1));
+        let (ay, by) = (self.y0.min(self.y1), self.y0.max(self.y1));
+        x >= ax && x <= bx && y >= ay && y <= by
+    }
+
+    pub fn width(&self) -> f32 {
+        (self.x1 - self.x0).abs()
+    }
+
+    pub fn centre(&self) -> (f32, f32) {
+        ((self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0)
+    }
+
+    fn third(&self, i: u8) -> Rect {
+        let w = (self.x1 - self.x0) / 3.0;
+        Rect { x0: self.x0 + w * i as f32, x1: self.x0 + w * (i + 1) as f32, ..*self }
+    }
+
+    fn half(&self, top: bool) -> Rect {
+        let mid = (self.y0 + self.y1) / 2.0;
+        if top {
+            Rect { y1: mid, ..*self }
+        } else {
+            Rect { y0: mid, ..*self }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    #[default]
+    Bottom,
+}
+
+/// A named part of the room: the stage, the audience, a dance floor...
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Zone {
+    pub id: String,
+    pub name: String,
+    pub rect: Rect,
+    /// Height of this floor above the room floor (a raised stage).
+    #[serde(default)]
+    pub floor: f32,
+    /// Height above this floor that moving heads aim at: chest height for
+    /// people on a stage, heads in an audience, 0 for the floor itself.
+    #[serde(default = "default_aim_height")]
+    pub aim_height: f32,
+    /// Which edge of the zone is its front: the stage's front faces the
+    /// audience (down the plan), the audience's front faces the stage.
+    #[serde(default)]
+    pub front: Edge,
+    /// Drawing colour on the plan.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+fn default_aim_height() -> f32 {
+    1.2
+}
+
+/// A spot on the floor to steer moving heads onto while calibrating them.
+/// Tape marks on the real floor at the same places.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    pub id: String,
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Room {
+    pub width: f32,
+    pub depth: f32,
+    pub zones: Vec<Zone>,
+    pub marks: Vec<Mark>,
+}
+
+impl Room {
+    pub fn rect(&self) -> Rect {
+        Rect { x0: 0.0, y0: 0.0, x1: self.width, y1: self.depth }
+    }
+
+    pub fn zone(&self, id: &str) -> Option<&Zone> {
+        self.zones.iter().find(|z| z.id == id)
+    }
+
+    /// The zone a point is in (the first, if zones overlap).
+    pub fn zone_at(&self, x: f32, y: f32) -> Option<&Zone> {
+        self.zones.iter().find(|z| z.rect.contains(x, y))
+    }
+
+    /// Floor height at a point.
+    pub fn floor_at(&self, x: f32, y: f32) -> f32 {
+        self.zone_at(x, y).map(|z| z.floor).unwrap_or(0.0)
+    }
+}
+
+impl Default for Room {
+    /// A stage across the top of a hall, the audience below it.
+    fn default() -> Self {
+        let stage = Rect { x0: 1.0, y0: 0.0, x1: 9.0, y1: 4.0 };
+        let mark = |id: &str, name: &str, x: f32, y: f32| Mark { id: id.into(), name: name.into(), x, y };
+        Self {
+            width: 10.0,
+            depth: 12.0,
+            zones: vec![
+                Zone {
+                    id: "stage".into(),
+                    name: "Stage".into(),
+                    rect: stage,
+                    floor: 0.0,
+                    aim_height: 1.2,
+                    front: Edge::Bottom,
+                    color: Some("#ffb547".into()),
+                },
+                Zone {
+                    id: "audience".into(),
+                    name: "Audience".into(),
+                    rect: Rect { x0: 0.0, y0: 5.0, x1: 10.0, y1: 12.0 },
+                    floor: 0.0,
+                    aim_height: 1.5,
+                    front: Edge::Top,
+                    color: Some("#5aa9ff".into()),
+                },
+            ],
+            marks: vec![
+                mark("m1", "Back left", 2.0, 1.0),
+                mark("m2", "Back right", 8.0, 1.0),
+                mark("m3", "Front right", 8.0, 3.2),
+                mark("m4", "Front left", 2.0, 3.2),
+                mark("m5", "Centre", 5.0, 2.0),
+            ],
+        }
+    }
+}
+
+/// Where a light shines: the middle of the patch of light it makes, and
+/// roughly how big that patch is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    #[serde(default = "default_radius")]
+    pub r: f32,
+}
+
+fn default_radius() -> f32 {
+    1.0
+}
+
+/// A moving head's calibration: the marks it was steered onto, and what
+/// was worked out from them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AimCalibration {
+    pub samples: Vec<Sample>,
+    pub pose: Option<Pose>,
+}
+
 /// One physical light on the DMX chain.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fixture {
     pub id: String,
     pub name: String,
-    pub profile: String,
+    /// The driver (light type) id. `profile` was its name before drivers.
+    #[serde(alias = "profile")]
+    pub driver: String,
     /// DMX start address, 1-512, as set on the back of the light.
     pub address: u16,
     #[serde(default)]
     pub calibration: Calibration,
+    /// Where it shines, for lights that stay put. Unplaced lights only join
+    /// looks that cover the whole room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// For moving heads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aim: Option<AimCalibration>,
+}
+
+impl Fixture {
+    pub fn pose(&self) -> Option<&Pose> {
+        self.aim.as_ref()?.pose.as_ref()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -88,13 +238,13 @@ pub enum Effect {
     /// Every light the first colour.
     #[default]
     Solid,
-    /// Lights alternate through the colours along the chain.
+    /// Lights take turns through the colours, left to right.
     Split,
     /// Everything drifts slowly from colour to colour.
     Fade,
-    /// A colour runs along the chain.
+    /// A colour runs across the lights.
     Chase,
-    /// Rainbow rolling along the chain.
+    /// Rainbow rolling across the lights.
     Rainbow,
     /// Breathing in and out.
     Pulse,
@@ -104,11 +254,101 @@ pub enum Effect {
     Strobe,
 }
 
-/// A button on the main screen.
+/// How moving heads move within their area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    /// Spread out over the area and hold still.
+    #[default]
+    Still,
+    /// Sweep side to side.
+    Sweep,
+    /// Circle around.
+    Circle,
+}
+
+/// Which lights a layer may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Uses {
+    #[default]
+    All,
+    /// Only lights that stay put.
+    Fixed,
+    /// Only moving heads.
+    Movers,
+}
+
+/// Part of a zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    Left,
+    Centre,
+    Right,
+    Front,
+    Back,
+}
+
+/// Where a layer applies: some zones (none = the whole room), optionally
+/// only part of each, or a box drawn on the plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Area {
+    #[serde(default)]
+    pub zones: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<Part>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<Rect>,
+}
+
+/// A rectangle of the room, the floor height there and the height to aim at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Target {
+    pub rect: Rect,
+    pub aim_z: f32,
+}
+
+impl Area {
+    pub fn everywhere(&self) -> bool {
+        self.zones.is_empty() && self.part.is_none() && self.rect.is_none()
+    }
+
+    /// The rectangles this area covers.
+    pub fn targets(&self, room: &Room) -> Vec<Target> {
+        if let Some(rect) = self.rect {
+            let (cx, cy) = rect.centre();
+            let z = room.zone_at(cx, cy);
+            return vec![Target { rect, aim_z: z.map(|z| z.floor + z.aim_height).unwrap_or(1.2) }];
+        }
+        let cut = |rect: Rect, front: Edge| match self.part {
+            None => rect,
+            Some(Part::Left) => rect.third(0),
+            Some(Part::Centre) => rect.third(1),
+            Some(Part::Right) => rect.third(2),
+            Some(Part::Front) => rect.half(front == Edge::Top),
+            Some(Part::Back) => rect.half(front == Edge::Bottom),
+        };
+        if self.zones.is_empty() {
+            return vec![Target { rect: cut(room.rect(), Edge::Bottom), aim_z: 1.2 }];
+        }
+        self.zones
+            .iter()
+            .filter_map(|id| room.zone(id))
+            .map(|z| Target { rect: cut(z.rect, z.front), aim_z: z.floor + z.aim_height })
+            .collect()
+    }
+
+    pub fn contains(&self, room: &Room, x: f32, y: f32) -> bool {
+        self.targets(room).iter().any(|t| t.rect.contains(x, y))
+    }
+}
+
+/// One part of a look: in this area, these colours doing this.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Look {
-    pub id: String,
-    pub name: String,
+pub struct Layer {
+    #[serde(default)]
+    pub area: Area,
     /// `#rrggbb` colours, at least one.
     pub colors: Vec<String>,
     #[serde(default)]
@@ -116,9 +356,12 @@ pub struct Look {
     /// 0 = very slow, 1 = very fast.
     #[serde(default = "half")]
     pub speed: f32,
-    /// 0-1.
     #[serde(default = "one")]
     pub brightness: f32,
+    #[serde(default)]
+    pub lights: Uses,
+    #[serde(default)]
+    pub motion: Motion,
 }
 
 fn half() -> f32 {
@@ -126,6 +369,50 @@ fn half() -> f32 {
 }
 fn one() -> f32 {
     1.0
+}
+
+/// A button on the main screen. Layers are applied in order, later ones on
+/// top: "everything warm" then "left of the stage red".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "LookWire")]
+pub struct Look {
+    pub id: String,
+    pub name: String,
+    pub layers: Vec<Layer>,
+}
+
+/// Looks used to be a single colour set and effect for every light; those
+/// become one whole-room layer.
+#[derive(Deserialize)]
+struct LookWire {
+    id: String,
+    name: String,
+    #[serde(default)]
+    layers: Vec<Layer>,
+    colors: Option<Vec<String>>,
+    effect: Option<Effect>,
+    speed: Option<f32>,
+    brightness: Option<f32>,
+}
+
+impl From<LookWire> for Look {
+    fn from(w: LookWire) -> Self {
+        let mut layers = w.layers;
+        if layers.is_empty() {
+            if let Some(colors) = w.colors {
+                layers.push(Layer {
+                    area: Area::default(),
+                    colors,
+                    effect: w.effect.unwrap_or_default(),
+                    speed: w.speed.unwrap_or(0.5),
+                    brightness: w.brightness.unwrap_or(1.0),
+                    lights: Uses::All,
+                    motion: Motion::Still,
+                });
+            }
+        }
+        Look { id: w.id, name: w.name, layers }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -150,23 +437,17 @@ pub struct Show {
     #[serde(default)]
     pub rev: u64,
     #[serde(default)]
+    pub room: Room,
+    #[serde(default)]
     pub fixtures: Vec<Fixture>,
     #[serde(default)]
     pub looks: Vec<Look>,
-    /// Light kinds made in the setup wizard; the built-ins are added on load.
-    #[serde(default)]
-    pub profiles: Vec<Profile>,
+    /// Light types made in the app; built-in drivers are added on load.
+    /// (`profiles` was their name before drivers.)
+    #[serde(default, alias = "profiles")]
+    pub drivers: Vec<DriverDef>,
     #[serde(default)]
     pub settings: Settings,
-}
-
-pub fn builtin_profiles() -> Vec<Profile> {
-    let mut list: Vec<Profile> =
-        serde_json::from_str(include_str!("../profiles/builtin.json")).expect("profiles/builtin.json is valid");
-    for p in &mut list {
-        p.builtin = true;
-    }
-    list
 }
 
 pub fn new_id() -> String {
@@ -177,10 +458,15 @@ fn look(name: &str, colors: &[&str], effect: Effect, speed: f32) -> Look {
     Look {
         id: new_id(),
         name: name.into(),
-        colors: colors.iter().map(|c| c.to_string()).collect(),
-        effect,
-        speed,
-        brightness: 1.0,
+        layers: vec![Layer {
+            area: Area::default(),
+            colors: colors.iter().map(|c| c.to_string()).collect(),
+            effect,
+            speed,
+            brightness: 1.0,
+            lights: Uses::All,
+            motion: if effect == Effect::Solid { Motion::Still } else { Motion::Sweep },
+        }],
     }
 }
 
@@ -189,6 +475,7 @@ impl Default for Show {
     fn default() -> Self {
         Self {
             rev: 1,
+            room: Room::default(),
             fixtures: vec![],
             looks: vec![
                 look("Warm", &["#ff9a3c"], Effect::Solid, 0.5),
@@ -203,39 +490,31 @@ impl Default for Show {
                 look("Breathe", &["#ff4a8a"], Effect::Pulse, 0.3),
                 look("Twinkle", &["#fff2d8", "#9cc8ff"], Effect::Sparkle, 0.5),
             ],
-            profiles: vec![],
+            drivers: vec![],
             settings: Settings::default(),
         }
     }
 }
 
 impl Show {
-    /// Built-in light kinds followed by the ones made in setup.
-    pub fn all_profiles(&self) -> Vec<Profile> {
-        let mut list = builtin_profiles();
-        list.extend(self.profiles.iter().cloned().map(|mut p| {
-            p.builtin = false;
-            p
-        }));
-        list
-    }
-
     /// Check what a phone is trying to save, in words a person can act on.
-    pub fn validate(&self) -> Result<(), String> {
-        let profiles = self.all_profiles();
+    pub fn validate(&self, registry: &Registry) -> Result<(), String> {
         for f in &self.fixtures {
-            let Some(p) = profiles.iter().find(|p| p.id == f.profile) else {
+            let Some(d) = registry.get(&f.driver) else {
                 return Err(format!("{} uses a light type that no longer exists", f.name));
             };
-            let last = f.address as usize + p.channels.len() - 1;
-            if f.address == 0 || last > 512 {
-                return Err(format!("{}: address {} does not fit (needs {} channels)", f.name, f.address, p.channels.len()));
+            let width = d.def().channels.len();
+            if f.address == 0 || f.address as usize + width - 1 > 512 {
+                return Err(format!("{}: address {} does not fit (needs {width} channels)", f.name, f.address));
             }
         }
         for l in &self.looks {
-            if l.colors.is_empty() {
-                return Err(format!("Look {} needs at least one colour", l.name));
+            if l.layers.iter().any(|layer| layer.colors.is_empty()) {
+                return Err(format!("Look {} has a part with no colour", l.name));
             }
+        }
+        if self.room.width <= 0.0 || self.room.depth <= 0.0 {
+            return Err("The room needs a size".into());
         }
         Ok(())
     }
@@ -313,16 +592,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_profiles_load() {
-        let p = builtin_profiles();
-        assert!(p.len() >= 5);
-        assert!(p.iter().all(|p| p.builtin && !p.channels.is_empty()));
-    }
-
-    #[test]
     fn the_default_show_is_valid_and_round_trips() {
         let show = Show::default();
-        show.validate().unwrap();
+        show.validate(&Registry::new(&[])).unwrap();
         let text = serde_json::to_string(&show).unwrap();
         assert_eq!(serde_json::from_str::<Show>(&text).unwrap(), show);
     }
@@ -333,10 +605,41 @@ mod tests {
         show.fixtures.push(Fixture {
             id: "a".into(),
             name: "Par".into(),
-            profile: "par-7".into(),
+            driver: "par-7".into(),
             address: 510,
             calibration: Calibration::default(),
+            place: None,
+            aim: None,
         });
-        assert!(show.validate().is_err());
+        assert!(show.validate(&Registry::new(&[])).is_err());
+    }
+
+    #[test]
+    fn last_versions_show_still_loads() {
+        let old = r##"{"rev":7,"fixtures":[{"id":"a","name":"Par","profile":"par-7","address":1}],
+            "looks":[{"id":"w","name":"Warm","colors":["#ff9a3c"],"effect":"solid","speed":0.5,"brightness":1.0}],
+            "profiles":[{"id":"p","name":"Mine","channels":[{"role":"red"}],"builtin":false}],
+            "settings":{"fade_ms":1500,"dmx_port":null}}"##;
+        let show: Show = serde_json::from_str(old).unwrap();
+        assert_eq!(show.fixtures[0].driver, "par-7");
+        assert_eq!(show.looks[0].layers.len(), 1);
+        assert!(show.looks[0].layers[0].area.everywhere());
+        assert_eq!(show.drivers[0].id, "p");
+        assert_eq!(show.room.zones.len(), 2);
+    }
+
+    #[test]
+    fn areas_cover_zones_and_parts_of_them() {
+        let room = Room::default();
+        let stage_left = Area { zones: vec!["stage".into()], part: Some(Part::Left), rect: None };
+        assert!(stage_left.contains(&room, 2.0, 2.0));
+        assert!(!stage_left.contains(&room, 8.0, 2.0));
+        assert!(!stage_left.contains(&room, 2.0, 8.0), "audience is not the stage");
+        let stage_front = Area { zones: vec!["stage".into()], part: Some(Part::Front), rect: None };
+        assert!(stage_front.contains(&room, 5.0, 3.5), "front of stage faces the audience");
+        let audience_front = Area { zones: vec!["audience".into()], part: Some(Part::Front), rect: None };
+        assert!(audience_front.contains(&room, 5.0, 6.0), "front rows are nearest the stage");
+        let both = Area { zones: vec!["stage".into(), "audience".into()], part: None, rect: None };
+        assert_eq!(both.targets(&room).len(), 2);
     }
 }
