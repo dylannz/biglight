@@ -1159,3 +1159,42 @@ table.patch tr.bad td {
     height: 50px;
   }
 }
+
+/* Room page: tap a zone, change it in one card under the plan. */
+.zone-card-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 10px 0 4px;
+}
+.zone-card-head .zone-name {
+  flex: 1;
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+}
+.zone-card-head button {
+  padding: 0 20px;
+  align-self: stretch;
+}
+.zone-move {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 4px;
+  color: var(--dim);
+}
+.zone-move .arrows {
+  display: grid;
+  grid-template-columns: repeat(4, 56px);
+  gap: 8px;
+}
+.zone-move .arrows button {
+  height: 52px;
+  font-size: 20px;
+}
+.grid2 .num .stepper input {
+  padding-left: 2px;
+  padding-right: 2px;
+  font-size: 18px;
+}

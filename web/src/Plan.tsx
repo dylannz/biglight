@@ -16,6 +16,7 @@ export function Plan({
   showMarks = false,
   markHighlight,
   onPointer,
+  onTap,
   children,
   maxHeight = '52vh',
 }: {
@@ -27,6 +28,8 @@ export function Plan({
   showMarks?: boolean
   markHighlight?: string
   onPointer?: (kind: PointerKind, x: number, y: number) => void
+  /** A plain tap; unlike onPointer, the page still scrolls under a finger. */
+  onTap?: (x: number, y: number) => void
   children?: ReactNode
   maxHeight?: string
 }) {
@@ -34,7 +37,7 @@ export function Plan({
   const pad = 0.4
   const fs = Math.max(room.width, room.depth) / 32
 
-  const toRoom = (e: React.PointerEvent) => {
+  const toRoom = (e: React.MouseEvent) => {
     const svg = ref.current!
     const pt = svg.createSVGPoint()
     pt.x = e.clientX
@@ -63,6 +66,7 @@ export function Plan({
         })
       }
       onPointerUp={onPointer && ((e) => onPointer('up', ...toRoom(e)))}
+      onClick={onTap && ((e) => onTap(...toRoom(e)))}
     >
       <defs>
         <radialGradient id="glow">

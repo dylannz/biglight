@@ -1322,20 +1322,14 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
 
 /* ------------------------------------------------------------------ room */
 
-type RoomMode = 'zones' | 'marks' | 'lights'
-
 function RoomTab() {
   const { state, save, frame } = useLights()
-  const [mode, setMode] = useState<RoomMode>('zones')
-  const [draft, setDraft] = useState<Room | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
-  const [placing, setPlacing] = useState<Record<string, { x: number; y: number }>>({})
-  const grab = useRef<{ kind: string; id: string; dx: number; dy: number } | null>(null)
   if (!state) return null
-  const room = draft ?? state.show.room
-  const fixtures = state.show.fixtures.map((f) => (placing[f.id] && f.place ? { ...f, place: { ...f.place, ...placing[f.id] } } : f))
+  const room = state.show.room
+  const zone = room.zones.find((z) => z.id === selected)
 
-  const saveRoom = (next: Room) => save((s) => void (s.room = next)).then(() => setDraft(null))
+  const saveRoom = (next: Room) => save((s) => void (s.room = next))
   const updateZone = (id: string, change: Partial<Zone>) => {
     const zones = room.zones.map((z) => (z.id === id ? { ...z, ...change } : z))
     // A zone made bigger than the room makes the room bigger too.
@@ -1348,79 +1342,45 @@ function RoomTab() {
     })
   }
 
-  const onPointer = (kind: PointerKind, x: number, y: number) => {
-    if (kind === 'down') {
-      grab.current = null
-      if (mode === 'zones') {
-        for (const z of [...room.zones].reverse()) {
-          const r = z.rect
-          const [rx1, ry1] = [Math.max(r.x0, r.x1), Math.max(r.y0, r.y1)]
-          const [rx0, ry0] = [Math.min(r.x0, r.x1), Math.min(r.y0, r.y1)]
-          if (Math.hypot(x - rx1, y - ry1) < 0.8) {
-            grab.current = { kind: 'resize', id: z.id, dx: 0, dy: 0 }
-            break
-          }
-          if (x >= rx0 && x <= rx1 && y >= ry0 && y <= ry1) {
-            grab.current = { kind: 'zone', id: z.id, dx: x - rx0, dy: y - ry0 }
-            break
-          }
-        }
-      } else if (mode === 'marks') {
-        const m = room.marks.find((m) => Math.hypot(m.x - x, m.y - y) < 0.8)
-        if (m) grab.current = { kind: 'mark', id: m.id, dx: 0, dy: 0 }
-      } else {
-        const f = fixtures.find((f) => f.place && Math.hypot(f.place.x - x, f.place.y - y) < 0.8)
-        if (f) grab.current = { kind: 'light', id: f.id, dx: 0, dy: 0 }
-      }
-      if (grab.current) setSelected(grab.current.id)
-    }
-    const g = grab.current
-    if (!g) return
-    const snap = (v: number) => Math.round(v * 4) / 4
-    if (g.kind === 'zone') {
-      const z = room.zones.find((z) => z.id === g.id)!
-      const w = Math.abs(z.rect.x1 - z.rect.x0)
-      const h = Math.abs(z.rect.y1 - z.rect.y0)
-      const x0 = Math.max(0, Math.min(room.width - w, snap(x - g.dx)))
-      const y0 = Math.max(0, Math.min(room.depth - h, snap(y - g.dy)))
-      setDraft({ ...room, zones: room.zones.map((q) => (q.id === g.id ? { ...q, rect: { x0, y0, x1: x0 + w, y1: y0 + h } } : q)) })
-    } else if (g.kind === 'resize') {
-      setDraft({
-        ...room,
-        zones: room.zones.map((q) => {
-          if (q.id !== g.id) return q
-          const x0 = Math.min(q.rect.x0, q.rect.x1)
-          const y0 = Math.min(q.rect.y0, q.rect.y1)
-          return { ...q, rect: { x0, y0, x1: Math.max(x0 + 0.5, snap(x)), y1: Math.max(y0 + 0.5, snap(y)) } }
-        }),
-      })
-    } else if (g.kind === 'mark') {
-      setDraft({ ...room, marks: room.marks.map((m) => (m.id === g.id ? { ...m, x: snap(x), y: snap(y) } : m)) })
-    } else if (g.kind === 'light') {
-      setPlacing({ ...placing, [g.id]: { x, y } })
-    }
-    if (kind === 'up') {
-      grab.current = null
-      if (g.kind === 'light') {
-        save((s) => {
-          const f = s.fixtures.find((f) => f.id === g.id)
-          if (f?.place) f.place = { ...f.place, x, y }
-        }).then(() => setPlacing({}))
-      } else if (draft) saveRoom(draft)
-    }
+  const box = (z: Zone) => {
+    const x0 = Math.min(z.rect.x0, z.rect.x1)
+    const y0 = Math.min(z.rect.y0, z.rect.y1)
+    return { x0, y0, w: Math.abs(z.rect.x1 - z.rect.x0), d: Math.abs(z.rect.y1 - z.rect.y0) }
+  }
+  const setBox = (z: Zone, b: { x0: number; y0: number; w: number; d: number }) => {
+    const r = (v: number) => Math.round(v * 100) / 100
+    const x0 = r(Math.max(0, b.x0))
+    const y0 = r(Math.max(0, b.y0))
+    updateZone(z.id, { rect: { x0, y0, x1: r(x0 + b.w), y1: r(y0 + b.d) } })
+  }
+  const nudge = (z: Zone, dx: number, dy: number) => {
+    const b = box(z)
+    setBox(z, {
+      ...b,
+      x0: Math.min(Math.max(0, room.width - b.w), b.x0 + dx),
+      y0: Math.min(Math.max(0, room.depth - b.d), b.y0 + dy),
+    })
   }
 
-  const addZone = () => {
+  const onTap = (x: number, y: number) => {
+    const hit = [...room.zones].reverse().find((z) => {
+      const b = box(z)
+      return x >= b.x0 && x <= b.x0 + b.w && y >= b.y0 && y <= b.y0 + b.d
+    })
+    setSelected(hit ? hit.id : null)
+  }
+
+  const addZone = async () => {
     const id = newId()
     const w = Math.min(4, room.width)
     const h = Math.min(3, room.depth)
-    saveRoom({
+    await saveRoom({
       ...room,
       zones: [
         ...room.zones,
         {
           id,
-          name: 'New zone',
+          name: `Zone ${room.zones.length + 1}`,
           rect: { x0: (room.width - w) / 2, y0: (room.depth - h) / 2, x1: (room.width + w) / 2, y1: (room.depth + h) / 2 },
           floor: 0,
           front: 'top',
@@ -1431,130 +1391,147 @@ function RoomTab() {
     setSelected(id)
   }
 
-  const zone = room.zones.find((z) => z.id === selected)
-
   return (
-    <section className="page">
+    <section className="page room-page">
       <p className="lead">
-        The room from above, stage at the top. Zones are the parts you'll want to light separately - the stage, the
-        audience, a dance floor.
+        The room from above, stage at the top. Zones are the parts you light separately. Tap one to change it.
       </p>
       <div className="chips">
-        {(
-          [
-            ['zones', 'Move zones'],
-            ['marks', 'Move aim marks'],
-            ['lights', 'Move lights'],
-          ] as [RoomMode, string][]
-        ).map(([id, name]) => (
-          <button key={id} className={`chip ${mode === id ? 'on' : ''}`} onClick={() => setMode(id)}>
-            {name}
+        {room.zones.map((z) => (
+          <button
+            key={z.id}
+            className={`chip ${z.id === selected ? 'on' : ''}`}
+            style={{ borderColor: z.color ?? undefined }}
+            onClick={() => setSelected(z.id === selected ? null : z.id)}
+          >
+            {z.name}
           </button>
         ))}
+        <button className="chip" onClick={addZone}>
+          + Add a zone
+        </button>
       </div>
-      <p className="hint">
-        {mode === 'zones' && 'Drag a zone to move it; drag its bottom-right corner to resize.'}
-        {mode === 'marks' && 'Marks are where you steer moving heads when setting up their aim. Tape them on the real floor.'}
-        {mode === 'lights' && "Drag a light's spot to where its light lands."}
-      </p>
       <Plan
         room={room}
-        fixtures={fixtures}
+        fixtures={state.show.fixtures}
         lights={frame?.lights}
         selectedZones={selected ? [selected] : []}
-        showMarks={mode === 'marks'}
-        markHighlight={selected ?? undefined}
-        onPointer={onPointer}
-        maxHeight="50vh"
+        onTap={onTap}
+        maxHeight="36vh"
       />
 
-      <div className="grid2">
-        <Num label="Room width" value={room.width} step={0.5} min={2} max={100} unit="m" onChange={(width) => saveRoom({ ...room, width })} />
-        <Num label="Room depth" value={room.depth} step={0.5} min={2} max={100} unit="m" onChange={(depth) => saveRoom({ ...room, depth })} />
+      {zone ? (
+        <ZoneCard
+          key={zone.id}
+          zone={zone}
+          b={box(zone)}
+          onChange={(change) => updateZone(zone.id, change)}
+          onBox={(b) => setBox(zone, b)}
+          onNudge={(dx, dy) => nudge(zone, dx, dy)}
+          onDone={() => setSelected(null)}
+          onDelete={() => {
+            if (confirm(`Delete the zone ${zone.name}?`)) {
+              saveRoom({ ...room, zones: room.zones.filter((z) => z.id !== zone.id) })
+              setSelected(null)
+            }
+          }}
+        />
+      ) : (
+        <>
+          <h3>Room size</h3>
+          <div className="grid2">
+            <Num label="Width" value={room.width} step={0.5} min={2} max={100} unit="m" onChange={(width) => saveRoom({ ...room, width })} />
+            <Num label="Depth" value={room.depth} step={0.5} min={2} max={100} unit="m" onChange={(depth) => saveRoom({ ...room, depth })} />
+          </div>
+          <p className="hint">To put a light on the plan, tap it in the Lights tab.</p>
+        </>
+      )}
+    </section>
+  )
+}
+
+function ZoneCard({
+  zone,
+  b,
+  onChange,
+  onBox,
+  onNudge,
+  onDone,
+  onDelete,
+}: {
+  zone: Zone
+  b: { x0: number; y0: number; w: number; d: number }
+  onChange: (change: Partial<Zone>) => void
+  onBox: (b: { x0: number; y0: number; w: number; d: number }) => void
+  onNudge: (dx: number, dy: number) => void
+  onDone: () => void
+  onDelete: () => void
+}) {
+  const step = 0.25
+  return (
+    <div className="card zone-card">
+      <div className="zone-card-head">
+        <input
+          className="zone-name"
+          defaultValue={zone.name}
+          aria-label="Zone name"
+          onBlur={(e) => e.target.value.trim() && e.target.value !== zone.name && onChange({ name: e.target.value.trim() })}
+        />
+        <button className="primary" onClick={onDone}>
+          Done
+        </button>
       </div>
 
-      <h3>Zones</h3>
-      {room.zones.map((z) => (
-        <button key={z.id} className={`choice ${z.id === selected ? 'on' : ''}`} onClick={() => setSelected(z.id)}>
-          <b style={{ color: z.color ?? undefined }}>{z.name}</b>
-          <span>
-            {Math.abs(z.rect.x1 - z.rect.x0).toFixed(1)} × {Math.abs(z.rect.y1 - z.rect.y0).toFixed(1)} m
-            {z.floor > 0 && ` · floor ${z.floor.toFixed(1)} m up`}
-          </span>
-        </button>
-      ))}
-      {zone && (
-        <div className="card">
-          <label>
-            Name
-            <input defaultValue={zone.name} key={zone.id} onBlur={(e) => updateZone(zone.id, { name: e.target.value || zone.name })} />
-          </label>
-          <div className="grid2">
-            <Num
-              label="Width (left to right)"
-              value={Math.abs(zone.rect.x1 - zone.rect.x0)}
-              step={0.1}
-              min={0.5}
-              max={100}
-              unit="m"
-              onChange={(w) => {
-                const x0 = Math.min(zone.rect.x0, zone.rect.x1)
-                updateZone(zone.id, { rect: { ...zone.rect, x0, x1: x0 + w } })
-              }}
-            />
-            <Num
-              label="Depth (front to back)"
-              value={Math.abs(zone.rect.y1 - zone.rect.y0)}
-              step={0.1}
-              min={0.5}
-              max={100}
-              unit="m"
-              onChange={(d) => {
-                const y0 = Math.min(zone.rect.y0, zone.rect.y1)
-                updateZone(zone.id, { rect: { ...zone.rect, y0, y1: y0 + d } })
-              }}
-            />
-          </div>
-          <Num
-            label="Floor height (a raised stage)"
-            value={zone.floor}
-            step={0.1}
-            min={0}
-            max={5}
-            unit="m"
-            onChange={(floor) => updateZone(zone.id, { floor })}
-          />
-          <label>
-            Its front is the
-            <div className="chips">
-              <button className={`chip ${zone.front === 'top' ? 'on' : ''}`} onClick={() => updateZone(zone.id, { front: 'top' })}>
-                Top edge
-              </button>
-              <button
-                className={`chip ${zone.front === 'bottom' ? 'on' : ''}`}
-                onClick={() => updateZone(zone.id, { front: 'bottom' })}
-              >
-                Bottom edge
-              </button>
-            </div>
-          </label>
-          <button
-            className="wide danger"
-            onClick={() => {
-              if (confirm(`Delete the zone ${zone.name}?`)) {
-                saveRoom({ ...room, zones: room.zones.filter((z) => z.id !== zone.id) })
-                setSelected(null)
-              }
-            }}
-          >
-            Delete zone
+      <div className="grid2">
+        <Num label="Width" value={b.w} step={0.1} min={0.5} max={100} unit="m" onChange={(w) => onBox({ ...b, w })} />
+        <Num label="Depth" value={b.d} step={0.1} min={0.5} max={100} unit="m" onChange={(d) => onBox({ ...b, d })} />
+      </div>
+
+      <div className="zone-move">
+        <span>Move it</span>
+        <div className="arrows">
+          <button aria-label="Move left" onClick={() => onNudge(-step, 0)}>
+            ◀
+          </button>
+          <button aria-label="Move up the plan" onClick={() => onNudge(0, -step)}>
+            ▲
+          </button>
+          <button aria-label="Move down the plan" onClick={() => onNudge(0, step)}>
+            ▼
+          </button>
+          <button aria-label="Move right" onClick={() => onNudge(step, 0)}>
+            ▶
           </button>
         </div>
-      )}
-      <button className="wide primary" onClick={addZone}>
-        + Add a zone
+      </div>
+
+      <Num
+        label="Raised off the ground (a stage)"
+        value={zone.floor}
+        step={0.1}
+        min={0}
+        max={5}
+        unit="m"
+        onChange={(floor) => onChange({ floor })}
+      />
+
+      <label>
+        Which edge faces the action?
+        <div className="chips">
+          <button className={`chip ${zone.front === 'bottom' ? 'on' : ''}`} onClick={() => onChange({ front: 'bottom' })}>
+            ↓ Bottom (a stage)
+          </button>
+          <button className={`chip ${zone.front === 'top' ? 'on' : ''}`} onClick={() => onChange({ front: 'top' })}>
+            ↑ Top (an audience)
+          </button>
+        </div>
+      </label>
+      <p className="hint">That's the edge "Front" means on the main screen.</p>
+
+      <button className="wide danger" onClick={onDelete}>
+        Delete {zone.name}
       </button>
-    </section>
+    </div>
   )
 }
 
