@@ -1,0 +1,117 @@
+import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { api, ApiError, Frame, Profile, Show, State } from './api'
+
+interface Ctx {
+  state: State | null
+  frame: Frame | null
+  online: boolean
+  /** Apply a change to a copy of the show and save it. */
+  save: (change: (show: Show) => void) => Promise<boolean>
+  reload: () => Promise<void>
+  toast: string | null
+  say: (message: string) => void
+  profile: (id: string) => Profile | undefined
+}
+
+const LightsContext = createContext<Ctx | null>(null)
+
+export function useLights() {
+  const ctx = useContext(LightsContext)
+  if (!ctx) throw new Error('useLights outside provider')
+  return ctx
+}
+
+export function LightsProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<State | null>(null)
+  const [frame, setFrame] = useState<Frame | null>(null)
+  const [online, setOnline] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+  const stateRef = useRef<State | null>(null)
+  stateRef.current = state
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>()
+
+  const say = useCallback((message: string) => {
+    setToast(message)
+    clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(null), 4000)
+  }, [])
+
+  const reload = useCallback(async () => {
+    try {
+      setState(await api.state())
+    } catch {
+      /* the live socket shows that we are offline */
+    }
+  }, [])
+
+  const save = useCallback(
+    async (change: (show: Show) => void) => {
+      const current = stateRef.current
+      if (!current) return false
+      const show: Show = structuredClone(current.show)
+      change(show)
+      try {
+        const saved = await api.saveShow(show)
+        setState((s) => (s ? { ...s, show: saved.show, profiles: saved.profiles } : s))
+        return true
+      } catch (e) {
+        say(e instanceof Error ? e.message : String(e))
+        if (e instanceof ApiError && e.status === 409) await reload()
+        return false
+      }
+    },
+    [reload, say],
+  )
+
+  // The live stream: what every light is doing, ~15 times a second.
+  useEffect(() => {
+    let socket: WebSocket | null = null
+    let closed = false
+    let retry: ReturnType<typeof setTimeout>
+    const connect = () => {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+      socket = new WebSocket(`${proto}://${location.host}/api/live`)
+      socket.onopen = () => {
+        setOnline(true)
+        reload()
+      }
+      socket.onmessage = (e) => setFrame(JSON.parse(e.data))
+      socket.onclose = () => {
+        setOnline(false)
+        if (!closed) retry = setTimeout(connect, 1500)
+      }
+    }
+    connect()
+    // iOS freezes pages in the background; reconnect as soon as we're back.
+    const wake = () => {
+      if (document.visibilityState === 'visible' && socket?.readyState !== WebSocket.OPEN) {
+        socket?.close()
+        clearTimeout(retry)
+        connect()
+      }
+    }
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      closed = true
+      clearTimeout(retry)
+      socket?.close()
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [reload])
+
+  // Someone else changed the setup: fetch it.
+  useEffect(() => {
+    if (frame && state && frame.rev !== state.show.rev) {
+      const t = setTimeout(reload, 300)
+      return () => clearTimeout(t)
+    }
+  }, [frame?.rev, state?.show.rev, reload]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const profile = useCallback((id: string) => state?.profiles.find((p) => p.id === id), [state])
+
+  return (
+    <LightsContext.Provider value={{ state, frame, online, save, reload, toast, say, profile }}>
+      {children}
+    </LightsContext.Provider>
+  )
+}
