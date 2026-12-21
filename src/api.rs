@@ -322,6 +322,9 @@ struct AimBody {
     /// Only keep these as spots done so far; don't work anything out yet.
     #[serde(default)]
     draft: bool,
+    /// Roughly where the light is on the plan; kept from before if left out.
+    #[serde(default)]
+    near: Option<[f64; 2]>,
 }
 
 /// Work out where a moving head hangs from the marks it was steered onto,
@@ -333,16 +336,24 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
             return problem(StatusCode::NOT_FOUND, "That light has been removed");
         };
         let n = body.samples.len();
-        fixture.aim.get_or_insert_with(Default::default).draft = body.samples;
+        let aim = fixture.aim.get_or_insert_with(Default::default);
+        aim.draft = body.samples;
+        if body.near.is_some() {
+            aim.near = body.near;
+        }
         let message = format!("Aim setup of {}: {n} spots so far", fixture.name);
         app.changed(&mut show, message);
         return Json(json!({ "rev": show.rev, "pose": null })).into_response();
     }
-    let pose = if body.samples.is_empty() {
-        None
+    let near = body.near.or_else(|| {
+        let show = app.show.lock();
+        show.fixtures.iter().find(|f| f.id == body.id).and_then(|f| f.aim.as_ref()?.near)
+    });
+    let (pose, samples, fixed) = if body.samples.is_empty() {
+        (None, vec![], None)
     } else {
-        match aim::solve(&body.samples) {
-            Ok(pose) => Some(pose),
+        match aim::solve_near(&body.samples, near.map(|[x, y]| (x, y))) {
+            Ok((pose, samples, fixed)) => (Some(pose), samples, fixed),
             Err(e) => return problem(StatusCode::BAD_REQUEST, e),
         }
     };
@@ -350,10 +361,10 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
     let Some(fixture) = show.fixtures.iter_mut().find(|f| f.id == body.id) else {
         return problem(StatusCode::NOT_FOUND, "That light has been removed");
     };
-    fixture.aim = Some(AimCalibration { samples: body.samples, pose, draft: vec![] });
+    fixture.aim = Some(AimCalibration { samples, pose, draft: vec![], near });
     let message = format!("Calibrate aim of {}", fixture.name);
     app.changed(&mut show, message);
-    Json(json!({ "rev": show.rev, "pose": pose })).into_response()
+    Json(json!({ "rev": show.rev, "pose": pose, "fixed": fixed })).into_response()
 }
 
 async fn ports() -> Json<Value> {

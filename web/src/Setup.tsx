@@ -824,6 +824,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
           ) : (
             <p className="warn">Not set up yet - it needs this before it can be aimed at the stage or audience.</p>
           )}
+          {original?.aim?.pose && original.aim.samples.length >= 4 && <WrongPlace id={id} />}
           <button className="wide" onClick={() => open('aim')}>
             {original?.aim?.pose ? 'Redo aim calibration' : 'Set up aim'}
           </button>
@@ -875,6 +876,65 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
         Remove this light
       </button>
     </Sheet>
+  )
+}
+
+/**
+ * A calibrated mover shown in the wrong place: tap where it really is and
+ * the spots already done are worked out again with that in mind (they were
+ * probably walked mirror-wise). No need to redo the setup.
+ */
+function WrongPlace({ id }: { id: string }) {
+  const { state, say, reload } = useLights()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const fixture = state?.show.fixtures.find((f) => f.id === id)
+  if (!state || !fixture?.aim?.pose) return null
+  // Where it's shown, kept on the plan even if the maths put it outside.
+  const room = state.show.room
+  const outside = (v: number, max: number) => v < 0 || v > max
+  const [ax, ay] = fixture.aim.pose.pos
+  const off = outside(ax, room.width) || outside(ay, room.depth)
+  const [px, py] = [Math.min(room.width, Math.max(0, ax)), Math.min(room.depth, Math.max(0, ay))]
+  if (!open)
+    return (
+      <button className="wide ghost" onClick={() => setOpen(true)}>
+        In the wrong place on the plan?
+      </button>
+    )
+  const fix = async (x: number, y: number) => {
+    setBusy(true)
+    try {
+      const res = await api.saveAim(id, fixture.aim!.samples, false, [x, y])
+      await reload()
+      const close = res.pose && Math.hypot(res.pose.pos[0] - x, res.pose.pos[1] - y) < 0.6
+      say(
+        res.fixed
+          ? `Fixed: ${res.fixed} were swapped in its setup.`
+          : close
+            ? "It's already about there."
+            : "Its spots don't fit it being there - redo its aim setup.",
+      )
+      if (res.fixed) setOpen(false)
+    } catch (e) {
+      say(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="card">
+      <p className="lead">
+        It's shown at the dot{off ? ' (really outside the room)' : ''}. Tap where {fixture.name} really is
+        {busy ? '…' : '.'}
+      </p>
+      <Plan room={room} onTap={(x, y) => !busy && fix(x, y)} maxHeight="34vh">
+        <circle cx={px} cy={py} r={0.18} className="near-mark" />
+      </Plan>
+      <button className="wide ghost" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+    </div>
   )
 }
 
@@ -1051,7 +1111,39 @@ function SpotMarks({ spots, current, done }: { spots: Spot[]; current?: number; 
   )
 }
 
-type AimStep = 'check' | 'floor' | 'tape' | 'spot' | 'done'
+type AimStep = 'check' | 'floor' | 'where' | 'tape' | 'spot' | 'done'
+
+/**
+ * How pan and tilt move the beam across the plan, worked out from the spots
+ * done so far (a straight-line fit). Lets the arrows move the beam the way
+ * they point, whichever way up the light is. Null until three spots that
+ * aren't in a line.
+ */
+function steering(samples: Sample[]): ((dx: number, dy: number) => [number, number]) | null {
+  if (samples.length < 3) return null
+  // Least squares for pan and tilt as a + b·x + c·y.
+  const n = samples.length
+  const m = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+  const vp = [0, 0, 0]
+  const vt = [0, 0, 0]
+  for (const s of samples) {
+    const r = [1, s.x, s.y]
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) m[i * 3 + j] += r[i] * r[j]
+      vp[i] += r[i] * s.pan
+      vt[i] += r[i] * s.tilt
+    }
+  }
+  const det = (a: number[]) =>
+    a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6])
+  const d = det(m)
+  if (Math.abs(d) < 1e-6 * n) return null
+  const solve3 = (v: number[]) =>
+    [0, 1, 2].map((k) => det(m.map((x, i) => (i % 3 === k ? v[Math.floor(i / 3)] : x))) / d)
+  const [, px, py] = solve3(vp)
+  const [, tx, ty] = solve3(vt)
+  return (dx, dy) => [px * dx + py * dy, tx * dx + ty * dy]
+}
 
 function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const { state, driver, frame, say, save, reload } = useLights()
@@ -1067,6 +1159,9 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     d: number
     h: number
   } | null>(null)
+  /** Roughly where the light is on the plan, tapped by the person. */
+  const [near, setNear] = useState<[number, number] | null>(() => fixture?.aim?.near ?? null)
+  const [fixed, setFixed] = useState<string | null>(null)
   const [size, setSize] = useState<{ w: number; d: number } | null>(null)
   const [raised, setRaised] = useState<number | null>(null)
   const [si, setSi] = useState(0)
@@ -1116,6 +1211,16 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     setTilt((t) => Math.max(-ht, Math.min(ht, t + dt)))
   }
   const big = small ? 0.3 : 3
+  // Once a few spots are done, the arrows move the beam across the plan the
+  // way they point (whichever way up the light is); until then they swing
+  // and tip it.
+  const steer = steering(samples)
+  const move = (dx: number, dy: number, size: number) => {
+    if (!steer) return nudge(dx * size, dy * size)
+    const [dp, dt] = steer(dx, dy)
+    const k = size / Math.max(Math.abs(dp), Math.abs(dt), 1e-9)
+    nudge(dp * k, dt * k)
+  }
   const doneSpots = new Set(samples.map((s) => s.spot))
 
   const wiggle = async () => {
@@ -1153,6 +1258,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
         id,
         got.map(({ spot: _, ...s }) => s),
         true,
+        near ?? undefined,
       )
       .then(reload)
       .catch((e) => say(`Couldn't save that spot: ${e instanceof Error ? e.message : e}`))
@@ -1213,8 +1319,11 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       const res = await api.saveAim(
         id,
         got.map(({ spot: _, ...s }) => s),
+        false,
+        near ?? undefined,
       )
       setPose(res.pose)
+      setFixed(res.fixed ?? null)
       setStep('done')
       reload()
     } catch (e) {
@@ -1245,7 +1354,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     })
   }
 
-  const progress = (n: number) => <div className="progress">Step {n} of 4</div>
+  const progress = (n: number) => <div className="progress">Step {n} of 5</div>
 
   return (
     <Sheet title={`Aim: ${fixture.name}`} onClose={onClose}>
@@ -1418,7 +1527,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
           <button
             className="wide primary"
             onClick={async () => {
-              if (await saveSize()) setStep('tape')
+              if (await saveSize()) setStep('where')
             }}
           >
             Next
@@ -1426,9 +1535,37 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
         </>
       )}
 
-      {step === 'tape' && (
+      {step === 'where' && (
         <>
           {progress(3)}
+          <h3>Where is {fixture.name}?</h3>
+          <p className="lead">Tap the plan roughly where the light is. It doesn't need to be exact.</p>
+          <Plan room={room} onTap={(x, y) => setNear([x, y])} maxHeight="34vh">
+            {near && (
+              <>
+                <circle cx={near[0]} cy={near[1]} r={0.2} className="near-mark" />
+                <text x={near[0] + 0.28} y={near[1] + 0.1} fontSize={0.28} className="plan-label">
+                  {fixture.name}
+                </text>
+              </>
+            )}
+          </Plan>
+          <p className="hint">
+            From the spots alone, a light can look as if it's in its mirror-image place (left swapped for right). This
+            tells them apart.
+          </p>
+          <button className="wide primary" disabled={!near} onClick={() => setStep('tape')}>
+            {near ? 'Next' : 'Tap where it is first'}
+          </button>
+          <button className="wide ghost" onClick={() => setStep('tape')}>
+            Skip
+          </button>
+        </>
+      )}
+
+      {step === 'tape' && (
+        <>
+          {progress(4)}
           <h3>{onCeiling ? 'Find these spots on the ceiling' : 'Put tape on the floor'}</h3>
           <p className="lead">
             {onCeiling
@@ -1458,7 +1595,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
 
       {step === 'spot' && spot && (
         <>
-          {progress(4)}
+          {progress(5)}
           <p className="spot-title">
             Spot {si + 1} of {spots.length}
             <br />
@@ -1481,24 +1618,30 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             onPointerMove={(e) => {
               if (!last.current) return
               const k = small ? 0.03 : 0.3
-              nudge((e.clientX - last.current[0]) * k, (e.clientY - last.current[1]) * k)
+              const [dx, dy] = [e.clientX - last.current[0], e.clientY - last.current[1]]
+              const len = Math.hypot(dx, dy)
+              if (len > 0) move(dx / len, dy / len, len * k)
               last.current = [e.clientX, e.clientY]
             }}
             onPointerUp={() => (last.current = null)}
           >
-            <span>Drag here, or use the arrows: ◀ ▶ swing it, ▲ ▼ tip it</span>
+            <span>
+              {steer
+                ? 'Drag here, or use the arrows - the beam now moves the way they point on the plan'
+                : 'Drag here, or use the arrows: ◀ ▶ swing it, ▲ ▼ tip it'}
+            </span>
           </div>
           <div className="nudges">
-            <button aria-label="Swing one way" onClick={() => nudge(-big, 0)}>
+            <button aria-label={steer ? 'Move left' : 'Swing one way'} onClick={() => move(-1, 0, big)}>
               ◀
             </button>
-            <button aria-label="Swing the other way" onClick={() => nudge(big, 0)}>
+            <button aria-label={steer ? 'Move right' : 'Swing the other way'} onClick={() => move(1, 0, big)}>
               ▶
             </button>
-            <button aria-label="Tip one way" onClick={() => nudge(0, -big)}>
+            <button aria-label={steer ? 'Move up the plan' : 'Tip one way'} onClick={() => move(0, -1, big)}>
               ▲
             </button>
-            <button aria-label="Tip the other way" onClick={() => nudge(0, big)}>
+            <button aria-label={steer ? 'Move down the plan' : 'Tip the other way'} onClick={() => move(0, 1, big)}>
               ▼
             </button>
           </div>
@@ -1546,6 +1689,11 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
         <>
           <h3>✓ Aim set up</h3>
           <p className="ok">{poseSummary(pose)}</p>
+          {fixed && (
+            <p className="hint">
+              The spots looked like {fixed} were swapped, so I flipped them to put the light where you said it is.
+            </p>
+          )}
           {pose.error_deg > 2 && (
             <p className="warn">
               It doesn't quite add up - maybe a spot was missed, or the size of the{' '}

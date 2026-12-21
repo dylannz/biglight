@@ -1198,3 +1198,9 @@ table.patch tr.bad td {
   padding-right: 2px;
   font-size: 18px;
 }
+
+.near-mark {
+  fill: var(--accent);
+  stroke: #000;
+  stroke-width: 0.04;
+}

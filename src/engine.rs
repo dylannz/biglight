@@ -570,7 +570,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let pose = solve(&samples).unwrap();
-        Fixture { aim: Some(AimCalibration { samples, pose: Some(pose), draft: vec![] }), ..fixture(id, "generic-wash-rgbw-14", address, None) }
+        Fixture { aim: Some(AimCalibration { samples, pose: Some(pose), draft: vec![], near: None }), ..fixture(id, "generic-wash-rgbw-14", address, None) }
     }
 
     fn frame(live: &mut Live, fixtures: &[Fixture], t: f32) -> [u8; UNIVERSE_SIZE] {

@@ -206,6 +206,10 @@ pub struct AimCalibration {
     /// reload or a flat phone battery doesn't lose them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub draft: Vec<Sample>,
+    /// Roughly where the light is on the plan, as tapped during setup: used
+    /// to catch marks walked mirror-wise (left and right swapped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<[f64; 2]>,
 }
 
 /// One physical light on the DMX chain.

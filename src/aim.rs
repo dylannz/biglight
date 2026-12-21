@@ -79,9 +79,12 @@ pub fn solve(samples: &[Sample]) -> Result<Pose, String> {
     if samples.len() < 5 || plain.rms < 1.0 {
         return Ok(plain.pose);
     }
+    // Makers' figures are off by a fifth or so, not by half: a fit that wants
+    // more is making up for something else (a mark missed, the wrong size).
+    let (lo, hi) = (0.65, 1.55);
     let cost = |v: [f64; 2]| {
         let (sp, st) = (v[0].exp(), v[1].exp());
-        if !(0.4..=2.5).contains(&sp) || !(0.4..=2.5).contains(&st) {
+        if !(lo..=hi).contains(&sp) || !(lo..=hi).contains(&st) {
             return f64::INFINITY;
         }
         solve_scaled(samples, sp, st).map(|f| f.rms).unwrap_or(f64::INFINITY)
@@ -94,12 +97,60 @@ pub fn solve(samples: &[Sample]) -> Result<Pose, String> {
             best = found;
         }
     }
-    // Only trust a rescale that explains the marks much better.
-    if best.1 < plain.rms * 0.5 {
-        Ok(solve_scaled(samples, best.0[0].exp(), best.0[1].exp())?.pose)
+    // Only trust a rescale that explains the marks much better, and not
+    // one pressed against the edge of what's believable.
+    let (sp, st) = (best.0[0].exp(), best.0[1].exp());
+    let edge = |v: f64| v < lo * 1.02 || v > hi / 1.02;
+    if best.1 < plain.rms * 0.5 && !edge(sp) && !edge(st) {
+        Ok(solve_scaled(samples, sp, st)?.pose)
     } else {
         Ok(plain.pose)
     }
+}
+
+/// Marks that were walked in the wrong order (left and right swapped, say)
+/// fit just as well as the right ones, mirrored - the maths can't tell.
+/// Knowing roughly where the light is can: try the mirror images and keep
+/// whichever puts the light nearest there. Returns the pose, the marks
+/// (corrected), and what was swapped, if anything.
+pub fn solve_near(samples: &[Sample], near: Option<(f64, f64)>) -> Result<(Pose, Vec<Sample>, Option<String>), String> {
+    let Some((nx, ny)) = near else {
+        return solve(samples).map(|p| (p, samples.to_vec(), None));
+    };
+    let span = |f: fn(&Sample) -> f64| {
+        let lo = samples.iter().map(f).fold(f64::INFINITY, f64::min);
+        let hi = samples.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
+        lo + hi
+    };
+    let (sx, sy) = (span(|s| s.x), span(|s| s.y));
+    let flip = |fx: bool, fy: bool| -> Vec<Sample> {
+        samples
+            .iter()
+            .map(|s| Sample { x: if fx { sx - s.x } else { s.x }, y: if fy { sy - s.y } else { s.y }, ..*s })
+            .collect()
+    };
+    let mut tried = Vec::new();
+    for (fx, fy, what) in [
+        (false, false, None),
+        (true, false, Some("left and right")),
+        (false, true, Some("front and back")),
+        (true, true, Some("left and right, and front and back,")),
+    ] {
+        let marks = flip(fx, fy);
+        if let Ok(pose) = solve(&marks) {
+            let off = ((pose.pos[0] - nx).powi(2) + (pose.pos[1] - ny).powi(2)).sqrt();
+            tried.push((off, pose, marks, what.map(String::from)));
+        }
+    }
+    let Some(first) = tried.first() else {
+        return solve(samples).map(|p| (p, samples.to_vec(), None));
+    };
+    let best = tried.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    // Keep the marks as walked unless a mirror is clearly closer (by half a
+    // metre, or by a third in a small room).
+    let clearly = first.0 - best.0 >= 0.5 || best.0 < first.0 * 0.7;
+    let pick = if clearly { best } else { first };
+    Ok((pick.1, pick.2.clone(), pick.3.clone()))
 }
 
 /// Minimise `f` over two numbers by the Nelder-Mead simplex method.
@@ -415,6 +466,34 @@ mod tests {
     }
 
     #[test]
+    fn knowing_where_the_light_is_undoes_swapped_marks() {
+        // The real marks from a living room: two movers walked with left and
+        // right swapped. They stand at the left and in the middle.
+        let walk = |m: &[(f64, f64, f64, f64)]| -> Vec<Sample> {
+            m.iter().map(|&(pan, tilt, x, y)| Sample { x, y, z: 0.0, pan, tilt, ceiling: false }).collect()
+        };
+        let m1 = walk(&[(60.6, 37.8, 0.2, 0.8), (-11.1, 61.1, 1.8, 0.8), (5.5, 69.8, 1.8, 0.0), (62.0, 55.2, 0.2, 0.0), (14.53, 38.48, 1.0, 0.8), (28.34, 52.88, 1.0, 0.4)]);
+        let m2 = walk(&[(-61.8, -45.6, 0.2, 0.8), (-137.4, -58.7, 1.8, 0.8), (-126.8, -69.1, 1.8, 0.0), (-65.3, -61.2, 0.2, 0.0), (-103.59, -36.08, 1.0, 0.8), (-94.45, -54.8, 1.0, 0.4)]);
+        let (pose, marks, fixed) = solve_near(&m2, Some((0.3, 1.0))).unwrap();
+        assert_eq!(fixed.as_deref(), Some("left and right"));
+        assert!(pose.pos[0] < 1.0, "now on the left half: {:?}", pose.pos);
+        assert!((marks[0].x - 1.8).abs() < 1e-6, "the first mark was really on the right");
+        let (pose, _, fixed) = solve_near(&m1, Some((0.7, 1.0))).unwrap();
+        assert!(fixed.is_some() && pose.pos[0] < 1.1, "{fixed:?} {:?}", pose.pos);
+        // Said to be in the middle, where it already nearly is: left alone.
+        let (_, _, fixed) = solve_near(&m1, Some((1.0, 1.0))).unwrap();
+        assert!(fixed.is_none());
+        // Without a hint nothing changes, and the range fit stays believable.
+        let (pose, _, fixed) = solve_near(&m1, None).unwrap();
+        assert!(fixed.is_none());
+        assert!((0.65..=1.55).contains(&pose.tilt_scale) && pose.pos[0] < 2.0, "{:?}", pose);
+        // A light already where it was said to be is left alone.
+        let rig = Rig::new(false);
+        let (pose, _, fixed) = solve_near(&rig.samples(0.0), Some((rig.pos.x, rig.pos.y))).unwrap();
+        assert!(fixed.is_none() && (Vector3::from(pose.pos) - rig.pos).norm() < 0.01);
+    }
+
+    #[test]
     fn marks_on_a_raised_stage() {
         let rig = Rig::new(false);
         let samples: Vec<Sample> = [(1.0, 1.0), (7.0, 1.0), (7.0, 4.0), (1.0, 4.0)]
@@ -479,3 +558,4 @@ mod tests {
         assert!(solve(&line).is_err());
     }
 }
+
