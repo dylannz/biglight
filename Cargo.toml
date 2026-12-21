@@ -1,0 +1,23 @@
+[package]
+name = "biglight"
+version = "0.1.0"
+edition = "2021"
+description = "Dead-simple DMX lighting you run from a phone."
+license = "MIT"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal", "process", "fs"] }
+tower-http = { version = "0.6", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serialport = "4"
+parking_lot = "0.12"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+anyhow = "1"
+futures-util = "0.3"
+
+[profile.release]
+opt-level = 3

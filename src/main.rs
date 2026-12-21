@@ -1,0 +1,218 @@
+//! biglight: dead-simple DMX lighting you run from a phone.
+//!
+//! One process: a render thread that sends DMX about 40 times a second, and a
+//! small web server for the phone app (REST to change things, a WebSocket that
+//! streams what the lights are doing).
+
+mod api;
+mod dmx;
+mod engine;
+mod show;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{mpsc, watch};
+
+use dmx::{DmxOutput, OutputStatus, UNIVERSE_SIZE};
+use engine::Live;
+use show::{Profile, Show, Store};
+
+const FRAME: Duration = Duration::from_millis(25);
+
+pub struct App {
+    pub store: Store,
+    pub show: Mutex<Show>,
+    pub profiles: Mutex<Vec<Profile>>,
+    pub live: Mutex<Live>,
+    pub status: Mutex<OutputStatus>,
+    pub started: Instant,
+    pub frames: watch::Sender<String>,
+    save_tx: mpsc::UnboundedSender<String>,
+    raw_set_at: Mutex<Option<Instant>>,
+}
+
+/// What survives a restart besides the show: which look was on.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Resume {
+    look_id: Option<String>,
+    master: Option<f32>,
+}
+
+impl App {
+    pub fn now(&self) -> f32 {
+        self.started.elapsed().as_secs_f32()
+    }
+
+    /// Record a change to the show: bump the revision and save soon.
+    pub fn changed(&self, show: &mut Show, message: impl Into<String>) {
+        show.rev += 1;
+        *self.profiles.lock() = show.all_profiles();
+        let _ = self.save_tx.send(message.into());
+    }
+
+    pub fn set_raw(&self, raw: Option<engine::RawBlock>) {
+        *self.raw_set_at.lock() = raw.as_ref().map(|_| Instant::now());
+        self.live.lock().raw = raw;
+    }
+
+    pub fn remember_live(&self) {
+        let live = self.live.lock();
+        let resume = Resume { look_id: live.look_id.clone(), master: Some(live.master) };
+        drop(live);
+        if let Ok(text) = serde_json::to_string(&resume) {
+            let _ = std::fs::write(self.store.dir().join("live.json"), text);
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    let data_dir = std::env::var("BIGLIGHT_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("data"));
+    let web_dir = std::env::var("BIGLIGHT_WEB").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("web/dist"));
+    let port: u16 = std::env::var("BIGLIGHT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+
+    let store = Store::new(&data_dir);
+    let show = store.load();
+    store.save(&show)?;
+    store.commit("Start biglight");
+    let profiles = show.all_profiles();
+
+    let (save_tx, save_rx) = mpsc::unbounded_channel();
+    let (frames, _) = watch::channel(String::new());
+    let app = Arc::new(App {
+        store,
+        show: Mutex::new(show),
+        profiles: Mutex::new(profiles),
+        live: Mutex::new(Live::default()),
+        status: Mutex::new(OutputStatus::default()),
+        started: Instant::now(),
+        frames,
+        save_tx,
+        raw_set_at: Mutex::new(None),
+    });
+
+    resume(&app);
+    tokio::spawn(saver(app.clone(), save_rx));
+    let render_app = app.clone();
+    std::thread::Builder::new().name("dmx".into()).spawn(move || render_loop(render_app))?;
+
+    let router = api::router(app.clone(), &web_dir);
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
+    tracing::info!("biglight on http://0.0.0.0:{port} (data in {data_dir:?}, web from {web_dir:?})");
+    axum::serve(listener, router).with_graceful_shutdown(shutdown()).await?;
+    Ok(())
+}
+
+/// Put back the look that was on before a restart or power cut.
+fn resume(app: &App) {
+    let Ok(text) = std::fs::read_to_string(app.store.dir().join("live.json")) else {
+        return;
+    };
+    let Ok(resume) = serde_json::from_str::<Resume>(&text) else {
+        return;
+    };
+    let show = app.show.lock();
+    let mut live = app.live.lock();
+    if let Some(master) = resume.master {
+        live.master = master;
+    }
+    if let Some(look) = resume.look_id.and_then(|id| show.looks.iter().find(|l| l.id == id).cloned()) {
+        tracing::info!("resuming look {}", look.name);
+        let id = look.id.clone();
+        live.go(look, Some(id), 0.0, Duration::from_secs(3));
+    }
+}
+
+async fn shutdown() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Save shortly after the last change, so dragging a slider is one commit.
+async fn saver(app: Arc<App>, mut rx: mpsc::UnboundedReceiver<String>) {
+    while let Some(first) = rx.recv().await {
+        let mut messages = vec![first];
+        loop {
+            match tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await {
+                Ok(Some(m)) => messages.push(m),
+                Ok(None) => return,
+                Err(_) => break,
+            }
+        }
+        messages.dedup();
+        let show = app.show.lock().clone();
+        let app2 = app.clone();
+        let message = messages.join("; ");
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Err(e) = app2.store.save(&show) {
+                tracing::error!("could not save the show: {e}");
+                return;
+            }
+            app2.store.commit(&message);
+        })
+        .await;
+    }
+}
+
+fn render_loop(app: Arc<App>) {
+    let mut output = DmxOutput::new();
+    let mut universe = [0u8; UNIVERSE_SIZE];
+    let mut last = app.now();
+    let mut frame_no: u64 = 0;
+    loop {
+        let tick = Instant::now();
+        let t = app.now();
+        let dt = (t - last).max(0.0);
+        last = t;
+
+        // Forget a wizard's raw channels if its phone went away mid-step.
+        if app.raw_set_at.lock().is_some_and(|at| at.elapsed() > Duration::from_secs(120)) {
+            app.set_raw(None);
+        }
+
+        let (fixtures, rev, port) = {
+            let show = app.show.lock();
+            (show.fixtures.clone(), show.rev, show.settings.dmx_port.clone())
+        };
+        let profiles = app.profiles.lock().clone();
+        let frame_json = {
+            let mut live = app.live.lock();
+            live.render(&fixtures, &profiles, t, dt, &mut universe);
+            (frame_no % 3 == 0).then(|| {
+                serde_json::json!({
+                    "rev": rev,
+                    "look_id": live.look_id,
+                    "look_name": live.look.name,
+                    "master": live.master,
+                    "blackout": live.blackout,
+                    "lights": live.shown.iter().map(|c| c.hex()).collect::<Vec<_>>(),
+                })
+            })
+        };
+
+        if output.preferred_port != port {
+            output = DmxOutput::new();
+            output.preferred_port = port;
+        }
+        output.send(&universe);
+        if *app.status.lock() != output.status {
+            *app.status.lock() = output.status.clone();
+        }
+
+        if let Some(mut json) = frame_json {
+            json["output"] = serde_json::to_value(&output.status).unwrap_or_default();
+            app.frames.send_replace(json.to_string());
+        }
+        frame_no += 1;
+        if let Some(rest) = FRAME.checked_sub(tick.elapsed()) {
+            std::thread::sleep(rest);
+        }
+    }
+}

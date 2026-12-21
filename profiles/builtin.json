@@ -1,0 +1,72 @@
+[
+  {
+    "id": "dimmer-1",
+    "name": "Dimmer / single colour (1 ch)",
+    "hint": "Plain white or single-colour lights, smoke-machine fans, dimmer packs.",
+    "channels": [{ "role": "dimmer" }]
+  },
+  {
+    "id": "rgb-3",
+    "name": "RGB (3 ch)",
+    "hint": "Red, Green, Blue. Many LED strips and cheap pars in 3-channel mode.",
+    "channels": [{ "role": "red" }, { "role": "green" }, { "role": "blue" }]
+  },
+  {
+    "id": "rgbw-4",
+    "name": "RGBW (4 ch)",
+    "channels": [{ "role": "red" }, { "role": "green" }, { "role": "blue" }, { "role": "white" }]
+  },
+  {
+    "id": "drgb-4",
+    "name": "Dimmer + RGB (4 ch)",
+    "channels": [{ "role": "dimmer" }, { "role": "red" }, { "role": "green" }, { "role": "blue" }]
+  },
+  {
+    "id": "drgbs-5",
+    "name": "Dimmer + RGB + Strobe (5 ch)",
+    "channels": [
+      { "role": "dimmer" }, { "role": "red" }, { "role": "green" }, { "role": "blue" },
+      { "role": "fixed", "value": 0, "label": "Strobe (off)" }
+    ]
+  },
+  {
+    "id": "par-7",
+    "name": "LED par, 7 ch (Dim RGB Strobe Mode Speed)",
+    "hint": "The most common cheap LED par layout.",
+    "channels": [
+      { "role": "dimmer" }, { "role": "red" }, { "role": "green" }, { "role": "blue" },
+      { "role": "fixed", "value": 0, "label": "Strobe (off)" },
+      { "role": "fixed", "value": 0, "label": "Mode (manual)" },
+      { "role": "fixed", "value": 0, "label": "Speed" }
+    ]
+  },
+  {
+    "id": "par-rgbw-8",
+    "name": "LED par, 8 ch (Dim RGBW Strobe Mode Speed)",
+    "channels": [
+      { "role": "dimmer" }, { "role": "red" }, { "role": "green" }, { "role": "blue" }, { "role": "white" },
+      { "role": "fixed", "value": 0, "label": "Strobe (off)" },
+      { "role": "fixed", "value": 0, "label": "Mode (manual)" },
+      { "role": "fixed", "value": 0, "label": "Speed" }
+    ]
+  },
+  {
+    "id": "rgbwauv-6",
+    "name": "RGBWA+UV (6 ch)",
+    "channels": [
+      { "role": "red" }, { "role": "green" }, { "role": "blue" },
+      { "role": "white" }, { "role": "amber" }, { "role": "uv" }
+    ]
+  },
+  {
+    "id": "hex-par-10",
+    "name": "Hex par, 10 ch (Dim RGBWA UV Strobe Mode Speed)",
+    "channels": [
+      { "role": "dimmer" }, { "role": "red" }, { "role": "green" }, { "role": "blue" },
+      { "role": "white" }, { "role": "amber" }, { "role": "uv" },
+      { "role": "fixed", "value": 0, "label": "Strobe (off)" },
+      { "role": "fixed", "value": 0, "label": "Mode (manual)" },
+      { "role": "fixed", "value": 0, "label": "Speed" }
+    ]
+  }
+]
