@@ -109,8 +109,14 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const spotAt = (x: number, y: number, kind: PointerKind) => {
     const look = base()
     const s = 0.25
+    // Keep the movers' colour: the spot's own if it has one, else what a
+    // set-up mover is showing now, else white.
+    const held = look.layers.find((l) => l.lights === 'movers' && l.area.rect)
+    const i = fixtures.findIndex((f) => f.aim?.pose)
+    const now = i >= 0 ? frame?.lights?.[i]?.c : undefined
+    const colors = held?.colors ?? (now && now !== '#000000' ? [now] : ['#ffffff'])
     const layer = {
-      ...newLayer(['#ffffff'], {
+      ...newLayer(colors, {
         zones: [],
         rect: { x0: x - s, y0: y - s, x1: x + s, y1: y + s },
       }),
@@ -121,6 +127,19 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     setScratch(look)
     if (kind === 'up') show(look, 0)
     else sendSpot(look)
+  }
+
+  /** Recolour the follow spot where it is (or the movers, before a touch). */
+  const spotColor = (hex: string) => {
+    const look = base()
+    const held = look.layers.find((l) => l.lights === 'movers' && l.area.rect)
+    if (held) {
+      held.colors = [hex]
+      show(look, 300)
+    } else {
+      look.layers = [...look.layers, { ...newLayer([hex]), lights: 'movers' as const, height }]
+      show(look, 300)
+    }
   }
 
   const onPlan = (kind: PointerKind, x: number, y: number) => {
@@ -241,6 +260,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                 <>
                   <p className="hint center">Touch the plan and drag - the moving heads follow your finger.</p>
                   <HeightButtons value={height} onChange={setHeight} />
+                  <div className="swatch-row">
+                    {SWATCHES.map(([name, hex]) => (
+                      <button key={hex} className="swatch" style={{ background: hex }} onClick={() => spotColor(hex)}>
+                        <span>{name}</span>
+                      </button>
+                    ))}
+                  </div>
                 </>
               ) : (
                 <>
