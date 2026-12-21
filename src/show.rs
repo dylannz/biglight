@@ -210,6 +210,10 @@ pub struct AimCalibration {
     /// to catch marks walked mirror-wise (left and right swapped).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<[f64; 2]>,
+    /// Where the light is, measured (x, y on the plan and height). When
+    /// known, only which way it faces is worked out from the marks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 3]>,
 }
 
 /// One physical light on the DMX chain.
@@ -321,17 +325,19 @@ pub enum Height {
     /// Upper body and faces of someone standing there.
     #[default]
     People,
-    /// Beams up into the air (and the haze) over the area.
+    /// Beams up into the air (and the haze) over the area: the ceiling, in
+    /// a room with one.
     Air,
 }
 
 impl Height {
-    /// Metres above the floor: an average adult's shoulders, or well overhead.
-    pub fn above_floor(self) -> f32 {
+    /// Height to aim at over a floor this high: an average adult's
+    /// shoulders, or up at the ceiling (and at least well overhead).
+    pub fn aim_z(self, floor: f32, room: &Room) -> f32 {
         match self {
-            Height::Floor => 0.0,
-            Height::People => 1.5,
-            Height::Air => 8.0,
+            Height::Floor => floor,
+            Height::People => floor + 1.5,
+            Height::Air => room.ceiling.max(floor + 2.5),
         }
     }
 }
@@ -355,10 +361,9 @@ impl Area {
 
     /// The rectangles this area covers, aiming this high above each floor.
     pub fn targets_at(&self, room: &Room, height: Height) -> Vec<Target> {
-        let up = height.above_floor();
         if let Some(rect) = self.rect {
             let (cx, cy) = rect.centre();
-            return vec![Target { rect, aim_z: room.floor_at(cx, cy) + up }];
+            return vec![Target { rect, aim_z: height.aim_z(room.floor_at(cx, cy), room) }];
         }
         let cut = |rect: Rect, front: Edge| match self.part {
             None => rect,
@@ -369,12 +374,12 @@ impl Area {
             Some(Part::Back) => rect.half(front == Edge::Bottom),
         };
         if self.zones.is_empty() {
-            return vec![Target { rect: cut(room.rect(), Edge::Bottom), aim_z: up }];
+            return vec![Target { rect: cut(room.rect(), Edge::Bottom), aim_z: height.aim_z(0.0, room) }];
         }
         self.zones
             .iter()
             .filter_map(|id| room.zone(id))
-            .map(|z| Target { rect: cut(z.rect, z.front), aim_z: z.floor + up })
+            .map(|z| Target { rect: cut(z.rect, z.front), aim_z: height.aim_z(z.floor, room) })
             .collect()
     }
 

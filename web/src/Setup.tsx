@@ -888,6 +888,8 @@ function WrongPlace({ id }: { id: string }) {
   const { state, say, reload } = useLights()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [spot, setSpot] = useState<[number, number] | null>(null)
+  const [height, setHeight] = useState<number | null>(null)
   const fixture = state?.show.fixtures.find((f) => f.id === id)
   if (!state || !fixture?.aim?.pose) return null
   // Where it's shown, kept on the plan even if the maths put it outside.
@@ -896,26 +898,36 @@ function WrongPlace({ id }: { id: string }) {
   const [ax, ay] = fixture.aim.pose.pos
   const off = outside(ax, room.width) || outside(ay, room.depth)
   const [px, py] = [Math.min(room.width, Math.max(0, ax)), Math.min(room.depth, Math.max(0, ay))]
+  const known = fixture.aim.at
   if (!open)
     return (
       <button className="wide ghost" onClick={() => setOpen(true)}>
-        In the wrong place on the plan?
+        {known ? 'Change where it is' : 'In the wrong place? Set where it is'}
       </button>
     )
-  const fix = async (x: number, y: number) => {
+  const there = spot ?? (known ? [known[0], known[1]] : null)
+  const high = height ?? known?.[2] ?? Math.max(0, Math.min(room.ceiling ?? 3, fixture.aim.pose.pos[2]))
+  const apply = async (unmeasured = false) => {
+    if (!unmeasured && !there) return say('Tap where it is first')
     setBusy(true)
     try {
-      const res = await api.saveAim(id, fixture.aim!.samples, false, [x, y])
-      await reload()
-      const close = res.pose && Math.hypot(res.pose.pos[0] - x, res.pose.pos[1] - y) < 0.6
-      say(
-        res.fixed
-          ? `Fixed: ${res.fixed} were swapped in its setup.`
-          : close
-            ? "It's already about there."
-            : "Its spots don't fit it being there - redo its aim setup.",
+      const res = await api.saveAim(
+        id,
+        fixture.aim!.samples,
+        unmeasured ? { unmeasured: true } : { at: [there![0], there![1], high] },
       )
-      if (res.fixed) setOpen(false)
+      await reload()
+      const err = res.pose?.error_deg ?? 0
+      say(
+        unmeasured
+          ? 'Worked out from its spots again'
+          : res.fixed
+            ? `Done - and ${res.fixed} were swapped in its setup, so I flipped them.`
+            : err > 5
+              ? `Done, but its spots only fit to about ${err.toFixed(0)}° - redo its aim setup for better aim.`
+              : 'Done',
+      )
+      setOpen(false)
     } catch (e) {
       say(e instanceof Error ? e.message : String(e))
     } finally {
@@ -925,12 +937,33 @@ function WrongPlace({ id }: { id: string }) {
   return (
     <div className="card">
       <p className="lead">
-        It's shown at the dot{off ? ' (really outside the room)' : ''}. Tap where {fixture.name} really is
-        {busy ? '…' : '.'}
+        Tap where {fixture.name} is{there ? '' : ` (it's shown at the dot${off ? ', really outside the room' : ''})`}.
       </p>
-      <Plan room={room} onTap={(x, y) => !busy && fix(x, y)} maxHeight="34vh">
-        <circle cx={px} cy={py} r={0.18} className="near-mark" />
+      <Plan room={room} onTap={(x, y) => setSpot([x, y])} maxHeight="30vh">
+        {there ? (
+          <circle cx={there[0]} cy={there[1]} r={0.18} className="near-mark" />
+        ) : (
+          <circle cx={px} cy={py} r={0.18} className="near-mark dim-mark" />
+        )}
       </Plan>
+      <Num
+        label="How high is it? (floor to the middle of its head)"
+        value={high}
+        step={0.1}
+        min={0}
+        max={30}
+        unit=" m"
+        onChange={setHeight}
+      />
+      <p className="hint">From now on it's kept exactly there; its spots only show which way it faces.</p>
+      <button className="wide primary" disabled={busy || !there} onClick={() => apply()}>
+        {busy ? 'Saving…' : 'Put it here'}
+      </button>
+      {known && (
+        <button className="wide ghost" disabled={busy} onClick={() => apply(true)}>
+          Work it out from its spots instead
+        </button>
+      )}
       <button className="wide ghost" onClick={() => setOpen(false)}>
         Cancel
       </button>
@@ -941,7 +974,7 @@ function WrongPlace({ id }: { id: string }) {
 function poseSummary(pose: Pose) {
   const [, , z] = pose.pos
   const err = pose.error_deg < 0.05 ? 'exact fit' : `accurate to about ${pose.error_deg.toFixed(1)}°`
-  return `✓ Aim set up - it hangs about ${z.toFixed(1)} m up (${err})`
+  return `✓ Aim set up - it's about ${z.toFixed(1)} m up (${err})`
 }
 
 const TEST_COLORS: [string, string][] = [
@@ -1160,7 +1193,12 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     h: number
   } | null>(null)
   /** Roughly where the light is on the plan, tapped by the person. */
-  const [near, setNear] = useState<[number, number] | null>(() => fixture?.aim?.near ?? null)
+  const [near, setNear] = useState<[number, number] | null>(() => {
+    const a = fixture?.aim
+    return a?.at ? [a.at[0], a.at[1]] : (a?.near ?? null)
+  })
+  /** How high the light is (the middle of its head), measured. */
+  const [height, setHeight] = useState<number | null>(() => fixture?.aim?.at?.[2] ?? null)
   const [fixed, setFixed] = useState<string | null>(null)
   const [size, setSize] = useState<{ w: number; d: number } | null>(null)
   const [raised, setRaised] = useState<number | null>(null)
@@ -1198,6 +1236,9 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const zw = Math.abs(r.x1 - r.x0)
   const zd = Math.abs(r.y1 - r.y0)
   const onCeiling = zoneId === CEILING
+  // A light set up on the ceiling stands on the floor; one aimed at the floor hangs.
+  const guessHeight = onCeiling ? 0.4 : (room.ceiling ?? 3) - 0.4
+  const at: [number, number, number] | undefined = near ? [near[0], near[1], height ?? guessHeight] : undefined
   const spots = onCeiling ? ceilingSpots(room) : spotsFor(zone)
   const spot = spots[si]
   /** What the beam is steered onto: tape, or a corner of the ceiling. */
@@ -1241,9 +1282,9 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     if (i >= spots.length) return solve(got)
     setSi(i)
     setGuessed(false)
-    if (got.length >= 4) {
+    if (got.length >= (at ? 2 : 4)) {
       try {
-        const g = await api.guessAim(id, got, spots[i].x, spots[i].y)
+        const g = await api.guessAim(id, got, spots[i].x, spots[i].y, spots[i].z, at)
         setPan(g.pan)
         setTilt(g.tilt)
         setGuessed(true)
@@ -1257,8 +1298,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       .saveAim(
         id,
         got.map(({ spot: _, ...s }) => s),
-        true,
-        near ?? undefined,
+        { draft: true, near: near ?? undefined, at, unmeasured: !at },
       )
       .then(reload)
       .catch((e) => say(`Couldn't save that spot: ${e instanceof Error ? e.message : e}`))
@@ -1319,8 +1359,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       const res = await api.saveAim(
         id,
         got.map(({ spot: _, ...s }) => s),
-        false,
-        near ?? undefined,
+        { near: near ?? undefined, at, unmeasured: !at },
       )
       setPose(res.pose)
       setFixed(res.fixed ?? null)
@@ -1539,8 +1578,8 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
         <>
           {progress(3)}
           <h3>Where is {fixture.name}?</h3>
-          <p className="lead">Tap the plan roughly where the light is. It doesn't need to be exact.</p>
-          <Plan room={room} onTap={(x, y) => setNear([x, y])} maxHeight="34vh">
+          <p className="lead">Tap the plan where the light is, and say how high it is.</p>
+          <Plan room={room} onTap={(x, y) => setNear([x, y])} maxHeight="30vh">
             {near && (
               <>
                 <circle cx={near[0]} cy={near[1]} r={0.2} className="near-mark" />
@@ -1550,14 +1589,32 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
               </>
             )}
           </Plan>
+          {near && (
+            <Num
+              label="How high is it? (floor to the middle of its head)"
+              value={height ?? guessHeight}
+              step={0.1}
+              min={0}
+              max={30}
+              unit=" m"
+              onChange={setHeight}
+            />
+          )}
           <p className="hint">
-            From the spots alone, a light can look as if it's in its mirror-image place (left swapped for right). This
-            tells them apart.
+            The closer you measure, the better it aims: then the spots only have to show which way it faces. Skip if you
+            can't measure it, and the spots will be used to work out where it is too.
           </p>
           <button className="wide primary" disabled={!near} onClick={() => setStep('tape')}>
             {near ? 'Next' : 'Tap where it is first'}
           </button>
-          <button className="wide ghost" onClick={() => setStep('tape')}>
+          <button
+            className="wide ghost"
+            onClick={() => {
+              setNear(null)
+              setHeight(null)
+              setStep('tape')
+            }}
+          >
             Skip
           </button>
         </>

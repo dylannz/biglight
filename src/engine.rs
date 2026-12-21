@@ -570,7 +570,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let pose = solve(&samples).unwrap();
-        Fixture { aim: Some(AimCalibration { samples, pose: Some(pose), draft: vec![], near: None }), ..fixture(id, "generic-wash-rgbw-14", address, None) }
+        Fixture { aim: Some(AimCalibration { samples, pose: Some(pose), draft: vec![], near: None, at: None }), ..fixture(id, "generic-wash-rgbw-14", address, None) }
     }
 
     fn frame(live: &mut Live, fixtures: &[Fixture], t: f32) -> [u8; UNIVERSE_SIZE] {
@@ -699,7 +699,6 @@ mod tests {
         let (p, t) = aim(&hung, Height::People).unwrap();
         let (_, y) = pose.floor_hit(p as f64, t as f64, 0.0).unwrap();
         assert!(y < 2.0 - 0.1, "aiming at chests, the beam carries on and lands nearer the light: {y}");
-        assert!(aim(&hung, Height::Air).is_none(), "a light hung facing down can't point up into the air");
         // Standing on the floor, facing up: it can.
         let standing = vec![standing_mover("m", 1)];
         let pose = standing[0].pose().unwrap();

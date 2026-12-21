@@ -160,7 +160,13 @@ export interface Fixture {
   address: number
   calibration: Calibration
   place?: Place | null
-  aim?: { samples: Sample[]; pose: Pose | null; draft?: Sample[]; near?: [number, number] | null } | null
+  aim?: {
+    samples: Sample[]
+    pose: Pose | null
+    draft?: Sample[]
+    near?: [number, number] | null
+    at?: [number, number, number] | null
+  } | null
   /** For a light with heads: where each head's light lands (else `place`). */
   heads?: (Place | null)[]
 }
@@ -190,7 +196,7 @@ export type Height = 'floor' | 'people' | 'air'
 export const HEIGHTS: { id: Height; name: string; icon: string }[] = [
   { id: 'floor', name: 'Floor', icon: '⤓' },
   { id: 'people', name: 'People', icon: '☺︎' },
-  { id: 'air', name: 'In the air', icon: '⤒' },
+  { id: 'air', name: 'Up / ceiling', icon: '⤒' },
 ]
 
 export interface Look {
@@ -335,10 +341,15 @@ export const api = {
     call<void>('POST', '/api/manual', { id, ...(state ?? {}) }),
   point: (id: string, x: number, y: number, z?: number) =>
     call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y, z }),
-  guessAim: (id: string, samples: Sample[], x: number, y: number) =>
-    call<{ pan: number; tilt: number }>('POST', '/api/aim/guess', { id, samples, x, y }),
-  saveAim: (id: string, samples: Sample[], draft = false, near?: [number, number]) =>
-    call<{ rev: number; pose: Pose | null; fixed?: string | null }>('POST', '/api/aim', { id, samples, draft, near }),
+  guessAim: (id: string, samples: Sample[], x: number, y: number, z?: number, at?: [number, number, number]) =>
+    call<{ pan: number; tilt: number }>('POST', '/api/aim/guess', { id, samples, x, y, z, at }),
+  /** Keep a mover's spots and work out where it is and how it faces. `at`
+   * is where it is, measured: then only how it faces is worked out. */
+  saveAim: (
+    id: string,
+    samples: Sample[],
+    opts: { draft?: boolean; near?: [number, number]; at?: [number, number, number]; unmeasured?: boolean } = {},
+  ) => call<{ rev: number; pose: Pose | null; fixed?: string | null }>('POST', '/api/aim', { id, samples, ...opts }),
   ports: () => call<{ port: string; name: string }[]>('GET', '/api/ports'),
   venues: () => call<{ current: string; others: { name: string; lights: number }[] }>('GET', '/api/venues'),
   openVenue: (name: string) => call<{ show: Show; drivers: Driver[] }>('POST', '/api/venues/open', { name }),

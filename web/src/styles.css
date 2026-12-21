@@ -1204,3 +1204,6 @@ table.patch tr.bad td {
   stroke: #000;
   stroke-width: 0.04;
 }
+.near-mark.dim-mark {
+  opacity: 0.45;
+}

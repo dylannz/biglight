@@ -115,6 +115,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         rect: { x0: x - s, y0: y - s, x1: x + s, y1: y + s },
       }),
       lights: 'movers' as const,
+      height,
     }
     look.layers = [...look.layers.filter((l) => l.lights !== 'movers' || !l.area.rect), layer]
     setScratch(look)
@@ -237,7 +238,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                 )}
               </div>
               {spot ? (
-                <p className="hint center">Touch the plan and drag - the moving heads follow your finger.</p>
+                <>
+                  <p className="hint center">Touch the plan and drag - the moving heads follow your finger.</p>
+                  <HeightButtons value={height} onChange={setHeight} />
+                </>
               ) : (
                 <>
                   <div className="chips scroll small">

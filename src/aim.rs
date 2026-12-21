@@ -73,10 +73,16 @@ pub fn direction(pan_deg: f64, tilt_deg: f64) -> Vector3<f64> {
 /// pan and tilt ranges are checked too: if scaling them makes the marks agree
 /// clearly better, the scaled fit is used.
 pub fn solve(samples: &[Sample]) -> Result<Pose, String> {
-    let plain = solve_scaled(samples, 1.0, 1.0)?;
+    fit_ranges(samples.len(), |sp, st| solve_scaled(samples, sp, st))
+}
+
+/// Fit at the driver's own pan/tilt ranges, and with five or more marks see
+/// whether scaled ranges explain them clearly better.
+fn fit_ranges(n: usize, fit: impl Fn(f64, f64) -> Result<Fit, String>) -> Result<Pose, String> {
+    let plain = fit(1.0, 1.0)?;
     // Hand-aimed marks are good to about half a degree; below a degree off,
     // the driver's ranges are as right as the marks can tell.
-    if samples.len() < 5 || plain.rms < 1.0 {
+    if n < 5 || plain.rms < 1.0 {
         return Ok(plain.pose);
     }
     // Makers' figures are off by a fifth or so, not by half: a fit that wants
@@ -87,7 +93,7 @@ pub fn solve(samples: &[Sample]) -> Result<Pose, String> {
         if !(lo..=hi).contains(&sp) || !(lo..=hi).contains(&st) {
             return f64::INFINITY;
         }
-        solve_scaled(samples, sp, st).map(|f| f.rms).unwrap_or(f64::INFINITY)
+        fit(sp, st).map(|f| f.rms).unwrap_or(f64::INFINITY)
     };
     // Start from a few guesses: the search surface can have shallow dips.
     let mut best = ([0.0, 0.0], plain.rms);
@@ -102,10 +108,85 @@ pub fn solve(samples: &[Sample]) -> Result<Pose, String> {
     let (sp, st) = (best.0[0].exp(), best.0[1].exp());
     let edge = |v: f64| v < lo * 1.02 || v > hi / 1.02;
     if best.1 < plain.rms * 0.5 && !edge(sp) && !edge(st) {
-        Ok(solve_scaled(samples, sp, st)?.pose)
+        Ok(fit(sp, st)?.pose)
     } else {
         Ok(plain.pose)
     }
+}
+
+/// When you know where the light is (measured), only which way it faces is
+/// left to find - far steadier than finding both from the marks. Best
+/// rotation from the marks' directions (Kabsch; a mirror image is allowed,
+/// for a pan that runs the other way). Mirrored walks of the marks are
+/// tried too, as in [`solve_near`].
+pub fn solve_at(samples: &[Sample], at: [f64; 3]) -> Result<(Pose, Vec<Sample>, Option<String>), String> {
+    if samples.len() < 2 {
+        return Err(format!("Need at least 2 marks, have {}", samples.len()));
+    }
+    let mut tried = Vec::new();
+    for (marks, what) in mirrors(samples) {
+        if let Ok(pose) = fit_ranges(marks.len(), |sp, st| facing_at(&marks, at, sp, st)) {
+            tried.push((pose, marks, what));
+        }
+    }
+    let Some(first) = tried.first() else {
+        return Err("Could not make sense of those marks".into());
+    };
+    let best = tried.iter().min_by(|a, b| a.0.error_deg.total_cmp(&b.0.error_deg)).unwrap();
+    let clearly = best.0.error_deg < first.0.error_deg * 0.7 && first.0.error_deg - best.0.error_deg > 1.0;
+    let pick = if clearly { best } else { first };
+    Ok((pick.0, pick.1.clone(), pick.2.clone()))
+}
+
+fn facing_at(raw: &[Sample], at: [f64; 3], pan_scale: f64, tilt_scale: f64) -> Result<Fit, String> {
+    let pos = Vector3::from(at);
+    let mut h = Matrix3::zeros();
+    for s in raw {
+        let world = Vector3::new(s.x, s.y, s.z) - pos;
+        if world.norm() < 0.05 {
+            return Err("A mark is right where the light is".into());
+        }
+        let d = direction(s.pan * pan_scale, s.tilt * tilt_scale);
+        h += d * world.normalize().transpose();
+    }
+    let svd = h.svd(true, true);
+    let rot = svd.u.unwrap() * svd.v_t.unwrap();
+    let pose = Pose { rot: to_rows(&rot), pos: at, error_deg: 0.0, pan_scale, tilt_scale };
+    let errs: Vec<f64> = raw
+        .iter()
+        .map(|s| {
+            let want = pose.local(Vector3::new(s.x, s.y, s.z));
+            want.angle(&direction(s.pan * pan_scale, s.tilt * tilt_scale)).to_degrees()
+        })
+        .collect();
+    let rms = (errs.iter().map(|e| e * e).sum::<f64>() / errs.len() as f64).sqrt();
+    Ok(Fit { pose: Pose { error_deg: errs.iter().copied().fold(0.0, f64::max), ..pose }, rms })
+}
+
+/// The marks as walked, and mirrored left-right, front-back and both: the
+/// usual ways of walking them wrongly.
+fn mirrors(samples: &[Sample]) -> Vec<(Vec<Sample>, Option<String>)> {
+    let span = |f: fn(&Sample) -> f64| {
+        let lo = samples.iter().map(f).fold(f64::INFINITY, f64::min);
+        let hi = samples.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
+        lo + hi
+    };
+    let (sx, sy) = (span(|s| s.x), span(|s| s.y));
+    [
+        (false, false, None),
+        (true, false, Some("left and right")),
+        (false, true, Some("front and back")),
+        (true, true, Some("left and right, and front and back,")),
+    ]
+    .into_iter()
+    .map(|(fx, fy, what)| {
+        let marks = samples
+            .iter()
+            .map(|s| Sample { x: if fx { sx - s.x } else { s.x }, y: if fy { sy - s.y } else { s.y }, ..*s })
+            .collect();
+        (marks, what.map(String::from))
+    })
+    .collect()
 }
 
 /// Marks that were walked in the wrong order (left and right swapped, say)
@@ -117,29 +198,11 @@ pub fn solve_near(samples: &[Sample], near: Option<(f64, f64)>) -> Result<(Pose,
     let Some((nx, ny)) = near else {
         return solve(samples).map(|p| (p, samples.to_vec(), None));
     };
-    let span = |f: fn(&Sample) -> f64| {
-        let lo = samples.iter().map(f).fold(f64::INFINITY, f64::min);
-        let hi = samples.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
-        lo + hi
-    };
-    let (sx, sy) = (span(|s| s.x), span(|s| s.y));
-    let flip = |fx: bool, fy: bool| -> Vec<Sample> {
-        samples
-            .iter()
-            .map(|s| Sample { x: if fx { sx - s.x } else { s.x }, y: if fy { sy - s.y } else { s.y }, ..*s })
-            .collect()
-    };
     let mut tried = Vec::new();
-    for (fx, fy, what) in [
-        (false, false, None),
-        (true, false, Some("left and right")),
-        (false, true, Some("front and back")),
-        (true, true, Some("left and right, and front and back,")),
-    ] {
-        let marks = flip(fx, fy);
+    for (marks, what) in mirrors(samples) {
         if let Ok(pose) = solve(&marks) {
             let off = ((pose.pos[0] - nx).powi(2) + (pose.pos[1] - ny).powi(2)).sqrt();
-            tried.push((off, pose, marks, what.map(String::from)));
+            tried.push((off, pose, marks, what));
         }
     }
     let Some(first) = tried.first() else {
@@ -491,6 +554,30 @@ mod tests {
         let rig = Rig::new(false);
         let (pose, _, fixed) = solve_near(&rig.samples(0.0), Some((rig.pos.x, rig.pos.y))).unwrap();
         assert!(fixed.is_none() && (Vector3::from(pose.pos) - rig.pos).norm() < 0.01);
+    }
+
+    #[test]
+    fn told_where_the_light_is_it_only_works_out_which_way_it_faces() {
+        for mirror in [false, true] {
+            let rig = Rig::new(mirror);
+            let at = [rig.pos.x, rig.pos.y, rig.pos.z];
+            // Even a little off, and with rough marks, aims land close.
+            let (pose, _, fixed) = solve_at(&rig.samples(0.5), [at[0] + 0.1, at[1], at[2]]).unwrap();
+            assert!(fixed.is_none());
+            let (p, t) = pose.aim(4.0, 2.0, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
+            let (wp, wt) = rig.pan_tilt(4.0, 2.0);
+            assert!(direction(p, t).angle(&direction(wp, wt)).to_degrees() < 2.5, "mirror {mirror}");
+            // Marks walked left-right swapped are spotted and put right.
+            let swapped: Vec<Sample> = rig.samples(0.0).iter().map(|s| Sample { x: 8.0 - s.x, ..*s }).collect();
+            let (pose, marks, fixed) = solve_at(&swapped, at).unwrap();
+            assert_eq!(fixed.as_deref(), Some("left and right"));
+            assert!(pose.error_deg < 0.1 && (marks[0].x - 1.0).abs() < 1e-9);
+        }
+        // Two marks are enough.
+        let rig = Rig::new(false);
+        let two = &rig.samples(0.0)[..2];
+        let (pose, _, _) = solve_at(two, [rig.pos.x, rig.pos.y, rig.pos.z]).unwrap();
+        assert!(pose.error_deg < 0.1);
     }
 
     #[test]

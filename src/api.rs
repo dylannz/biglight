@@ -325,6 +325,12 @@ struct AimBody {
     /// Roughly where the light is on the plan; kept from before if left out.
     #[serde(default)]
     near: Option<[f64; 2]>,
+    /// Exactly where it is (x, y, height); kept from before if left out.
+    #[serde(default)]
+    at: Option<[f64; 3]>,
+    /// Forget a measured position given before.
+    #[serde(default)]
+    unmeasured: bool,
 }
 
 /// Work out where a moving head hangs from the marks it was steered onto,
@@ -341,18 +347,27 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
         if body.near.is_some() {
             aim.near = body.near;
         }
+        if body.at.is_some() || body.unmeasured {
+            aim.at = body.at;
+        }
         let message = format!("Aim setup of {}: {n} spots so far", fixture.name);
         app.changed(&mut show, message);
         return Json(json!({ "rev": show.rev, "pose": null })).into_response();
     }
-    let near = body.near.or_else(|| {
+    let (near, at) = {
         let show = app.show.lock();
-        show.fixtures.iter().find(|f| f.id == body.id).and_then(|f| f.aim.as_ref()?.near)
-    });
+        let kept = show.fixtures.iter().find(|f| f.id == body.id).and_then(|f| f.aim.clone()).unwrap_or_default();
+        (body.near.or(kept.near), if body.unmeasured { None } else { body.at.or(kept.at) })
+    };
+    let near = at.map(|[x, y, _]| [x, y]).or(near);
     let (pose, samples, fixed) = if body.samples.is_empty() {
         (None, vec![], None)
     } else {
-        match aim::solve_near(&body.samples, near.map(|[x, y]| (x, y))) {
+        let solved = match at {
+            Some(at) => aim::solve_at(&body.samples, at),
+            None => aim::solve_near(&body.samples, near.map(|[x, y]| (x, y))),
+        };
+        match solved {
             Ok((pose, samples, fixed)) => (Some(pose), samples, fixed),
             Err(e) => return problem(StatusCode::BAD_REQUEST, e),
         }
@@ -361,7 +376,7 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
     let Some(fixture) = show.fixtures.iter_mut().find(|f| f.id == body.id) else {
         return problem(StatusCode::NOT_FOUND, "That light has been removed");
     };
-    fixture.aim = Some(AimCalibration { samples, pose, draft: vec![], near });
+    fixture.aim = Some(AimCalibration { samples, pose, draft: vec![], near, at });
     let message = format!("Calibrate aim of {}", fixture.name);
     app.changed(&mut show, message);
     Json(json!({ "rev": show.rev, "pose": pose, "fixed": fixed })).into_response()
@@ -474,6 +489,12 @@ struct GuessBody {
     samples: Vec<Sample>,
     x: f32,
     y: f32,
+    /// Height of the spot (the ceiling, say); the floor there if left out.
+    #[serde(default)]
+    z: Option<f32>,
+    /// Where the light is, if measured.
+    #[serde(default)]
+    at: Option<[f64; 3]>,
 }
 
 /// Mid-calibration: from the marks so far, where should the light point to
@@ -484,12 +505,16 @@ async fn guess_aim(State(app): State<AppState>, Json(body): Json<GuessBody>) -> 
         let Some(f) = show.fixtures.iter().find(|f| f.id == body.id) else {
             return problem(StatusCode::NOT_FOUND, "That light has been removed");
         };
-        (f.driver.clone(), show.room.floor_at(body.x, body.y))
+        (f.driver.clone(), body.z.unwrap_or_else(|| show.room.floor_at(body.x, body.y)))
     };
     let Some(driver) = app.registry.lock().get(&driver).cloned() else {
         return problem(StatusCode::BAD_REQUEST, "Unknown light type");
     };
-    let pose = match aim::solve(&body.samples) {
+    let solved = match body.at {
+        Some(at) => aim::solve_at(&body.samples, at).map(|(pose, _, _)| pose),
+        None => aim::solve(&body.samples),
+    };
+    let pose = match solved {
         Ok(pose) => pose,
         Err(e) => return problem(StatusCode::BAD_REQUEST, e),
     };
