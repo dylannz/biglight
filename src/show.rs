@@ -193,6 +193,10 @@ fn default_radius() -> f32 {
 pub struct AimCalibration {
     pub samples: Vec<Sample>,
     pub pose: Option<Pose>,
+    /// Spots done so far in an aim setup that isn't finished, kept so a
+    /// reload or a flat phone battery doesn't lose them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft: Vec<Sample>,
 }
 
 /// One physical light on the DMX chain.

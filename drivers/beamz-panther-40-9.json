@@ -21,8 +21,8 @@
     },
     {
       "cap": "speed",
-      "value": 255,
-      "label": "Pan/tilt speed (255 = fastest)"
+      "value": 0,
+      "label": "Pan/tilt speed (0 = fastest)"
     },
     {
       "cap": "color_wheel",

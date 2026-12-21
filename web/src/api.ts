@@ -154,7 +154,7 @@ export interface Fixture {
   address: number
   calibration: Calibration
   place?: Place | null
-  aim?: { samples: Sample[]; pose: Pose | null } | null
+  aim?: { samples: Sample[]; pose: Pose | null; draft?: Sample[] } | null
   /** For a light with heads: where each head's light lands (else `place`). */
   heads?: (Place | null)[]
 }
@@ -330,7 +330,8 @@ export const api = {
   point: (id: string, x: number, y: number) => call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y }),
   guessAim: (id: string, samples: Sample[], x: number, y: number) =>
     call<{ pan: number; tilt: number }>('POST', '/api/aim/guess', { id, samples, x, y }),
-  saveAim: (id: string, samples: Sample[]) => call<{ rev: number; pose: Pose | null }>('POST', '/api/aim', { id, samples }),
+  saveAim: (id: string, samples: Sample[], draft = false) =>
+    call<{ rev: number; pose: Pose | null }>('POST', '/api/aim', { id, samples, draft }),
   ports: () => call<{ port: string; name: string }[]>('GET', '/api/ports'),
   venues: () => call<{ current: string; others: { name: string; lights: number }[] }>('GET', '/api/venues'),
   openVenue: (name: string) => call<{ show: Show; drivers: Driver[] }>('POST', '/api/venues/open', { name }),

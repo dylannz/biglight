@@ -712,8 +712,30 @@ function Discover({ start, onClose, onMade }: { start: number; onClose: () => vo
 function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const { state, save, driver, frame } = useLights()
   const original = state?.show.fixtures.find((f) => f.id === id)
-  const [f, setF] = useState<Fixture | undefined>(original)
+  const [f, setLocal] = useState<Fixture | undefined>(original)
   const [sub, setSub] = useState<'colour' | 'aim' | null>(null)
+  // Every change is saved a moment after it's made (not on a Save button),
+  // so closing the sheet or reloading never loses it.
+  const pending = useRef<Fixture | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const flush = () => {
+    clearTimeout(timer.current)
+    const next = pending.current
+    pending.current = null
+    if (!next) return Promise.resolve(true)
+    return save((s) => {
+      s.fixtures = s.fixtures.map((x) => (x.id === id ? { ...next, aim: x.aim } : x))
+    })
+  }
+  const setF = (next: Fixture) => {
+    setLocal(next)
+    pending.current = next
+    clearTimeout(timer.current)
+    timer.current = setTimeout(flush, 500)
+  }
+  const flushRef = useRef(flush)
+  flushRef.current = flush
+  useEffect(() => () => void flushRef.current(), [])
   /** For a light with heads: which one the next tap places (0 = all). */
   const [head, setHead] = useState(0)
   if (!state || !f) return null
@@ -731,22 +753,29 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const room = state.show.room
   const index = state.show.fixtures.findIndex((x) => x.id === id)
 
-  const commit = async () => {
-    if (await save((s) => (s.fixtures = s.fixtures.map((x) => (x.id === id ? { ...f, aim: x.aim } : x))))) onClose()
+  const close = async () => {
+    await flush()
+    onClose()
   }
   const remove = async () => {
     if (!confirm(`Remove ${f.name}?`)) return
+    clearTimeout(timer.current)
+    pending.current = null
     if (await save((s) => (s.fixtures = s.fixtures.filter((x) => x.id !== id)))) onClose()
   }
   const place = (kind: PointerKind, x: number, y: number) => {
     if (kind === 'up' || kind === 'down' || kind === 'move') setSpot({ x, y, r: spot?.r ?? 1 })
   }
 
+  const open = async (which: 'colour' | 'aim') => {
+    await flush()
+    setSub(which)
+  }
   if (sub === 'colour') return <MatchColour id={id} onClose={() => setSub(null)} />
   if (sub === 'aim') return <AimWizard id={id} onClose={() => setSub(null)} />
 
   return (
-    <Sheet title={f.name} onClose={onClose}>
+    <Sheet title={f.name} onClose={close}>
       <label>
         Name
         <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
@@ -778,7 +807,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
           ) : (
             <p className="warn">Not set up yet - it needs this before it can be aimed at the stage or audience.</p>
           )}
-          <button className="wide" onClick={() => setSub('aim')}>
+          <button className="wide" onClick={() => open('aim')}>
             {original?.aim?.pose ? 'Redo aim calibration' : 'Set up aim'}
           </button>
         </>
@@ -819,10 +848,11 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
 
       <div className="buttons">
         <FlashButton id={f.id} />
-        {d?.caps.color !== 'single' && <button onClick={() => setSub('colour')}>Match colours</button>}
+        {d?.caps.color !== 'single' && <button onClick={() => open('colour')}>Match colours</button>}
       </div>
-      <button className="wide primary" onClick={commit}>
-        Save
+      <p className="hint center">Changes are saved as you make them.</p>
+      <button className="wide primary" onClick={close}>
+        Done
       </button>
       <button className="wide danger" onClick={remove}>
         Remove this light
@@ -952,7 +982,7 @@ function SpotMarks({ spots, current, done }: { spots: Spot[]; current?: number; 
 type AimStep = 'check' | 'floor' | 'tape' | 'spot' | 'done'
 
 function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
-  const { state, driver, frame, say, save } = useLights()
+  const { state, driver, frame, say, save, reload } = useLights()
   const fixture = state?.show.fixtures.find((f) => f.id === id)
   const d = fixture ? driver(fixture.driver) : undefined
   const caps = d?.caps
@@ -969,6 +999,8 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const [guessed, setGuessed] = useState(false)
   const [pose, setPose] = useState<Pose | null>(null)
   const [busy, setBusy] = useState(false)
+  // Spots kept from a setup that wasn't finished (a reload, a closed sheet).
+  const [resume, setResume] = useState(() => (fixture?.aim?.draft?.length ?? 0) > 0)
   const last = useRef<[number, number] | null>(null)
   const send = useMemo(
     () => throttle((p: number, t: number) => api.manual(id, { color: '#ffffff', pan: p, tilt: t, zoom: 0 }), 40),
@@ -1034,10 +1066,42 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       }
     }
   }
+  const keep = (got: typeof samples) =>
+    api
+      .saveAim(
+        id,
+        got.map(({ spot: _, ...s }) => s),
+        true,
+      )
+      .then(reload)
+      .catch((e) => say(`Couldn't save that spot: ${e instanceof Error ? e.message : e}`))
   const onSpot = () => {
     const got = [...samples.filter((s) => s.spot !== si), { spot: si, x: spot.x, y: spot.y, z: spot.z, pan, tilt }]
     setSamples(got)
+    keep(got)
     goTo(si + 1, got)
+  }
+  /** Pick up a setup that wasn't finished: work out which zone and spots. */
+  const carryOn = () => {
+    const draft = fixture.aim?.draft ?? []
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.02
+    const home = zones.find((z) => draft.every((s) => spotsFor(z).some((p) => near(p.x, s.x) && near(p.y, s.y))))
+    setResume(false)
+    if (!home) return
+    const theirs = spotsFor(home)
+    const got = draft.map((s) => ({ ...s, spot: theirs.findIndex((p) => near(p.x, s.x) && near(p.y, s.y)) }))
+    setZoneId(home.id)
+    setSamples(got)
+    setStep('spot')
+    const first = theirs.findIndex((_, i) => !got.some((s) => s.spot === i))
+    if (first < 0) return solve(got)
+    const back = got.find((s) => s.spot === first - 1) ?? got[got.length - 1]
+    if (back) {
+      setPan(back.pan)
+      setTilt(back.tilt)
+    }
+    setSi(first)
+    if (got.length >= 4) goTo(first, got)
   }
   const solve = async (got: typeof samples) => {
     if (got.length < 4) {
@@ -1053,6 +1117,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
       )
       setPose(res.pose)
       setStep('done')
+      reload()
     } catch (e) {
       say(e instanceof Error ? e.message : String(e))
     } finally {
@@ -1077,7 +1142,28 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
 
   return (
     <Sheet title={`Aim: ${fixture.name}`} onClose={onClose}>
-      {step === 'check' && (
+      {resume && (
+        <>
+          <h3>Carry on where you left off?</h3>
+          <p className="lead">
+            You'd already steered {fixture.name} onto {fixture.aim?.draft?.length} of the 6 spots. They were saved.
+          </p>
+          <button className="wide primary" onClick={carryOn}>
+            Carry on
+          </button>
+          <button
+            className="wide"
+            onClick={() => {
+              setResume(false)
+              keep([])
+            }}
+          >
+            Start again
+          </button>
+        </>
+      )}
+
+      {!resume && step === 'check' && (
         <>
           {progress(1)}
           <h3>Is it listening?</h3>

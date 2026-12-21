@@ -316,11 +316,25 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
 struct AimBody {
     id: String,
     samples: Vec<Sample>,
+    /// Only keep these as spots done so far; don't work anything out yet.
+    #[serde(default)]
+    draft: bool,
 }
 
 /// Work out where a moving head hangs from the marks it was steered onto,
 /// and keep it. Send no samples to forget the calibration.
 async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Response {
+    if body.draft {
+        let mut show = app.show.lock();
+        let Some(fixture) = show.fixtures.iter_mut().find(|f| f.id == body.id) else {
+            return problem(StatusCode::NOT_FOUND, "That light has been removed");
+        };
+        let n = body.samples.len();
+        fixture.aim.get_or_insert_with(Default::default).draft = body.samples;
+        let message = format!("Aim setup of {}: {n} spots so far", fixture.name);
+        app.changed(&mut show, message);
+        return Json(json!({ "rev": show.rev, "pose": null })).into_response();
+    }
     let pose = if body.samples.is_empty() {
         None
     } else {
@@ -333,7 +347,7 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
     let Some(fixture) = show.fixtures.iter_mut().find(|f| f.id == body.id) else {
         return problem(StatusCode::NOT_FOUND, "That light has been removed");
     };
-    fixture.aim = Some(AimCalibration { samples: body.samples, pose });
+    fixture.aim = Some(AimCalibration { samples: body.samples, pose, draft: vec![] });
     let message = format!("Calibrate aim of {}", fixture.name);
     app.changed(&mut show, message);
     Json(json!({ "rev": show.rev, "pose": pose })).into_response()

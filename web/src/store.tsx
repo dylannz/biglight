@@ -39,27 +39,38 @@ export function LightsProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(async () => {
     try {
-      setState(await api.state())
+      const s = await api.state()
+      stateRef.current = s
+      setState(s)
     } catch {
       /* the live socket shows that we are offline */
     }
   }, [])
 
+  // Saves go one after another, each on top of the last, so quick changes
+  // (dragging a light, typing a name) never trip over each other.
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
   const save = useCallback(
-    async (change: (show: Show) => void) => {
-      const current = stateRef.current
-      if (!current) return false
-      const show: Show = structuredClone(current.show)
-      change(show)
-      try {
-        const saved = await api.saveShow(show)
-        setState((s) => (s ? { ...s, show: saved.show, drivers: saved.drivers } : s))
-        return true
-      } catch (e) {
-        say(e instanceof Error ? e.message : String(e))
-        if (e instanceof ApiError && e.status === 409) await reload()
-        return false
+    (change: (show: Show) => void) => {
+      const run = async () => {
+        const current = stateRef.current
+        if (!current) return false
+        const show: Show = structuredClone(current.show)
+        change(show)
+        try {
+          const saved = await api.saveShow(show)
+          stateRef.current = { ...current, show: saved.show, drivers: saved.drivers }
+          setState((s) => (s ? { ...s, show: saved.show, drivers: saved.drivers } : s))
+          return true
+        } catch (e) {
+          say(e instanceof Error ? e.message : String(e))
+          if (e instanceof ApiError && e.status === 409) await reload()
+          return false
+        }
       }
+      const next = queue.current.then(run, run)
+      queue.current = next
+      return next
     },
     [reload, say],
   )
