@@ -482,6 +482,10 @@ mod tests {
         assert_eq!(render("par-7", lit("#ff0000")), vec![255, 255, 0, 0, 0, 0, 0]);
         assert_eq!(render("chauvet-slimpar-56-7", lit("#ff0000")), vec![255, 0, 0, 0, 0, 0, 255]);
         assert_eq!(render("chauvet-4bar-lt-quadbt-6", lit("#0000ff")), vec![0, 0, 255, 0, 255, 0]);
+        let revo = render("beamz-revo-9-burst-14", lit("#ff0000"));
+        assert_eq!(&revo[..4], &[0, 0, 0, 255]);
+        assert_eq!(revo[13], 70, "red picked on the colour channel");
+        assert_eq!(render("beamz-revo-9-burst-14", lit("#000000"))[3..12], [0; 9]);
         let orange = render("chauvet-4bar-lt-quadbt-4", lit("#ff8000"));
         assert!(orange[3] > 0 && orange[2] == 0, "amber helps make orange: {orange:?}");
     }

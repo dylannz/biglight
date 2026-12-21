@@ -1,0 +1,116 @@
+{
+  "id": "beamz-revo-9-burst-14",
+  "name": "BeamZ Revo 9 Burst Pro, 14 ch",
+  "short": "Revo",
+  "manufacturer": "BeamZ",
+  "hint": "Burst effect light: red, green, blue or white, one at a time; no dimming. Address set with DIP switches.",
+  "channels": [
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Mode: DMX control"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Auto speed"
+    },
+    {
+      "cap": "shutter",
+      "open": 0,
+      "closed": 0,
+      "label": "Flash (0 = none)"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 1"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 2"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 3"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 4"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 5"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 6"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 7"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 8"
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "LED group 9"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Pattern change (off)"
+    },
+    {
+      "cap": "color_wheel",
+      "label": "Colour",
+      "slots": [
+        {
+          "value": 70,
+          "name": "Red",
+          "color": "#ff0000"
+        },
+        {
+          "value": 112,
+          "name": "Green",
+          "color": "#00ff00"
+        },
+        {
+          "value": 154,
+          "name": "Blue",
+          "color": "#0030ff"
+        },
+        {
+          "value": 193,
+          "name": "White",
+          "color": "#ffffff"
+        }
+      ]
+    }
+  ],
+  "setup": [
+    "On the back, find the row of 10 small DIP switches. A switch is ON when pushed towards the word ON printed on the switch block.",
+    "Turn switch 10 OFF. That puts the light in DMX mode.",
+    "Turn ON switch {dips}. Turn all the other switches from 1 to 9 OFF. That sets address {address}.",
+    "Turn the light off and on again so it picks up the new setting."
+  ]
+}

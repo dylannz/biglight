@@ -69,6 +69,7 @@ export function setupSteps(d: DriverDef | undefined, address: number | null) {
       .split('{address3}').join(address === null ? 'its address' : pad3(address))
       .split('{address}').join(address === null ? 'its address' : String(address))
       .split('{channels}').join(String(channels))
+      .split('{dips}').join(address === null ? '(see the address sheet)' : dipSwitches(address).join(', '))
   if (d?.setup?.length) return d.setup.map(fill)
   const steps = [
     'Find the buttons on the light (usually MODE or MENU, UP, DOWN and ENTER) and press MODE/MENU until you see an address, like A001 or d001.',
