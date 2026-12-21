@@ -1,6 +1,7 @@
 {
   "id": "dimmer-1",
   "name": "Dimmer / single colour (1 ch)",
+  "short": "Dimmer",
   "hint": "Plain white or single-colour lights, smoke-machine fans, dimmer packs.",
   "channels": [
     {

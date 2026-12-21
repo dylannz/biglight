@@ -1,6 +1,7 @@
 {
   "id": "par-rgbw-8",
   "name": "LED par, 8 ch (Dim RGBW Strobe Mode Speed)",
+  "short": "Par",
   "channels": [
     {
       "cap": "dimmer"

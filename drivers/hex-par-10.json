@@ -1,6 +1,7 @@
 {
   "id": "hex-par-10",
   "name": "Hex par, 10 ch (Dim RGBWA UV Strobe Mode Speed)",
+  "short": "Hex par",
   "channels": [
     {
       "cap": "dimmer"

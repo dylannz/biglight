@@ -1,6 +1,7 @@
 {
   "id": "drgbs-5",
   "name": "Dimmer + RGB + Strobe (5 ch)",
+  "short": "Par",
   "channels": [
     {
       "cap": "dimmer"

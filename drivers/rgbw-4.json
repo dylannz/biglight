@@ -1,6 +1,7 @@
 {
   "id": "rgbw-4",
   "name": "RGBW (4 ch)",
+  "short": "Par",
   "channels": [
     {
       "cap": "red"

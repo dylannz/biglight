@@ -1,6 +1,7 @@
 {
   "id": "drgb-4",
   "name": "Dimmer + RGB (4 ch)",
+  "short": "Par",
   "channels": [
     {
       "cap": "dimmer"

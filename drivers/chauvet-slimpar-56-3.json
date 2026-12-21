@@ -1,6 +1,7 @@
 {
   "id": "chauvet-slimpar-56-3",
   "name": "Chauvet SlimPAR 56, 3 ch",
+  "short": "SlimPAR",
   "manufacturer": "Chauvet",
   "hint": "RGB par, no dimmer. Set to 3-CH mode.",
   "channels": [

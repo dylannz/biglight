@@ -1,6 +1,7 @@
 {
   "id": "chauvet-4bar-lt-quadbt-19",
   "name": "Chauvet 4BAR LT QuadBT, 19 ch (each head)",
+  "short": "4-bar",
   "manufacturer": "Chauvet",
   "hint": "Bar of 4 RGBA heads, each its own light. Set to 19Ch mode.",
   "channels": [

@@ -40,6 +40,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/manual", post(manual))
         .route("/api/point", post(point))
         .route("/api/aim", post(save_aim))
+        .route("/api/aim/guess", post(guess_aim))
         .route("/api/ports", get(ports))
         .route("/api/venues", get(venues))
         .route("/api/venues/open", post(open_venue))
@@ -430,4 +431,37 @@ async fn forget_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) 
     app.store.forget_venue(&body.name);
     app.changed(&mut show, format!("Forget venue {}", body.name));
     StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct GuessBody {
+    id: String,
+    samples: Vec<Sample>,
+    x: f32,
+    y: f32,
+}
+
+/// Mid-calibration: from the marks so far, where should the light point to
+/// hit the next one? Saves nothing - it just saves people steering.
+async fn guess_aim(State(app): State<AppState>, Json(body): Json<GuessBody>) -> Response {
+    let (driver, z) = {
+        let show = app.show.lock();
+        let Some(f) = show.fixtures.iter().find(|f| f.id == body.id) else {
+            return problem(StatusCode::NOT_FOUND, "That light has been removed");
+        };
+        (f.driver.clone(), show.room.floor_at(body.x, body.y))
+    };
+    let Some(driver) = app.registry.lock().get(&driver).cloned() else {
+        return problem(StatusCode::BAD_REQUEST, "Unknown light type");
+    };
+    let pose = match aim::solve(&body.samples) {
+        Ok(pose) => pose,
+        Err(e) => return problem(StatusCode::BAD_REQUEST, e),
+    };
+    let near = body.samples.last().map_or((0.0, 0.0), |s| (s.pan, s.tilt));
+    let caps = driver.caps();
+    match pose.aim(body.x as f64, body.y as f64, z as f64, near, caps.pan_range as f64, caps.tilt_range as f64) {
+        Some((pan, tilt)) => Json(json!({ "pan": pan, "tilt": tilt })).into_response(),
+        None => problem(StatusCode::BAD_REQUEST, "Out of reach"),
+    }
 }

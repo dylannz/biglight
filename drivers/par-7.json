@@ -1,6 +1,7 @@
 {
   "id": "par-7",
   "name": "LED par, 7 ch (Dim RGB Strobe Mode Speed)",
+  "short": "Par",
   "hint": "The most common cheap LED par layout.",
   "channels": [
     {

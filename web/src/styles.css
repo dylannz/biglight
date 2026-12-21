@@ -1051,3 +1051,12 @@ table.patch tr.bad td {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.spot-title {
+  font-size: 15px;
+  color: var(--dim);
+  margin: 4px 0 8px;
+}
+.spot-title b {
+  font-size: 21px;
+  color: var(--text);
+}

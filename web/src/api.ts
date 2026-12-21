@@ -44,6 +44,7 @@ export interface DriverDef {
   id: string
   name: string
   manufacturer?: string
+  short?: string
   hint?: string
   pan_range?: number
   tilt_range?: number
@@ -317,6 +318,8 @@ export const api = {
   manual: (id: string, state: { color: string; pan?: number; tilt?: number; zoom?: number } | null) =>
     call<void>('POST', '/api/manual', { id, ...(state ?? {}) }),
   point: (id: string, x: number, y: number) => call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y }),
+  guessAim: (id: string, samples: Sample[], x: number, y: number) =>
+    call<{ pan: number; tilt: number }>('POST', '/api/aim/guess', { id, samples, x, y }),
   saveAim: (id: string, samples: Sample[]) => call<{ rev: number; pose: Pose | null }>('POST', '/api/aim', { id, samples }),
   ports: () => call<{ port: string; name: string }[]>('GET', '/api/ports'),
   venues: () => call<{ current: string; others: { name: string; lights: number }[] }>('GET', '/api/venues'),
@@ -404,6 +407,15 @@ export function addressClashes(show: Show, drivers: DriverDef[]) {
 export function channelSpan(f: Fixture, drivers: DriverDef[]) {
   const n = drivers.find((d) => d.id === f.driver)?.channels.length ?? 1
   return n === 1 ? pad3(f.address) : `${pad3(f.address)}–${pad3(f.address + n - 1)}`
+}
+
+/** A name for the next light of this type: "SlimPAR 3" after SlimPAR 1 and 2. */
+export function nextName(show: Show, d: DriverDef, offset = 0) {
+  const base = d.short ?? d.name.split(/[,(]/)[0].trim()
+  const used = show.fixtures
+    .map((f) => f.name.match(new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (\\d+)$`)))
+    .map((m) => (m ? Number(m[1]) : 0))
+  return `${base} ${Math.max(0, ...used) + 1 + offset}`
 }
 
 export function pad3(n: number) {

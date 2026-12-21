@@ -102,6 +102,9 @@ pub struct DriverDef {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manufacturer: Option<String>,
+    /// What to call one of these when it's added ("SlimPAR" → SlimPAR 1, 2...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
     /// Degrees of pan the full DMX range covers, for moving heads.

@@ -1,6 +1,7 @@
 {
   "id": "beamz-panther-40-9",
   "name": "BeamZ Panther 40, 9 ch",
+  "short": "Panther",
   "manufacturer": "BeamZ",
   "hint": "LED spot moving head. Set to 9CH mode.",
   "pan_range": 540,

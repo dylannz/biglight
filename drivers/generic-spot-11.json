@@ -1,32 +1,100 @@
 {
   "id": "generic-spot-11",
   "name": "Moving head spot, 11 ch (generic)",
+  "short": "Spot",
   "hint": "Pan, Pan fine, Tilt, Tilt fine, Colour wheel, Gobo, Strobe, Dimmer, Speed, Auto, Reset. Common on small LED spots - check against the manual.",
   "pan_range": 540,
   "tilt_range": 270,
   "channels": [
-    { "cap": "pan" },
-    { "cap": "pan_fine" },
-    { "cap": "tilt" },
-    { "cap": "tilt_fine" },
+    {
+      "cap": "pan"
+    },
+    {
+      "cap": "pan_fine"
+    },
+    {
+      "cap": "tilt"
+    },
+    {
+      "cap": "tilt_fine"
+    },
     {
       "cap": "color_wheel",
       "slots": [
-        { "value": 0, "name": "White", "color": "#ffffff" },
-        { "value": 10, "name": "Red", "color": "#ff0000" },
-        { "value": 20, "name": "Green", "color": "#00ff00" },
-        { "value": 30, "name": "Blue", "color": "#0030ff" },
-        { "value": 40, "name": "Yellow", "color": "#ffe000" },
-        { "value": 50, "name": "Orange", "color": "#ff7000" },
-        { "value": 60, "name": "Cyan", "color": "#00e0ff" },
-        { "value": 70, "name": "Pink", "color": "#ff40c0" }
+        {
+          "value": 0,
+          "name": "White",
+          "color": "#ffffff"
+        },
+        {
+          "value": 10,
+          "name": "Red",
+          "color": "#ff0000"
+        },
+        {
+          "value": 20,
+          "name": "Green",
+          "color": "#00ff00"
+        },
+        {
+          "value": 30,
+          "name": "Blue",
+          "color": "#0030ff"
+        },
+        {
+          "value": 40,
+          "name": "Yellow",
+          "color": "#ffe000"
+        },
+        {
+          "value": 50,
+          "name": "Orange",
+          "color": "#ff7000"
+        },
+        {
+          "value": 60,
+          "name": "Cyan",
+          "color": "#00e0ff"
+        },
+        {
+          "value": 70,
+          "name": "Pink",
+          "color": "#ff40c0"
+        }
       ]
     },
-    { "cap": "gobo", "slots": [{ "value": 0, "name": "Open" }] },
-    { "cap": "shutter", "open": 255, "closed": 0, "label": "Strobe / shutter" },
-    { "cap": "dimmer" },
-    { "cap": "speed", "value": 0, "label": "Pan/tilt speed (0 = fastest)" },
-    { "cap": "fixed", "value": 0, "label": "Auto programs (off)" },
-    { "cap": "fixed", "value": 0, "label": "Reset (no)" }
+    {
+      "cap": "gobo",
+      "slots": [
+        {
+          "value": 0,
+          "name": "Open"
+        }
+      ]
+    },
+    {
+      "cap": "shutter",
+      "open": 255,
+      "closed": 0,
+      "label": "Strobe / shutter"
+    },
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "speed",
+      "value": 0,
+      "label": "Pan/tilt speed (0 = fastest)"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Auto programs (off)"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Reset (no)"
+    }
   ]
 }

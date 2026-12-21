@@ -1,23 +1,63 @@
 {
   "id": "generic-wash-rgbw-14",
   "name": "Moving head wash RGBW, 14 ch (generic)",
+  "short": "Wash",
   "hint": "Pan, Pan fine, Tilt, Tilt fine, Speed, Dimmer, Strobe, R, G, B, W, Colour macro, Auto, Reset. Check against the manual.",
   "pan_range": 540,
   "tilt_range": 180,
   "channels": [
-    { "cap": "pan" },
-    { "cap": "pan_fine" },
-    { "cap": "tilt" },
-    { "cap": "tilt_fine" },
-    { "cap": "speed", "value": 0, "label": "Pan/tilt speed (0 = fastest)" },
-    { "cap": "dimmer" },
-    { "cap": "shutter", "open": 0, "closed": 0, "label": "Strobe (off)" },
-    { "cap": "red" },
-    { "cap": "green" },
-    { "cap": "blue" },
-    { "cap": "white" },
-    { "cap": "fixed", "value": 0, "label": "Colour macros (off)" },
-    { "cap": "fixed", "value": 0, "label": "Auto programs (off)" },
-    { "cap": "fixed", "value": 0, "label": "Reset (no)" }
+    {
+      "cap": "pan"
+    },
+    {
+      "cap": "pan_fine"
+    },
+    {
+      "cap": "tilt"
+    },
+    {
+      "cap": "tilt_fine"
+    },
+    {
+      "cap": "speed",
+      "value": 0,
+      "label": "Pan/tilt speed (0 = fastest)"
+    },
+    {
+      "cap": "dimmer"
+    },
+    {
+      "cap": "shutter",
+      "open": 0,
+      "closed": 0,
+      "label": "Strobe (off)"
+    },
+    {
+      "cap": "red"
+    },
+    {
+      "cap": "green"
+    },
+    {
+      "cap": "blue"
+    },
+    {
+      "cap": "white"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Colour macros (off)"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Auto programs (off)"
+    },
+    {
+      "cap": "fixed",
+      "value": 0,
+      "label": "Reset (no)"
+    }
   ]
 }

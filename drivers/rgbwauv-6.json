@@ -1,6 +1,7 @@
 {
   "id": "rgbwauv-6",
   "name": "RGBWA+UV (6 ch)",
+  "short": "Par",
   "channels": [
     {
       "cap": "red"
