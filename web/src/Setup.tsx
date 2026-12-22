@@ -743,6 +743,9 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const original = state?.show.fixtures.find((f) => f.id === id)
   const [f, setLocal] = useState<Fixture | undefined>(original)
   const [sub, setSub] = useState<'colour' | 'aim' | null>(null)
+  // Aiming one mover after another, on the same spots.
+  const [aimId, setAimId] = useState(id)
+  const [aimZone, setAimZone] = useState<string | null>(null)
   // Every change is saved a moment after it's made (not on a Save button),
   // so closing the sheet or reloading never loses it.
   const pending = useRef<Fixture | null>(null)
@@ -801,7 +804,23 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
     setSub(which)
   }
   if (sub === 'colour') return <MatchColour id={id} onClose={() => setSub(null)} />
-  if (sub === 'aim') return <AimWizard id={id} onClose={() => setSub(null)} />
+  if (sub === 'aim')
+    return (
+      <AimWizard
+        key={aimId}
+        id={aimId}
+        startZone={aimZone}
+        onNext={(next, zone) => {
+          setAimZone(zone)
+          setAimId(next)
+        }}
+        onClose={() => {
+          setSub(null)
+          setAimId(id)
+          setAimZone(null)
+        }}
+      />
+    )
 
   return (
     <Sheet title={f.name} onClose={close}>
@@ -1190,7 +1209,18 @@ function steering(samples: Sample[]): ((dx: number, dy: number) => [number, numb
   return (dx, dy) => [px * dx + py * dy, tx * dx + ty * dy]
 }
 
-function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
+function AimWizard({
+  id,
+  onClose,
+  startZone = null,
+  onNext,
+}: {
+  id: string
+  onClose: () => void
+  /** Carrying on from another light: its spots, so no measuring or tape again. */
+  startZone?: string | null
+  onNext?: (id: string, zone: string) => void
+}) {
   const { state, driver, frame, say, save, reload } = useLights()
   const fixture = state?.show.fixtures.find((f) => f.id === id)
   const d = fixture ? driver(fixture.driver) : undefined
@@ -1198,7 +1228,9 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const [step, setStep] = useState<AimStep>('check')
   const [listening, setListening] = useState<boolean | null>(null)
   // A zone's id, or CEILING; a light set up on the ceiling before starts there.
-  const [zoneId, setZoneId] = useState<string | null>(() => (fixture?.aim?.samples?.[0]?.ceiling ? CEILING : null))
+  const [zoneId, setZoneId] = useState<string | null>(
+    () => startZone ?? (fixture?.aim?.samples?.[0]?.ceiling ? CEILING : null),
+  )
   const [roomSize, setRoomSize] = useState<{
     w: number
     d: number
@@ -1253,6 +1285,8 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
   const at: [number, number, number] | undefined = near ? [near[0], near[1], height ?? guessHeight] : undefined
   const spots = onCeiling ? ceilingSpots(room) : spotsFor(zone)
   const spot = spots[si]
+  // Told where it is, 3 spots are plenty; otherwise 4.
+  const need = at ? 3 : 4
   /** What the beam is steered onto: tape, or a corner of the ceiling. */
   const mark = onCeiling ? 'the spot' : 'the tape'
   const index = state.show.fixtures.findIndex((f) => f.id === id)
@@ -1275,6 +1309,12 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     nudge(dp * k, dt * k)
   }
   const doneSpots = new Set(samples.map((s) => s.spot))
+  // The next moving head still to aim (or just the next one along).
+  const movers = state.show.fixtures.filter((f) => driver(f.driver)?.caps.moves && f.id !== id)
+  const nextMover =
+    movers.find((f) => !f.aim?.pose && state.show.fixtures.indexOf(f) > index) ??
+    movers.find((f) => !f.aim?.pose) ??
+    movers.find((f) => state.show.fixtures.indexOf(f) > index)
 
   const wiggle = async () => {
     const steps: [number, number][] = [
@@ -1360,9 +1400,15 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
     setSi(first)
     if (got.length >= 4) goTo(first, got)
   }
+  /** Straight on to the spots when they're already known from the last light. */
+  const afterWhere = () => {
+    if (!startZone) return setStep('tape')
+    setStep('spot')
+    goTo(0, samples)
+  }
   const solve = async (got: typeof samples) => {
-    if (got.length < 4) {
-      say('Need at least 4 spots - try the ones you skipped again')
+    if (got.length < need) {
+      say(`Need at least ${need} spots - try the ones you skipped again`)
       setSi(spots.findIndex((_, i) => !got.some((s) => s.spot === i)))
       return
     }
@@ -1455,7 +1501,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
           ) : (
             <div className="buttons">
               <button onClick={() => setListening(false)}>No, nothing</button>
-              <button className="primary" onClick={() => setStep('floor')}>
+              <button className="primary" onClick={() => setStep(startZone ? 'where' : 'floor')}>
                 Yes, it moved
               </button>
             </div>
@@ -1616,7 +1662,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             The closer you measure, the better it aims: then the spots only have to show which way it faces. Skip if you
             can't measure it, and the spots will be used to work out where it is too.
           </p>
-          <button className="wide primary" disabled={!near} onClick={() => setStep('tape')}>
+          <button className="wide primary" disabled={!near} onClick={afterWhere}>
             {near ? 'Next' : 'Tap where it is first'}
           </button>
           <button
@@ -1624,7 +1670,7 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             onClick={() => {
               setNear(null)
               setHeight(null)
-              setStep('tape')
+              afterWhere()
             }}
           >
             Skip
@@ -1741,6 +1787,11 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
           <button className="wide primary" onClick={onSpot} disabled={busy}>
             ✓ It's on {mark}
           </button>
+          {samples.length >= need && (
+            <button className="wide" onClick={() => solve(samples)} disabled={busy}>
+              That's enough - finish with {samples.length} spots
+            </button>
+          )}
           <div className="buttons">
             <button onClick={() => goTo(si + 1, samples)} disabled={busy}>
               Skip this spot
@@ -1802,10 +1853,18 @@ function AimWizard({ id, onClose }: { id: string; onClose: () => void }) {
             >
               Redo
             </button>
-            <button className="primary" onClick={onClose}>
+            <button className={nextMover ? '' : 'primary'} onClick={onClose}>
               Done
             </button>
           </div>
+          {nextMover && onNext && (
+            <button
+              className="wide primary"
+              onClick={() => onNext(nextMover.id, zone ? (onCeiling ? CEILING : zone.id) : CEILING)}
+            >
+              Next: {nextMover.name} - same spots, no measuring
+            </button>
+          )}
         </>
       )}
     </Sheet>

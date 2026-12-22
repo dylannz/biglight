@@ -1944,3 +1944,33 @@ table.patch tr.bad td {
     opacity: 0;
   }
 }
+
+/* Short screens (a phone on its side): the stage gets the room. */
+@media (max-height: 520px) {
+  .pf-head {
+    height: 38px;
+  }
+  .pf-body {
+    padding: 4px;
+    gap: 4px;
+  }
+  .pf-looks.strip {
+    max-height: 50px;
+  }
+  .pf-looks.strip .pf-look {
+    height: 44px;
+  }
+  .pf-side {
+    width: 280px;
+  }
+  .pf-side .pf-swatches button {
+    height: 34px;
+  }
+  .pf-rail {
+    width: 80px;
+  }
+  .pf-rail .pf-go,
+  .pf-rail .pf-blackout {
+    min-height: 56px;
+  }
+}
