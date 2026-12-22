@@ -539,7 +539,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               aimed.current = { x: p.x, y: p.y }
             }}
             surface={pointSurface(room)}
-            centre={{ x: room.width / 2, y: room.depth / 2 }}
+            centre={{ x: room.width / 2, y: Math.min(0.15, room.depth / 4) }}
             onPoint={(x, y) => {
               const v = aimed.current
               if (!v) return

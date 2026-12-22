@@ -74,7 +74,7 @@ function castFrom(me: { x: number; y: number }, yaw0: number, s: Surface) {
 
 /**
  * Which way the room lies from the phone, once you've pointed it at the
- * middle of the room: from then on the beams go wherever it points. Kept
+ * middle of the stage edge: from then on the beams go wherever it points. Kept
  * while the page is open (the phone's heading is only steady within a visit).
  */
 let fixed: { yaw0: number; me: { x: number; y: number } } | null = null
@@ -108,7 +108,7 @@ export function PointButton({
   from?: () => { x: number; y: number }
   /**
    * Go where the phone points, not from where the beams are: the first hold
-   * points at this (the middle of the room) to learn which way the room lies.
+   * points at this (the middle of the stage edge, where the beams wait) to learn which way the room lies.
    */
   centre?: { x: number; y: number }
   label?: string
@@ -224,8 +224,17 @@ export function PointButton({
           const p = seen.current
           seen.current = null
           if (centre && surface && !fixed && p) {
-            fixRoom(centre, p[0], p[1], surface)
-            setFixed(true)
+            // Pointing almost straight up (or down), a phone can't tell which
+            // way it faces: learning the room from that would send every beam astray.
+            const steep = surface.above ? p[1] : -p[1]
+            if (steep > 72)
+              alert("You're almost underneath it. Step back so you point at it at more of an angle, then try again.")
+            else if (steep < 3)
+              alert(`That's pointing away from the ${surface.above ? 'ceiling' : 'floor'}. Try again.`)
+            else {
+              fixRoom(centre, p[0], p[1], surface)
+              setFixed(true)
+            }
           }
           onEnd?.()
         }}
@@ -237,8 +246,8 @@ export function PointButton({
       >
         {centre && !isFixed
           ? held
-            ? 'Point at the middle of the room… let go when you are on it'
-            : '📱 First: hold, point at the middle of the room, let go'
+            ? 'Point at the beams (middle of the stage edge)… let go when on them'
+            : '📱 First: hold, point at the beams, let go'
           : held
             ? 'Pointing… let go to stop'
             : `📱 ${label}`}
