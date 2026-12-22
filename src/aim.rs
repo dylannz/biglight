@@ -489,6 +489,41 @@ impl Pose {
         pan_range: f64,
         tilt_range: f64,
     ) -> Option<(f64, f64)> {
+        let (best, inside) = self.reach(x, y, z, near, pan_range, tilt_range);
+        inside.then_some(best)
+    }
+
+    /// Like `aim`, but for a point it can't quite reach, the nearest it can
+    /// get (pan and tilt at their limits) rather than nothing: a light that
+    /// stops dead mid-sweep looks broken, one that leans as far as it can
+    /// doesn't.
+    pub fn aim_closest(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        near: (f64, f64),
+        pan_range: f64,
+        tilt_range: f64,
+    ) -> (f64, f64) {
+        let ((p, t), _) = self.reach(x, y, z, near, pan_range, tilt_range);
+        (
+            p.clamp(-pan_range / 2.0, pan_range / 2.0),
+            t.clamp(-tilt_range / 2.0, tilt_range / 2.0),
+        )
+    }
+
+    /// The pan and tilt nearest `near` that put the beam through the point,
+    /// and whether it is within the ranges.
+    fn reach(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        near: (f64, f64),
+        pan_range: f64,
+        tilt_range: f64,
+    ) -> ((f64, f64), bool) {
         let d = self.local(Vector3::new(x, y, z));
         // The real pan and tilt, then the ways of reaching them, in driver
         // degrees: that is what the DMX limits are in.
@@ -510,7 +545,7 @@ impl Pose {
                 }
             }
         }
-        best.2.then_some(best.1)
+        (best.1, best.2)
     }
 
     /// Where the beam crosses height `z` at this pan and tilt, if it does.
@@ -901,10 +936,38 @@ mod tests {
         for (x, y) in [(1.0, 1.0), (0.2, 0.4), (1.8, 0.0), (0.5, 1.9)] {
             let (p, t) = pose.aim(x, y, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
             let (hx, hy) = pose.floor_hit(p, t, 0.0).unwrap();
-            assert!((hx - x).abs() < 1e-6 && (hy - y).abs() < 1e-6, "{x},{y} -> {hx},{hy}");
+            assert!(
+                (hx - x).abs() < 1e-6 && (hy - y).abs() < 1e-6,
+                "{x},{y} -> {hx},{hy}"
+            );
         }
         // Straight down needs the driver at -38.
         let (_, t) = pose.aim(1.0, 1.0, 0.0, (0.0, -30.0), 540.0, 270.0).unwrap();
         assert!((t + 38.0).abs() < 1e-6, "{t}");
+    }
+
+    #[test]
+    fn out_of_reach_leans_as_far_as_it_can() {
+        let pose = Pose {
+            rot: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+            pos: [1.0, 1.0, 2.0],
+            error_deg: 0.0,
+            pan_scale: 1.0,
+            tilt_scale: 1.0,
+            tilt_offset: 0.0,
+        };
+        // Only 20 degrees of tilt each way: a point far off is out of reach...
+        assert!(pose.aim(4.0, 1.0, 0.0, (0.0, 0.0), 540.0, 40.0).is_none());
+        // ...but it still leans that way, to its limit.
+        let (_, t) = pose.aim_closest(4.0, 1.0, 0.0, (0.0, 0.0), 540.0, 40.0);
+        assert!((t.abs() - 20.0).abs() < 1e-9, "{t}");
+        let (hx, _) = pose
+            .floor_hit(
+                pose.aim_closest(4.0, 1.0, 0.0, (0.0, 0.0), 540.0, 40.0).0,
+                t,
+                0.0,
+            )
+            .unwrap();
+        assert!(hx > 1.5, "{hx}");
     }
 }

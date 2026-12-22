@@ -40,6 +40,12 @@ export interface Surface {
   gap: number
   /** The surface is above the hand (a ceiling) rather than below it (a floor). */
   above: boolean
+  /**
+   * The surface on the other side of the hand, and its height on the plan:
+   * the ceiling over a floor, or - rehearsing upside down - the real floor
+   * under the stand-in one.
+   */
+  other?: { gap: number; z: number }
 }
 
 /**
@@ -62,13 +68,19 @@ function reach(pitch: number, s: Surface) {
   return Math.min(s.gap / Math.tan(Math.max(4, Math.min(90, toward)) * D), 30)
 }
 
-/** From you, standing at `me` on the plan, having faced the stage at heading `yaw0`. */
+/**
+ * From you, standing at `me` on the plan, having faced the stage at heading
+ * `yaw0`: where the line out of the phone meets the surface, or the other
+ * surface (with its height, `z`) when pointing the other way.
+ */
 function castFrom(me: { x: number; y: number }, yaw0: number, s: Surface) {
   const D = Math.PI / 180
-  return (yaw: number, pitch: number) => {
+  return (yaw: number, pitch: number): { x: number; y: number; z?: number } => {
     const a = (yaw - yaw0) * D
-    const h = reach(pitch, s)
-    return { x: me.x + Math.sin(a) * h, y: me.y - Math.cos(a) * h }
+    const toward = s.above ? pitch : -pitch
+    const other = s.other && toward < -3 ? s.other : null
+    const h = other ? reach(pitch, { gap: other.gap, above: !s.above }) : reach(pitch, s)
+    return { x: me.x + Math.sin(a) * h, y: me.y - Math.cos(a) * h, ...(other ? { z: other.z } : {}) }
   }
 }
 
@@ -103,7 +115,7 @@ export function PointButton({
   /** Small turns, in degrees (right, up): for steering a head directly. */
   onMove?: (right: number, up: number) => void
   /** Or: where on the plan the phone points, on `surface`, starting at `from`. */
-  onPoint?: (x: number, y: number) => void
+  onPoint?: (x: number, y: number, z?: number) => void
   surface?: Surface
   from?: () => { x: number; y: number }
   /**
@@ -145,7 +157,7 @@ export function PointButton({
           return
         }
         const at = castFrom(fixed.me, fixed.yaw0, surface)(p[0], p[1])
-        point.current(at.x, at.y)
+        point.current(at.x, at.y, at.z)
         return
       }
       if (point.current && surface && from) {
@@ -351,7 +363,9 @@ export function PhonePointingSetup() {
 /** Where your hand is: about chest height, so the floor is ~1.2 m below it, or the ceiling (if rehearsing upside down) some way above. */
 export function pointSurface(room: { ceiling?: number; upside_down?: boolean }): Surface {
   const hand = 1.2
+  const ceiling = room.ceiling ?? 2.4
   return room.upside_down
-    ? { gap: Math.max(0.3, (room.ceiling ?? 2.4) - hand), above: true }
-    : { gap: hand, above: false }
+    ? // The stand-in floor is the ceiling; the real floor is at the plan's ceiling height.
+      { gap: Math.max(0.3, ceiling - hand), above: true, other: { gap: hand, z: ceiling } }
+    : { gap: hand, above: false, other: { gap: Math.max(0.3, ceiling - hand), z: ceiling } }
 }

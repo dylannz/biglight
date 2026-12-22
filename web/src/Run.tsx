@@ -92,6 +92,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const lastSpot = useRef<StagePoint | null>(null)
   /** Where pointing the phone has got to, allowed past the edges onto the walls. */
   const aimed = useRef<{ x: number; y: number } | null>(null)
+  const aimedZ = useRef<number | null>(null)
   const undo = useRef<{ scratch: Look | null; lookId: string | null }[]>([])
   const sendSpot = useMemo(() => throttle((l: Look) => api.tryLook(l, 0), 50), [])
   const [listId, setListId] = useStored<string>('setlist', '')
@@ -540,16 +541,20 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             }}
             surface={pointSurface(room)}
             centre={{ x: room.width / 2, y: Math.min(0.15, room.depth / 4) }}
-            onPoint={(x, y) => {
+            onPoint={(x, y, z) => {
               const v = aimed.current
               if (!v) return
               v.x = Math.max(-WALL_REACH, Math.min(room.width + WALL_REACH, x))
               v.y = Math.max(-WALL_REACH, Math.min(room.depth + WALL_REACH, y))
-              spotAt('move', wallPoint(v.x, v.y, room, height))
+              // Pointing at the other surface (the real floor, rehearsing
+              // upside down): straight there, at its height.
+              aimedZ.current = z ?? null
+              spotAt('move', z != null ? { x: v.x, y: v.y, z } : wallPoint(v.x, v.y, room, height))
             }}
             onEnd={() => {
               const v = aimed.current
-              if (v) spotAt('up', wallPoint(v.x, v.y, room, height))
+              const z = aimedZ.current
+              if (v) spotAt('up', z != null ? { x: v.x, y: v.y, z } : wallPoint(v.x, v.y, room, height))
               aimed.current = null
             }}
           />

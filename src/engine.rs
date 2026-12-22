@@ -574,16 +574,15 @@ impl Live {
                             floor_z = room.floor_at(x, y);
                             aimed_at = Some((x, y, z));
                             let near = before.aim.unwrap_or((0.0, 0.0));
-                            if let Some((p, tl)) = pose.aim(
+                            let (p, tl) = pose.aim_closest(
                                 x as f64,
                                 y as f64,
                                 z as f64,
                                 (near.0 as f64, near.1 as f64),
                                 caps.pan_range as f64,
                                 caps.tilt_range as f64,
-                            ) {
-                                want.aim = Some((p as f32, tl as f32));
-                            }
+                            );
+                            want.aim = Some((p as f32, tl as f32));
                         }
                     }
                 }
