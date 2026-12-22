@@ -72,6 +72,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/plan", post(plan))
         .route("/api/manual", post(manual))
         .route("/api/point", post(point))
+        .route("/api/trace", post(trace))
         .route("/api/aim", post(save_aim))
         .route("/api/aim/guess", post(guess_aim))
         .route("/api/ports", get(ports))
@@ -860,5 +861,30 @@ async fn guess_aim(State(app): State<AppState>, Json(body): Json<GuessBody>) -> 
     ) {
         Some((pan, tilt)) => Json(json!({ "pan": pan, "tilt": tilt })).into_response(),
         None => problem(StatusCode::BAD_REQUEST, "Out of reach"),
+    }
+}
+
+#[derive(Deserialize)]
+struct TraceBody {
+    /// "start", or "stop" with what the phone saw.
+    action: String,
+    #[serde(default)]
+    phone: Value,
+    #[serde(default)]
+    about: Value,
+}
+
+/// Record what the moving heads are told while a phone points them.
+async fn trace(Json(body): Json<TraceBody>) -> Response {
+    match body.action.as_str() {
+        "start" => {
+            crate::trace::start();
+            Json(json!({ "ok": true })).into_response()
+        }
+        "stop" => match crate::trace::stop(body.phone, body.about) {
+            Ok(file) => Json(json!({ "file": file })).into_response(),
+            Err(e) => problem(StatusCode::INTERNAL_SERVER_ERROR, &format!("Couldn't save it: {e}")),
+        },
+        _ => problem(StatusCode::BAD_REQUEST, "start or stop"),
     }
 }

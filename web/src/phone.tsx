@@ -177,6 +177,8 @@ export function PointButton({
   const where = useRef({ surface, from, marks })
   where.current = { surface, from, marks }
   const [isFixed, setFixed] = useState(() => !!fixed)
+  /** Every reading during a hold, sent to the box (with what the lights were told) on letting go. */
+  const log = useRef<{ t0: number; rows: Record<string, unknown>[] }>({ t0: 0, rows: [] })
   /** Setting up: the first mark's reading, once it's taken. */
   const [first, setFirst] = useState<Reading | null>(null)
   const mark = marks?.[first ? 1 : 0]
@@ -194,11 +196,22 @@ export function PointButton({
       if (!p) return
       const { surface, from, marks } = where.current
       if (point.current && surface && marks) {
+        const raw = {
+          ms: Math.round(performance.now() - log.current.t0),
+          alpha: e.alpha,
+          beta: e.beta,
+          gamma: e.gamma,
+          heading: (e as unknown as { webkitCompassHeading?: number }).webkitCompassHeading ?? null,
+          yaw: p[0],
+          pitch: p[1],
+        }
         if (!fixed) {
           seen.current = p
+          log.current.rows.push({ ...raw, setup: true })
           return
         }
         const at = castFrom(fixed.me, fixed.yaw0, surface)(p[0], p[1])
+        log.current.rows.push({ ...raw, x: at.x, y: at.y, z: at.z ?? null })
         point.current(at.x, at.y, at.z)
         return
       }
@@ -269,12 +282,30 @@ export function PointButton({
             /* not a real pointer */
           }
           setHeld(true)
+          if (marks) {
+            log.current = { t0: performance.now(), rows: [] }
+            void fetch('/api/trace', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'start' }),
+            }).catch(() => null)
+          }
           onStart?.()
           // Learning the room: the beams wait at the mark, to point the phone at.
           if (mark && !fixed) onPoint?.(mark.x, mark.y)
         }}
         onPointerUp={() => {
           setHeld(false)
+          if (marks)
+            void fetch('/api/trace', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'stop',
+                phone: log.current.rows,
+                about: { fixed, first, mark, surface, marks, ua: navigator.userAgent },
+              }),
+            }).catch(() => null)
           const p = seen.current
           seen.current = null
           if (mark && surface && !fixed && p) {

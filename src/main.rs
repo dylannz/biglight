@@ -12,6 +12,7 @@ mod driver;
 mod engine;
 mod show;
 mod tls;
+mod trace;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -91,6 +92,7 @@ async fn main() -> anyhow::Result<()> {
     let data_dir = std::env::var("BIGLIGHT_DATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("data"));
+    let _ = trace::DIR.set(std::path::PathBuf::from(&data_dir).join("traces"));
     let web_dir = std::env::var("BIGLIGHT_WEB")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("web/dist"));

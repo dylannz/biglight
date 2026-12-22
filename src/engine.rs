@@ -667,6 +667,16 @@ impl Live {
                 (Some(_), _) => (None, None),
                 _ => (fixture.place.map(|p| (p.x, p.y)), None),
             };
+            if crate::trace::on() && caps.moves {
+                crate::trace::record(serde_json::json!({
+                    "light": fixture.name,
+                    "target": aimed_at,
+                    "want": want.aim,
+                    "sent": state.aim,
+                    "lands": at,
+                    "z": z,
+                }));
+            }
             self.shown.push(Shown {
                 color: state.color,
                 at,
