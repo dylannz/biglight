@@ -52,6 +52,7 @@ export function PointButton({
 }) {
   const [ok, setOk] = useState(allowed)
   const [held, setHeld] = useState(false)
+  const [help, setHelp] = useState(false)
   const last = useRef<[number, number] | null>(null)
   const move = useRef(onMove)
   move.current = onMove
@@ -79,7 +80,28 @@ export function PointButton({
     return () => window.removeEventListener('deviceorientation', on)
   }, [held])
 
-  if (!canPoint()) return null
+  if (!canPoint()) {
+    // On a phone but not over https: offer the one-off setup instead of nothing.
+    const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0
+    if (!touch || window.isSecureContext) return null
+    return (
+      <>
+        <button className="wide point-btn off" onClick={() => setHelp(true)}>
+          📱 Point with the phone - set it up (once)
+        </button>
+        {help && (
+          <div className="point-setup" onClick={() => setHelp(false)}>
+            <div onClick={(e) => e.stopPropagation()}>
+              <PhonePointingSetup />
+              <button className="wide" onClick={() => setHelp(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    )
+  }
   if (!ok)
     return (
       <button
@@ -129,6 +151,9 @@ export function PhonePointingSetup() {
       .then(setInfo, () => setInfo(null))
   }, [])
   const secure = window.isSecureContext && location.protocol === 'https:'
+  const standalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (navigator as { standalone?: boolean }).standalone === true
   const port = info?.port
   const host = info?.names.find((n) => n.endsWith('.local')) ?? location.hostname
   const url = port ? `https://${host}${port === 443 ? '' : `:${port}`}` : null
@@ -147,27 +172,43 @@ export function PhonePointingSetup() {
       ) : (
         <>
           <p className="lead">
-            To steer lights by pointing the phone, the phone has to trust this light box once. About a minute per phone:
+            Pointing the phone needs the secure version of this app, and that needs your phone to trust the light box -
+            once, about a minute. On an iPhone or iPad:
           </p>
+          {standalone && (
+            <p className="warn">
+              You've opened this from the home-screen icon. Open <b>{location.host}</b> in <b>Safari</b> first and do
+              these steps there - downloads don't work from the icon.
+            </p>
+          )}
           <ol className="howto">
             <li>
+              In Safari, tap{' '}
               <a className="button primary" href="/api/cert/biglight.crt">
                 Get the box's certificate
-              </a>{' '}
-              - tap <b>Allow</b>.
+              </a>
+              . It asks to download a configuration profile: tap <b>Allow</b>, then <b>Close</b>.
             </li>
             <li>
-              Open <b>Settings</b>, tap <b>Profile Downloaded</b> near the top, then <b>Install</b> (and Install again).
+              Open the <b>Settings</b> app. Near the top is <b>Profile Downloaded</b> - tap it, then <b>Install</b> (top
+              right), type your phone's passcode, and <b>Install</b> twice more, then <b>Done</b>.
             </li>
             <li>
-              In <b>Settings → General → About → Certificate Trust Settings</b>, switch on <b>biglight light box</b>.
+              Still in Settings: <b>General → About</b>, scroll right to the bottom, tap{' '}
+              <b>Certificate Trust Settings</b>, and switch on <b>biglight light box</b> (tap <b>Continue</b>).
             </li>
             <li>
-              Open{' '}
+              Back in Safari, open{' '}
               <a href={url!}>
                 <b>{url}</b>
               </a>{' '}
-              from now on (add that to your home screen instead of this one).
+              - note the <b>https</b>. It should open with no warning. Add that one to your home screen (Share → Add to
+              Home Screen) and use it from now on.
+            </li>
+            <li>
+              Then, when steering a light (aim setup, fixing a spot, or the follow spot), tap{' '}
+              <b>📱 Point with the phone</b>, allow motion when asked, and <b>hold</b> the button while you point the
+              top of the phone where the beam should go. Let go to stop.
             </li>
           </ol>
           {ipUrl && (
