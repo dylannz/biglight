@@ -369,7 +369,13 @@ pub enum Height {
 impl Height {
     /// Height to aim at over a floor this high: an average adult's
     /// shoulders, or up at the ceiling (and at least well overhead).
+    /// Rehearsing upside down, every height lands on the stand-in floor (the
+    /// ceiling): a beam aimed through a point in the air would carry on and
+    /// land somewhere else, and the surface is all there is to see.
     pub fn aim_z(self, floor: f32, room: &Room) -> f32 {
+        if room.upside_down {
+            return floor;
+        }
         match self {
             Height::Floor => floor,
             Height::People => floor + 1.5,

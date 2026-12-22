@@ -57,6 +57,15 @@ pub struct Pose {
     pub pan_scale: f64,
     #[serde(default = "one")]
     pub tilt_scale: f64,
+    /// Real degrees of tilt at the driver's tilt 0: some heads' 'straight
+    /// out of the base' isn't at the middle of their tilt channel. Real tilt
+    /// = driver tilt × tilt_scale + tilt_offset.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tilt_offset: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 fn one() -> f64 {
@@ -170,6 +179,7 @@ fn facing_at(raw: &[Sample], at: [f64; 3], pan_scale: f64, tilt_scale: f64) -> R
         error_deg: 0.0,
         pan_scale,
         tilt_scale,
+        tilt_offset: 0.0,
     };
     let errs: Vec<f64> = raw
         .iter()
@@ -430,6 +440,7 @@ fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, 
         error_deg: 0.0,
         pan_scale,
         tilt_scale,
+        tilt_offset: 0.0,
     };
     let errs: Vec<f64> = samples
         .iter()
@@ -479,18 +490,19 @@ impl Pose {
         tilt_range: f64,
     ) -> Option<(f64, f64)> {
         let d = self.local(Vector3::new(x, y, z));
-        // Work in driver degrees: that is what the DMX limits are in.
-        let (ps, ts) = (self.pan_scale, self.tilt_scale);
-        let tilt = d.z.clamp(-1.0, 1.0).acos().to_degrees() / ts;
-        let pan = d.y.atan2(d.x).to_degrees() / ps;
-        let (turn, flip) = (360.0 / ps, 180.0 / ps);
+        // The real pan and tilt, then the ways of reaching them, in driver
+        // degrees: that is what the DMX limits are in.
+        let (ps, ts, off) = (self.pan_scale, self.tilt_scale, self.tilt_offset);
+        let tilt = d.z.clamp(-1.0, 1.0).acos().to_degrees();
+        let pan = d.y.atan2(d.x).to_degrees();
         let (half_pan, half_tilt) = (pan_range / 2.0 + 1e-6, tilt_range / 2.0 + 1e-6);
         let mut best = (f64::INFINITY, (0.0, 0.0), false);
         for k in -2..=2 {
-            for (p, t) in [
-                (pan + turn * k as f64, tilt),
-                (pan + flip + turn * k as f64, -tilt),
+            for (rp, rt) in [
+                (pan + 360.0 * k as f64, tilt),
+                (pan + 180.0 + 360.0 * k as f64, -tilt),
             ] {
+                let (p, t) = (rp / ps, (rt - off) / ts);
                 let outside = (p.abs() - half_pan).max(0.0) + (t.abs() - half_tilt).max(0.0);
                 let cost = outside * 1e6 + (p - near.0).powi(2) + (t - near.1).powi(2);
                 if cost < best.0 {
@@ -503,8 +515,11 @@ impl Pose {
 
     /// Where the beam crosses height `z` at this pan and tilt, if it does.
     pub fn floor_hit(&self, pan: f64, tilt: f64, z: f64) -> Option<(f64, f64)> {
-        let world =
-            self.rot().transpose() * direction(pan * self.pan_scale, tilt * self.tilt_scale);
+        let world = self.rot().transpose()
+            * direction(
+                pan * self.pan_scale,
+                tilt * self.tilt_scale + self.tilt_offset,
+            );
         if world.z > -1e-6 {
             return None;
         }
@@ -870,5 +885,26 @@ mod tests {
             })
             .collect();
         assert!(solve(&line).is_err());
+    }
+
+    #[test]
+    fn a_tilt_offset_is_honoured_both_ways() {
+        // Hung 2 m up pointing straight down, its tilt 0 really 38 degrees off.
+        let pose = Pose {
+            rot: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+            pos: [1.0, 1.0, 2.0],
+            error_deg: 0.0,
+            pan_scale: 1.0,
+            tilt_scale: 1.0,
+            tilt_offset: 38.0,
+        };
+        for (x, y) in [(1.0, 1.0), (0.2, 0.4), (1.8, 0.0), (0.5, 1.9)] {
+            let (p, t) = pose.aim(x, y, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
+            let (hx, hy) = pose.floor_hit(p, t, 0.0).unwrap();
+            assert!((hx - x).abs() < 1e-6 && (hy - y).abs() < 1e-6, "{x},{y} -> {hx},{hy}");
+        }
+        // Straight down needs the driver at -38.
+        let (_, t) = pose.aim(1.0, 1.0, 0.0, (0.0, -30.0), 540.0, 270.0).unwrap();
+        assert!((t + 38.0).abs() < 1e-6, "{t}");
     }
 }

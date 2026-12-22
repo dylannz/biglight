@@ -25,7 +25,9 @@ const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] -
 const norm = (a: Vec): Vec => mul(a, 1 / Math.hypot(...a))
 
 export const ceilingOf = (room: Room) => room.ceiling ?? 3
-const heightZ = (h: Height, room: Room) => (h === 'floor' ? 0 : h === 'people' ? 1.5 : ceilingOf(room))
+// Rehearsing upside down, every height lands on the stand-in floor (the ceiling).
+const heightZ = (h: Height, room: Room) =>
+  room.upside_down || h === 'floor' ? 0 : h === 'people' ? 1.5 : ceilingOf(room)
 
 /** How far past the room's edge (on the plan) reaches the top of the wall. */
 export const WALL_REACH = 1.2
@@ -92,7 +94,12 @@ export function Stage(props: Props) {
             rx={0.15}
             className="plan-walls"
           />
-          <text x={room.width / 2} y={-WALL_REACH / 2} fontSize={Math.max(room.width, room.depth) / 30} textAnchor="middle">
+          <text
+            x={room.width / 2}
+            y={-WALL_REACH / 2}
+            fontSize={Math.max(room.width, room.depth) / 30}
+            textAnchor="middle"
+          >
             back wall ↑
           </text>
         </g>
@@ -212,9 +219,24 @@ const rectPts = (r: Rect, z: number): Vec[] => {
 }
 
 const circlePts = (x: number, y: number, z: number, r: number): Vec[] =>
-  Array.from({ length: 18 }, (_, i) => [x + r * Math.cos((i / 18) * Math.PI * 2), y + r * Math.sin((i / 18) * Math.PI * 2), z])
+  Array.from({ length: 18 }, (_, i) => [
+    x + r * Math.cos((i / 18) * Math.PI * 2),
+    y + r * Math.sin((i / 18) * Math.PI * 2),
+    z,
+  ])
 
-function View3D({ room, fixtures, lights = [], selectedZones = [], highlight = [], spot, onPointer, onSpot, onLight, maxHeight }: Props) {
+function View3D({
+  room,
+  fixtures,
+  lights = [],
+  selectedZones = [],
+  highlight = [],
+  spot,
+  onPointer,
+  onSpot,
+  onLight,
+  maxHeight,
+}: Props) {
   const ref = useRef<SVGSVGElement>(null)
   const [yaw, setYaw] = useState(0.35)
   const [pitch, setPitch] = useState(0.55)
@@ -234,10 +256,42 @@ function View3D({ room, fixtures, lights = [], selectedZones = [], highlight = [
 
   // Walls: draw the far ones (their inside faces the camera).
   const walls: { pts: Vec[]; far: boolean }[] = [
-    { pts: [[0, 0, 0], [room.width, 0, 0], [room.width, 0, H], [0, 0, H]], far: cam.pos[1] > 0 },
-    { pts: [[0, room.depth, 0], [room.width, room.depth, 0], [room.width, room.depth, H], [0, room.depth, H]], far: cam.pos[1] < room.depth },
-    { pts: [[0, 0, 0], [0, room.depth, 0], [0, room.depth, H], [0, 0, H]], far: cam.pos[0] > 0 },
-    { pts: [[room.width, 0, 0], [room.width, room.depth, 0], [room.width, room.depth, H], [room.width, 0, H]], far: cam.pos[0] < room.width },
+    {
+      pts: [
+        [0, 0, 0],
+        [room.width, 0, 0],
+        [room.width, 0, H],
+        [0, 0, H],
+      ],
+      far: cam.pos[1] > 0,
+    },
+    {
+      pts: [
+        [0, room.depth, 0],
+        [room.width, room.depth, 0],
+        [room.width, room.depth, H],
+        [0, room.depth, H],
+      ],
+      far: cam.pos[1] < room.depth,
+    },
+    {
+      pts: [
+        [0, 0, 0],
+        [0, room.depth, 0],
+        [0, room.depth, H],
+        [0, 0, H],
+      ],
+      far: cam.pos[0] > 0,
+    },
+    {
+      pts: [
+        [room.width, 0, 0],
+        [room.width, room.depth, 0],
+        [room.width, room.depth, H],
+        [room.width, 0, H],
+      ],
+      far: cam.pos[0] < room.width,
+    },
   ]
 
   return (
@@ -282,10 +336,24 @@ function View3D({ room, fixtures, lights = [], selectedZones = [], highlight = [
         ))}
       <polygon points={poly(cam, rectPts({ x0: 0, y0: 0, x1: room.width, y1: room.depth }, 0))} className="s3-floor" />
       {Array.from({ length: Math.floor(room.width) }, (_, i) => (
-        <polyline key={`x${i}`} points={poly(cam, [[i + 1, 0, 0], [i + 1, room.depth, 0]])} className="s3-grid" />
+        <polyline
+          key={`x${i}`}
+          points={poly(cam, [
+            [i + 1, 0, 0],
+            [i + 1, room.depth, 0],
+          ])}
+          className="s3-grid"
+        />
       ))}
       {Array.from({ length: Math.floor(room.depth) }, (_, i) => (
-        <polyline key={`y${i}`} points={poly(cam, [[0, i + 1, 0], [room.width, i + 1, 0]])} className="s3-grid" />
+        <polyline
+          key={`y${i}`}
+          points={poly(cam, [
+            [0, i + 1, 0],
+            [room.width, i + 1, 0],
+          ])}
+          className="s3-grid"
+        />
       ))}
       {room.zones.map((z) => {
         const on = selectedZones.includes(z.id)
@@ -311,7 +379,10 @@ function View3D({ room, fixtures, lights = [], selectedZones = [], highlight = [
       {highlight.map((r, i) => (
         <polygon key={i} points={poly(cam, rectPts(r, 0.01))} className="s3-highlight" />
       ))}
-      <polygon points={poly(cam, rectPts({ x0: 0, y0: 0, x1: room.width, y1: room.depth }, H))} className="s3-ceiling" />
+      <polygon
+        points={poly(cam, rectPts({ x0: 0, y0: 0, x1: room.width, y1: room.depth }, H))}
+        className="s3-ceiling"
+      />
 
       {/* Lights that stay put glow where they land. */}
       {fixtures.map((f, i) => {
@@ -319,7 +390,11 @@ function View3D({ room, fixtures, lights = [], selectedZones = [], highlight = [
         const live = lights[i]
         const spots = (f.heads?.length ? f.heads : [f.place]).map((p, h) => ({ p, c: live?.heads?.[h]?.c ?? live?.c }))
         return (
-          <g key={f.id} onClick={(e) => (e.stopPropagation(), onLight?.(f.id))} onPointerDown={(e) => e.stopPropagation()}>
+          <g
+            key={f.id}
+            onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
             {spots.map(({ p, c }, h) =>
               p ? (
                 <polygon
@@ -364,7 +439,10 @@ function View3D({ room, fixtures, lights = [], selectedZones = [], highlight = [
         return (
           <g key={f.id}>
             {beam}
-            <g onClick={(e) => (e.stopPropagation(), onLight?.(f.id))} onPointerDown={(e) => !spot && e.stopPropagation()}>
+            <g
+              onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}
+              onPointerDown={(e) => !spot && e.stopPropagation()}
+            >
               <rect x={px - size / 2} y={py - size / 2} width={size} height={size} rx={2} className="s3-mover" />
               <text x={px + size} y={py + 4} fontSize={13} className="plan-label">
                 {f.name}
@@ -469,7 +547,15 @@ function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpo
                   fillOpacity={0.3}
                   pointerEvents="none"
                 />
-                <ellipse cx={t[0]} cy={sy(t[2] ?? 0)} rx={0.17} ry={0.06} fill={c} fillOpacity={0.8} pointerEvents="none" />
+                <ellipse
+                  cx={t[0]}
+                  cy={sy(t[2] ?? 0)}
+                  rx={0.17}
+                  ry={0.06}
+                  fill={c}
+                  fillOpacity={0.8}
+                  pointerEvents="none"
+                />
               </>
             )}
             <rect

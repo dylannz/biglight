@@ -476,15 +476,17 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   )
 
   const heightButtons = (onChange: (h: Height) => void) =>
-    movers > 0 && (
-      <div className="pf-seg" role="group" aria-label="Moving heads point at">
-        {HEIGHTS.map((h) => (
-          <button key={h.id} className={height === h.id ? 'on' : ''} onClick={() => onChange(h.id)}>
-            {h.name}
-          </button>
-        ))}
-      </div>
-    )
+    room.upside_down
+      ? movers > 0 && <p className="hint pf-rehearse">Rehearsing upside down: beams land on the ceiling.</p>
+      : movers > 0 && (
+          <div className="pf-seg" role="group" aria-label="Moving heads point at">
+            {HEIGHTS.map((h) => (
+              <button key={h.id} className={height === h.id ? 'on' : ''} onClick={() => onChange(h.id)}>
+                {h.name}
+              </button>
+            ))}
+          </div>
+        )
 
   const colourPanel = (
     <>
