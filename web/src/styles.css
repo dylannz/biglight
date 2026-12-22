@@ -2005,3 +2005,28 @@ a.button.primary {
   background: var(--accent);
   color: #1a1100;
 }
+
+/* Where is each light? */
+.plan-mover.unaimed {
+  stroke-dasharray: 0.06 0.05;
+  fill: #2a2112;
+}
+.place-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 4px;
+}
+.place-chips .chip {
+  flex: none;
+}
+.place-chips .ok,
+.place-chips .warn {
+  font-size: 11px;
+}
+.where-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 0.06;
+}

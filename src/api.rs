@@ -52,6 +52,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
     let index = web_dir.join("index.html");
     Router::new()
         .route("/api/state", get(state))
+        .route("/api/where", post(set_where))
         .route("/api/cert/biglight.crt", get(cert))
         .route("/api/https", get(https_info))
         .route("/api/show", put(put_show))
@@ -554,6 +555,63 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
     let message = format!("Calibrate aim of {}", fixture.name);
     app.changed(&mut show, message);
     Json(json!({ "rev": show.rev, "pose": pose, "fixed": fixed })).into_response()
+}
+
+#[derive(Deserialize)]
+struct WhereBody {
+    id: String,
+    /// Where a moving head is (x, y on the plan, and height); none to forget it.
+    at: Option<[f64; 3]>,
+}
+
+/// Say where a moving head is, at any time: before its aim setup (which then
+/// needs fewer spots), or after it (its spots are worked out again from there).
+async fn set_where(State(app): State<AppState>, Json(body): Json<WhereBody>) -> Response {
+    if let Some([x, y, z]) = body.at {
+        if !(x.is_finite() && y.is_finite() && z.is_finite()) || z < -1.0 || z > 50.0 {
+            return problem(StatusCode::BAD_REQUEST, "That isn't a place in the room");
+        }
+    }
+    let kept = {
+        let show = app.show.lock();
+        match show.fixtures.iter().find(|f| f.id == body.id) {
+            Some(f) => f.aim.clone().unwrap_or_default(),
+            None => return problem(StatusCode::NOT_FOUND, "That light has been removed"),
+        }
+    };
+    // With spots done, work out which way it faces again from the new place.
+    let mut note = None;
+    let mut solved = None;
+    if kept.samples.len() >= 2 {
+        let r = match body.at {
+            Some(at) => aim::solve_at(&kept.samples, at),
+            None if kept.samples.len() >= 4 => aim::solve_near(&kept.samples, kept.near.map(|[x, y]| (x, y))),
+            None => Err("Not enough spots to work out where it is - redo its aim setup".into()),
+        };
+        match r {
+            Ok(r) => solved = Some(r),
+            Err(e) => note = Some(e),
+        }
+    }
+    let mut show = app.show.lock();
+    let Some(fixture) = show.fixtures.iter_mut().find(|f| f.id == body.id) else {
+        return problem(StatusCode::NOT_FOUND, "That light has been removed");
+    };
+    let aim = fixture.aim.get_or_insert_with(Default::default);
+    aim.at = body.at;
+    if let Some([x, y, _]) = body.at {
+        aim.near = Some([x, y]);
+    }
+    let mut fixed = None;
+    if let Some((pose, samples, f)) = solved {
+        aim.pose = Some(pose);
+        aim.samples = samples;
+        fixed = f;
+    }
+    let pose = aim.pose;
+    let message = format!("Set where {} is", fixture.name);
+    app.changed(&mut show, message);
+    Json(json!({ "rev": show.rev, "pose": pose, "fixed": fixed, "note": note })).into_response()
 }
 
 async fn ports() -> Json<Value> {

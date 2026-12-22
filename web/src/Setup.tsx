@@ -95,6 +95,7 @@ function LightsTab() {
   const [editing, setEditing] = useState<string | null>(null)
   const [sheet, setSheet] = useState(false)
   const [checking, setChecking] = useState(false)
+  const [placing, setPlacing] = useState(false)
   if (!state) return null
   const fixtures = state.show.fixtures
   const { clashes, shared } = addressClashes(state.show, state.drivers)
@@ -106,6 +107,9 @@ function LightsTab() {
       </p>
       {fixtures.length > 0 && (
         <div className="button-row">
+          <button className="primary" onClick={() => setPlacing(true)}>
+            📍 Where is each light?
+          </button>
           <button onClick={() => setChecking(true)}>✓ Check each light</button>
           <button onClick={() => setSheet(true)}>Address sheet</button>
         </div>
@@ -131,7 +135,9 @@ function LightsTab() {
         const status = moves
           ? f.aim?.pose
             ? '✓ aim set up'
-            : '⚠ aim not set up'
+            : f.aim?.at
+              ? '⚠ placed - aim not set up'
+              : '⚠ not placed, aim not set up'
           : f.place
             ? '✓ on the plan'
             : '⚠ not on the plan'
@@ -166,7 +172,166 @@ function LightsTab() {
       {editing && <EditLight id={editing} onClose={() => setEditing(null)} />}
       {sheet && <AddressSheet onClose={() => setSheet(false)} />}
       {checking && <LightCheck onClose={() => setChecking(false)} />}
+      {placing && <PlaceLights onClose={() => setPlacing(false)} />}
     </section>
+  )
+}
+
+/* ------------------------------------------------------------ place lights */
+
+/**
+ * Every light on one plan: pick a light, tap where it is. A moving head is
+ * placed where it hangs (with its height); a light that stays put, where its
+ * light lands.
+ */
+function PlaceLights({ onClose }: { onClose: () => void }) {
+  const { state, driver, frame, save, say, reload } = useLights()
+  const fixtures = state?.show.fixtures ?? []
+  const moves = (f: Fixture) => !!driver(f.driver)?.caps.moves
+  const placed = (f: Fixture) => (moves(f) ? !!(f.aim?.at ?? f.aim?.pose) : !!f.place)
+  const [sel, setSel] = useState(() => (fixtures.find((f) => !placed(f)) ?? fixtures[0])?.id ?? null)
+  const [aiming, setAiming] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  useEffect(() => {
+    document.querySelector('.place-chips .chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' })
+  }, [sel])
+  if (!state) return null
+  if (aiming) return <AimWizard id={aiming} onClose={() => setAiming(null)} />
+  const room = state.show.room
+  const ceiling = room.ceiling ?? 3
+  const f = fixtures.find((x) => x.id === sel)
+  const i = fixtures.findIndex((x) => x.id === sel)
+  const mover = f ? moves(f) : false
+  const where = f?.aim?.at ?? (f?.aim?.pose ? (f.aim.pose.pos as [number, number, number]) : null)
+
+  const putMover = async (at: [number, number, number]) => {
+    if (!f) return
+    setBusy(true)
+    try {
+      const res = await api.setWhere(f.id, at)
+      await reload()
+      const err = res.pose?.error_deg ?? 0
+      setNote(
+        res.note
+          ? res.note
+          : res.fixed
+            ? `Its spots looked like ${res.fixed} were swapped, so I flipped them.`
+            : res.pose && f.aim?.samples?.length
+              ? err > 5
+                ? `Placed. Its aim spots only fit to about ${err.toFixed(0)}° from here - redo its aim for better aim.`
+                : 'Placed, and which way it faces worked out again from its spots.'
+              : null,
+      )
+    } catch (e) {
+      say(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const tap = (x: number, y: number) => {
+    if (!f) return
+    if (mover) return putMover([x, y, where?.[2] ?? ceiling - 0.4])
+    const r = f.place?.r ?? 1
+    save((s) => {
+      const g = s.fixtures.find((q) => q.id === f.id)
+      if (g) g.place = { x, y, r }
+    })
+  }
+  const next = () => {
+    const after = [...fixtures.slice(i + 1), ...fixtures.slice(0, i)]
+    const n = after.find((x) => !placed(x)) ?? fixtures[i + 1] ?? fixtures[0]
+    setNote(null)
+    if (n) setSel(n.id)
+  }
+
+  return (
+    <Sheet title="Where is each light?" onClose={onClose}>
+      <div className="place-chips">
+        {fixtures.map((x) => (
+          <button
+            key={x.id}
+            className={`chip ${x.id === sel ? 'on' : ''}`}
+            onClick={() => {
+              setSel(x.id)
+              setNote(null)
+            }}
+          >
+            <span className={placed(x) ? 'ok' : 'warn'}>{placed(x) ? '✓' : '●'}</span> {x.name}
+          </button>
+        ))}
+      </div>
+      {f && (
+        <>
+          <p className="lead">
+            {mover ? (
+              <>
+                Tap the plan where <b>{f.name}</b> hangs or stands.
+              </>
+            ) : (
+              <>
+                Tap the plan where <b>{f.name}</b>'s light lands.
+              </>
+            )}{' '}
+            Left and right are as you face the stage from the audience.
+          </p>
+          <Plan room={room} fixtures={fixtures} lights={frame?.lights} onTap={tap} maxHeight="42vh">
+            {mover && where && (
+              <circle cx={where[0]} cy={where[1]} r={0.32} className="where-ring" pointerEvents="none" />
+            )}
+            {!mover && f.place && (
+              <circle cx={f.place.x} cy={f.place.y} r={f.place.r} className="near-mark" pointerEvents="none" />
+            )}
+          </Plan>
+          {mover ? (
+            <>
+              {where ? (
+                <Num
+                  label="How high is it? (floor to the middle of its head)"
+                  value={where[2]}
+                  step={0.1}
+                  min={0}
+                  max={30}
+                  unit=" m"
+                  onChange={(z) => putMover([where[0], where[1], z])}
+                />
+              ) : (
+                <p className="hint">Not placed yet.</p>
+              )}
+              {note && <p className="hint">{note}</p>}
+              {where && !f.aim?.pose && (
+                <button className="wide" onClick={() => setAiming(f.id)}>
+                  Now set up which way it faces (3 spots)
+                </button>
+              )}
+            </>
+          ) : (
+            f.place && (
+              <Slider
+                label="Size of its patch of light"
+                value={(f.place.r - 0.3) / 3.7}
+                format={(v) => `${(0.3 + v * 3.7).toFixed(1)} m`}
+                onChange={(v) =>
+                  save((s) => {
+                    const g = s.fixtures.find((q) => q.id === f.id)
+                    if (g?.place) g.place.r = 0.3 + v * 3.7
+                  })
+                }
+              />
+            )
+          )}
+          <div className="buttons">
+            <FlashButton id={f.id} />
+            <button className="primary" onClick={next} disabled={busy}>
+              Next light ›
+            </button>
+          </div>
+        </>
+      )}
+      <button className="wide" onClick={onClose}>
+        Done
+      </button>
+    </Sheet>
   )
 }
 
@@ -856,7 +1021,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
           ) : (
             <p className="warn">Not set up yet - it needs this before it can be aimed at the stage or audience.</p>
           )}
-          {original?.aim?.pose && original.aim.samples.length >= 4 && <WrongPlace id={id} />}
+          <WrongPlace id={id} />
           <button className="wide" onClick={() => open('aim')}>
             {original?.aim?.pose ? 'Redo aim calibration' : 'Set up aim'}
           </button>
@@ -923,32 +1088,31 @@ function WrongPlace({ id }: { id: string }) {
   const [spot, setSpot] = useState<[number, number] | null>(null)
   const [height, setHeight] = useState<number | null>(null)
   const fixture = state?.show.fixtures.find((f) => f.id === id)
-  if (!state || !fixture?.aim?.pose) return null
+  if (!state || !fixture) return null
   // Where it's shown, kept on the plan even if the maths put it outside.
   const room = state.show.room
   const outside = (v: number, max: number) => v < 0 || v > max
-  const [ax, ay] = fixture.aim.pose.pos
+  const shown = fixture.aim?.pose?.pos ?? fixture.aim?.at ?? [room.width / 2, room.depth / 2, (room.ceiling ?? 3) - 0.4]
+  const [ax, ay] = shown
   const off = outside(ax, room.width) || outside(ay, room.depth)
   const [px, py] = [Math.min(room.width, Math.max(0, ax)), Math.min(room.depth, Math.max(0, ay))]
-  const known = fixture.aim.at
+  const known = fixture.aim?.at
+  const posed = !!fixture.aim?.pose
   if (!open)
     return (
-      <button className="wide ghost" onClick={() => setOpen(true)}>
-        {known ? 'Change where it is' : 'In the wrong place? Set where it is'}
+      <button className={posed || known ? 'wide ghost' : 'wide'} onClick={() => setOpen(true)}>
+        {known ? '📍 Change where it is' : posed ? '📍 In the wrong place? Set where it is' : '📍 Set where it is'}
       </button>
     )
   const there = spot ?? (known ? [known[0], known[1]] : null)
-  const high = height ?? known?.[2] ?? Math.max(0, Math.min(room.ceiling ?? 3, fixture.aim.pose.pos[2]))
+  const high = height ?? known?.[2] ?? Math.max(0, Math.min(room.ceiling ?? 3, shown[2]))
   const apply = async (unmeasured = false) => {
     if (!unmeasured && !there) return say('Tap where it is first')
     setBusy(true)
     try {
-      const res = await api.saveAim(
-        id,
-        fixture.aim!.samples,
-        unmeasured ? { unmeasured: true } : { at: [there![0], there![1], high] },
-      )
+      const res = await api.setWhere(id, unmeasured ? null : [there![0], there![1], high])
       await reload()
+      if (res.note) say(res.note)
       const err = res.pose?.error_deg ?? 0
       say(
         unmeasured

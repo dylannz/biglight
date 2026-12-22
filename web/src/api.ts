@@ -400,6 +400,12 @@ export const api = {
     samples: Sample[],
     opts: { draft?: boolean; near?: [number, number]; at?: [number, number, number]; unmeasured?: boolean } = {},
   ) => call<{ rev: number; pose: Pose | null; fixed?: string | null }>('POST', '/api/aim', { id, samples, ...opts }),
+  /** Where a moving head is, at any time (none to forget it). */
+  setWhere: (id: string, at: [number, number, number] | null) =>
+    call<{ rev: number; pose: Pose | null; fixed?: string | null; note?: string | null }>('POST', '/api/where', {
+      id,
+      at,
+    }),
   ports: () => call<{ port: string; name: string }[]>('GET', '/api/ports'),
   venues: () => call<{ current: string; others: { name: string; lights: number }[] }>('GET', '/api/venues'),
   openVenue: (name: string) => call<{ show: Show; drivers: Driver[] }>('POST', '/api/venues/open', { name }),

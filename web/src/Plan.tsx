@@ -127,7 +127,12 @@ export function Plan({
               strokeOpacity={on ? 1 : 0.5}
               strokeWidth={on ? 0.08 : 0.04}
             />
-            <text x={Math.min(z.rect.x0, z.rect.x1) + 0.2} y={Math.min(z.rect.y0, z.rect.y1) + fs * 1.4} fontSize={fs} fill={color}>
+            <text
+              x={Math.min(z.rect.x0, z.rect.x1) + 0.2}
+              y={Math.min(z.rect.y0, z.rect.y1) + fs * 1.4}
+              fontSize={fs}
+              fill={color}
+            >
               {z.name}
             </text>
           </g>
@@ -166,19 +171,35 @@ export function Plan({
         const color = live?.c ?? '#000000'
         const dark = color === '#000000'
         const pose = f.aim?.pose
-        if (pose) {
-          const [px, py] = pose.pos
+        const at = pose?.pos ?? f.aim?.at
+        if (at) {
+          const [px, py] = at
           const hx = Math.min(room.width, Math.max(0, px))
           const hy = Math.min(room.depth, Math.max(0, py))
           return (
             <g key={f.id} {...tap(f.id)}>
-              {live?.at && !dark && (
+              {pose && live?.at && !dark && (
                 <>
-                  <line x1={hx} y1={hy} x2={live.at[0]} y2={live.at[1]} stroke={color} strokeWidth={0.06} strokeOpacity={0.6} />
+                  <line
+                    x1={hx}
+                    y1={hy}
+                    x2={live.at[0]}
+                    y2={live.at[1]}
+                    stroke={color}
+                    strokeWidth={0.06}
+                    strokeOpacity={0.6}
+                  />
                   <circle cx={live.at[0]} cy={live.at[1]} r={0.7} fill={color} mask="url(#glowmask)" />
                 </>
               )}
-              <rect x={hx - ms / 2} y={hy - ms / 2} width={ms} height={ms} rx={ms / 6} className="plan-mover" />
+              <rect
+                x={hx - ms / 2}
+                y={hy - ms / 2}
+                width={ms}
+                height={ms}
+                rx={ms / 6}
+                className={pose ? 'plan-mover' : 'plan-mover unaimed'}
+              />
               <text x={hx + 0.3} y={hy + fs * 0.35} fontSize={fs * 0.75} className="plan-label">
                 {f.name}
               </text>
