@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/plan.tsx","./src/run.tsx","./src/setup.tsx","./src/stage.tsx","./src/api.ts","./src/main.tsx","./src/store.tsx","./src/ui.tsx"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/plan.tsx","./src/run.tsx","./src/setup.tsx","./src/stage.tsx","./src/api.ts","./src/main.tsx","./src/phone.tsx","./src/store.tsx","./src/ui.tsx"],"version":"5.9.3"}

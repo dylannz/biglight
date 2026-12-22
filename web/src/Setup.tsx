@@ -38,6 +38,7 @@ import { Plan, PointerKind } from './Plan'
 import { HeightButtons, PlanNote } from './Run'
 import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
+import { canPoint, PhonePointingSetup, PointButton } from './phone'
 
 type Tab = 'venue' | 'lights' | 'room' | 'looks' | 'setlists' | 'box'
 
@@ -1250,6 +1251,16 @@ function AimWizard({
   const [pan, setPan] = useState(0)
   const [tilt, setTilt] = useState(0)
   const [small, setSmall] = useState(false)
+  const [flip, setFlip] = useState<[number, number]>(() => {
+    const f = localStorage.getItem('phone-flip')
+    return f === '-x' ? [-1, 1] : f === '-y' ? [1, -1] : f === '-xy' ? [-1, -1] : [1, 1]
+  })
+  useEffect(() => {
+    localStorage.setItem(
+      'phone-flip',
+      `${flip[0] < 0 || flip[1] < 0 ? '-' : ''}${flip[0] < 0 ? 'x' : ''}${flip[1] < 0 ? 'y' : ''}`,
+    )
+  }, [flip])
   const [samples, setSamples] = useState<(Sample & { spot: number })[]>([])
   const [guessed, setGuessed] = useState(false)
   const [pose, setPose] = useState<Pose | null>(null)
@@ -1309,6 +1320,14 @@ function AimWizard({
     nudge(dp * k, dt * k)
   }
   const doneSpots = new Set(samples.map((s) => s.spot))
+  /** Pointing the phone: turning it right moves the beam right, tipping it up moves it further away. */
+  const phoneMove = (right: number, up: number) => {
+    const dx = right * flip[0]
+    const dy = -up * flip[1]
+    const len = Math.hypot(dx, dy)
+    if (len < 0.05) return
+    move(dx / len, dy / len, len * (small ? 0.3 : 1))
+  }
   // The next moving head still to aim (or just the next one along).
   const movers = state.show.fixtures.filter((f) => driver(f.driver)?.caps.moves && f.id !== id)
   const nextMover =
@@ -1760,6 +1779,21 @@ function AimWizard({
               ▼
             </button>
           </div>
+          <PointButton onMove={phoneMove} label="Hold and point the phone where the beam should go" />
+          {canPoint() && (
+            <div className="chips">
+              <span className="hint">Goes the wrong way?</span>
+              <button className={flip[0] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([-flip[0], flip[1]])}>
+                Flip left-right
+              </button>
+              <button className={flip[1] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([flip[0], -flip[1]])}>
+                Flip up-down
+              </button>
+            </div>
+          )}
+          {!canPoint() && window.matchMedia('(pointer: coarse)').matches && (
+            <p className="hint">Tip: you can steer by pointing your phone - see Setup → Box → Phone pointing.</p>
+          )}
           <div className="chips">
             <button className={!small ? 'chip on' : 'chip'} onClick={() => setSmall(false)}>
               Big moves
@@ -2657,6 +2691,7 @@ function BoxTab() {
         onDone={(v) => save((s) => void (s.settings.fade_ms = Math.round(v * 50) * 100)).then(() => setFade(null))}
       />
 
+      <PhonePointingSetup />
       <h3>On your phone or iPad</h3>
       <p className="hint">
         Open <b>{location.host}</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens like

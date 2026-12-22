@@ -7,6 +7,7 @@ Wants=network-online.target
 [Service]
 WorkingDirectory=%h/biglight
 Environment=BIGLIGHT_PORT=80
+Environment=BIGLIGHT_HTTPS_PORT=443
 Environment=BIGLIGHT_DATA=%h/biglight-data
 Environment=BIGLIGHT_WEB=%h/biglight/web/dist
 ExecStart=%h/biglight/target/release/biglight

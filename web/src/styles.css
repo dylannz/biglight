@@ -1974,3 +1974,34 @@ table.patch tr.bad td {
     min-height: 56px;
   }
 }
+
+/* Pointing with the phone. */
+.point-btn {
+  min-height: 56px;
+  border: 1px dashed var(--accent);
+  color: var(--accent);
+  background: #2a2112;
+  font-weight: 650;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.point-btn.held {
+  background: var(--accent);
+  color: #1a1100;
+  border-style: solid;
+}
+a.button {
+  display: inline-block;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 650;
+}
+a.button.primary {
+  background: var(--accent);
+  color: #1a1100;
+}

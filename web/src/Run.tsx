@@ -22,8 +22,9 @@ import {
   zoneRects,
 } from './api'
 import { PointerKind } from './Plan'
-import { Stage, StagePoint, View, VIEWS } from './Stage'
+import { Stage, StagePoint, View, VIEWS, WALL_REACH, wallPoint } from './Stage'
 import { useLights } from './store'
+import { PointButton } from './phone'
 import { ColorPicker, Sheet, Slider, SWATCHES } from './ui'
 
 const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', 'rainbow', 'strobe']
@@ -89,6 +90,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   }
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const lastSpot = useRef<StagePoint | null>(null)
+  /** Where pointing the phone has got to, allowed past the edges onto the walls. */
+  const aimed = useRef<{ x: number; y: number } | null>(null)
   const undo = useRef<{ scratch: Look | null; lookId: string | null }[]>([])
   const sendSpot = useMemo(() => throttle((l: Look) => api.tryLook(l, 0), 50), [])
   const [listId, setListId] = useStored<string>('setlist', '')
@@ -100,7 +103,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   }, [frame?.look_id])
 
   // The looks strip lives under the stage on bigger screens.
-  const panelTab: Tab = layout !== 'phone' && tab === 'looks' ? 'colour' : layout === 'desktop' && tab === 'groups' ? 'colour' : tab
+  const panelTab: Tab =
+    layout !== 'phone' && tab === 'looks' ? 'colour' : layout === 'desktop' && tab === 'groups' ? 'colour' : tab
   const spot = panelTab === 'spot'
 
   if (!state) return null
@@ -169,7 +173,9 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const changeHeight = (h: Height) => {
     setHeight(h)
     const look = base()
-    const layer = spot ? look.layers.find((l) => l.lights === 'movers' && l.area.rect) : look.layers.find((l) => sameArea(l.area, area))
+    const layer = spot
+      ? look.layers.find((l) => l.lights === 'movers' && l.area.rect)
+      : look.layers.find((l) => sameArea(l.area, area))
     if (layer) {
       layer.height = h
       if (spot) layer.z = null
@@ -248,7 +254,12 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         // A tap: pick the zone under the finger.
         const z = room.zones.find((z) => {
           const r = z.rect
-          return x >= Math.min(r.x0, r.x1) && x <= Math.max(r.x0, r.x1) && y >= Math.min(r.y0, r.y1) && y <= Math.max(r.y0, r.y1)
+          return (
+            x >= Math.min(r.x0, r.x1) &&
+            x <= Math.max(r.x0, r.x1) &&
+            y >= Math.min(r.y0, r.y1) &&
+            y <= Math.max(r.y0, r.y1)
+          )
         })
         setBox(null)
         if (z) setZones((zs) => (zs.includes(z.id) ? zs.filter((id) => id !== z.id) : [...zs, z.id]))
@@ -391,7 +402,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             ))}
           </div>
           <div className="pf-row">
-            <button onClick={() => api.identify(menuFixture.id, true).then(() => setTimeout(() => api.identify(menuFixture.id, false), 2000))}>
+            <button
+              onClick={() =>
+                api
+                  .identify(menuFixture.id, true)
+                  .then(() => setTimeout(() => api.identify(menuFixture.id, false), 2000))
+              }
+            >
               Flash it
             </button>
             <button onClick={() => setLightMenu(null)}>Close</button>
@@ -499,7 +516,11 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         <>
           <div className="pf-positions">
             {positions.map((p) => (
-              <button key={p.id} onClick={() => goPosition(p)} onContextMenu={(e) => (e.preventDefault(), !locked && forgetPosition(p))}>
+              <button
+                key={p.id}
+                onClick={() => goPosition(p)}
+                onContextMenu={(e) => (e.preventDefault(), !locked && forgetPosition(p))}
+              >
                 {p.name}
               </button>
             ))}
@@ -509,6 +530,27 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               </button>
             )}
           </div>
+          <PointButton
+            label="Hold and point the phone to steer"
+            onStart={() => {
+              const p = lastSpot.current ?? { x: room.width / 2, y: room.depth / 2 }
+              aimed.current = { x: p.x, y: p.y }
+            }}
+            onMove={(right, up) => {
+              const v = aimed.current
+              if (!v) return
+              // Roughly: sweeping the phone 60 degrees crosses the room.
+              const k = Math.max(room.width, room.depth) / 60
+              v.x = Math.max(-WALL_REACH, Math.min(room.width + WALL_REACH, v.x + right * k))
+              v.y = Math.max(-WALL_REACH, Math.min(room.depth + WALL_REACH, v.y - up * k))
+              spotAt('move', wallPoint(v.x, v.y, room, height))
+            }}
+            onEnd={() => {
+              const v = aimed.current
+              if (v) spotAt('up', wallPoint(v.x, v.y, room, height))
+              aimed.current = null
+            }}
+          />
           <div className="pf-seg">
             <button className={spread === 'same' ? 'on' : ''} onClick={() => setSpread('same')}>
               Same spot
@@ -528,7 +570,12 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const looksGrid = (cls = '') => (
     <div className={`pf-looks ${cls}`}>
       {looks.map((look) => (
-        <LookButton key={look.id} look={look} on={frame?.look_id === look.id && !blackout} onGo={() => goLook(look.id)} />
+        <LookButton
+          key={look.id}
+          look={look}
+          on={frame?.look_id === look.id && !blackout}
+          onGo={() => goLook(look.id)}
+        />
       ))}
     </div>
   )
@@ -695,7 +742,17 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
 function Icon({ d }: { d: string }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d={d} />
     </svg>
   )
@@ -883,7 +940,11 @@ function SetListPanel({
       {list.cues.map((c, i) => {
         const look = looks.find((l) => l.id === c.look_id)
         return (
-          <button key={i} className={`pf-cue ${i === index ? 'on' : ''} ${i === index + 1 ? 'next' : ''}`} onClick={() => onJump(i)}>
+          <button
+            key={i}
+            className={`pf-cue ${i === index ? 'on' : ''} ${i === index + 1 ? 'next' : ''}`}
+            onClick={() => onJump(i)}
+          >
             <span className="n">{i + 1}</span>
             <span className="sw" style={{ background: look ? lookBackground(look) : '#333' }} />
             <span className="name">

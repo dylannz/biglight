@@ -11,6 +11,7 @@ mod dmx;
 mod driver;
 mod engine;
 mod show;
+mod tls;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -120,9 +121,58 @@ async fn main() -> anyhow::Result<()> {
     std::thread::Builder::new().name("dmx".into()).spawn(move || render_loop(render_app))?;
 
     let router = api::router(app.clone(), &web_dir);
+    let https_port: u16 = std::env::var("BIGLIGHT_HTTPS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8443);
+    if https_port != 0 {
+        if let Err(e) = https(&data_dir, https_port, router.clone()).await {
+            tracing::warn!("no https (phone pointing won't work): {e:#}");
+        }
+    }
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     tracing::info!("biglight on http://0.0.0.0:{port} (data in {data_dir:?}, web from {web_dir:?})");
     axum::serve(listener, router).with_graceful_shutdown(shutdown()).await?;
+    Ok(())
+}
+
+/// The same app over https, with the box's own certificate, remade whenever
+/// the box's names or addresses change.
+async fn https(data_dir: &std::path::Path, port: u16, router: axum::Router) -> anyhow::Result<()> {
+    use axum_server::tls_rustls::RustlsConfig;
+    // ring rather than aws-lc: it builds on the box without cmake.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let certs = tls::Tls::open(data_dir)?;
+    let cert = certs.server(&tls::names())?;
+    let config = RustlsConfig::from_pem(cert.cert_pem.into_bytes(), cert.key_pem.into_bytes()).await?;
+    let _ = tls::CA.set(certs.ca_der.clone());
+
+    let reload = config.clone();
+    let mut had = cert.names;
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let now = tls::names();
+            if now == had {
+                continue;
+            }
+            match certs.server(&now) {
+                Ok(c) => match reload.reload_from_pem(c.cert_pem.into_bytes(), c.key_pem.into_bytes()).await {
+                    Ok(()) => had = now,
+                    Err(e) => tracing::warn!("couldn't switch certificates: {e}"),
+                },
+                Err(e) => tracing::warn!("couldn't make a certificate: {e:#}"),
+            }
+        }
+    });
+
+    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
+    let server = axum_server::bind_rustls(addr, config);
+    let _ = tls::PORT.set(port);
+    tokio::spawn(async move {
+        if let Err(e) = server.serve(router.into_make_service()).await {
+            tracing::warn!("https stopped: {e}");
+        }
+    });
+    tracing::info!("and on https://0.0.0.0:{port}");
     Ok(())
 }
 

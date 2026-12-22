@@ -25,10 +25,35 @@ use crate::App;
 
 type AppState = Arc<App>;
 
+/// The box's certificate authority, for a phone to install and trust.
+async fn cert() -> Response {
+    match crate::tls::CA.get() {
+        Some(der) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "application/x-x509-ca-cert"),
+                (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"biglight.crt\""),
+            ],
+            der.clone(),
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "https isn't running on the box").into_response(),
+    }
+}
+
+/// Where the https version is, and under which names.
+async fn https_info() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "port": crate::tls::PORT.get(),
+        "names": crate::tls::names(),
+    }))
+}
+
 pub fn router(app: AppState, web_dir: &Path) -> Router {
     let index = web_dir.join("index.html");
     Router::new()
         .route("/api/state", get(state))
+        .route("/api/cert/biglight.crt", get(cert))
+        .route("/api/https", get(https_info))
         .route("/api/show", put(put_show))
         .route("/api/go", post(go))
         .route("/api/try", post(try_look))
