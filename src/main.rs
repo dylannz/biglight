@@ -210,6 +210,13 @@ fn render_loop(app: Arc<App>) {
                     "master": live.master,
                     "blackout": live.blackout,
                     "lights": engine::frame_lights(&fixtures, &units, &live.shown),
+                    "groups": live.groups,
+                    "tempo": live.tempo,
+                    "cue": live.cue.as_ref().map(|(list, i)| serde_json::json!({ "list": list, "index": i })),
+                    "flash": live.flash.is_some(),
+                    "solo": live.solo,
+                    "out": live.out,
+                    "hold": live.hold.keys().collect::<Vec<_>>(),
                 })
             })
         };

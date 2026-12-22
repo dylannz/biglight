@@ -409,6 +409,9 @@ pub struct Layer {
     /// How high moving heads aim.
     #[serde(default)]
     pub height: Height,
+    /// Aim exactly this high instead (a follow spot up a wall).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f32>,
 }
 
 fn half() -> f32 {
@@ -456,6 +459,7 @@ impl From<LookWire> for Look {
                     lights: Uses::All,
                     motion: Motion::Still,
                     height: Default::default(),
+                    z: None,
                 });
             }
         }
@@ -500,6 +504,47 @@ pub struct Show {
     pub drivers: Vec<DriverDef>,
     #[serde(default)]
     pub settings: Settings,
+    /// Running orders: looks in order, stepped through with Go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setlists: Vec<SetList>,
+    /// Saved places to send the moving heads (the singer, the drummer).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<Position>,
+}
+
+/// A show's running order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetList {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub cues: Vec<Cue>,
+}
+
+/// One step of a set list: a look, how long to fade into it, and a note
+/// (which song, which part).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cue {
+    pub look_id: String,
+    /// The show's usual fade when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// A saved place for the moving heads to point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Position {
+    pub id: String,
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    #[serde(default)]
+    pub height: Height,
+    /// A point above the floor (up a wall, on the ceiling), overriding height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f32>,
 }
 
 fn default_venue() -> String {
@@ -558,6 +603,7 @@ fn look(name: &str, colors: &[&str], effect: Effect, speed: f32) -> Look {
             lights: Uses::All,
             motion: if effect == Effect::Solid { Motion::Still } else { Motion::Sweep },
             height: Height::People,
+            z: None,
         }],
     }
 }
@@ -585,6 +631,8 @@ impl Default for Show {
             ],
             drivers: vec![],
             settings: Settings::default(),
+            setlists: vec![],
+            positions: vec![],
         }
     }
 }

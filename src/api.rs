@@ -48,6 +48,11 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/venues/new", post(new_venue))
         .route("/api/venues/forget", post(forget_venue))
         .route("/api/live", get(live))
+        .route("/api/flash", post(flash))
+        .route("/api/level", post(level))
+        .route("/api/tempo", post(tempo))
+        .route("/api/light", post(light_mode))
+        .route("/api/cue", post(cue))
         .fallback_service(ServeDir::new(web_dir).fallback(ServeFile::new(index)))
         // Phones must check for a new app each time (a 304 when nothing
         // changed), or an installed home-screen app keeps an old version.
@@ -172,6 +177,150 @@ async fn master(State(app): State<AppState>, Json(body): Json<ValueBody>) -> Sta
     app.live.lock().master = body.value.clamp(0.0, 1.0);
     app.remember_live();
     StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct FlashBody {
+    /// A saved look, or one made on the spot; neither lets go.
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    look: Option<Look>,
+}
+
+/// Hold a look over the top at full while a finger is down.
+async fn flash(State(app): State<AppState>, Json(body): Json<FlashBody>) -> Response {
+    let look = match (body.look, body.id) {
+        (Some(look), _) => Some(look),
+        (None, Some(id)) => {
+            let show = app.show.lock();
+            match show.looks.iter().find(|l| l.id == id) {
+                Some(l) => Some(l.clone()),
+                None => return problem(StatusCode::NOT_FOUND, "That look has been deleted"),
+            }
+        }
+        (None, None) => None,
+    };
+    app.live.lock().flash = look;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct LevelBody {
+    key: String,
+    value: f32,
+}
+
+/// A group fader.
+async fn level(State(app): State<AppState>, Json(body): Json<LevelBody>) -> StatusCode {
+    let mut live = app.live.lock();
+    if body.value >= 0.999 {
+        live.levels.remove(&body.key);
+    } else {
+        live.levels.insert(body.key, body.value.clamp(0.0, 1.0));
+    }
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct TempoBody {
+    bpm: Option<f32>,
+}
+
+/// The tapped tempo; none puts effects back on their own speeds.
+async fn tempo(State(app): State<AppState>, Json(body): Json<TempoBody>) -> StatusCode {
+    app.live.lock().tempo = body.bpm.filter(|b| (20.0..=300.0).contains(b));
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LightMode {
+    Solo,
+    Hold,
+    Out,
+    None,
+}
+
+#[derive(Deserialize)]
+struct LightBody {
+    /// A light's id; none with mode "none" lets every light go.
+    #[serde(default)]
+    id: Option<String>,
+    mode: LightMode,
+}
+
+/// One light mid-show: only it, keep its colour, or leave it dark.
+async fn light_mode(State(app): State<AppState>, Json(body): Json<LightBody>) -> StatusCode {
+    let mut live = app.live.lock();
+    let Some(id) = body.id else {
+        live.solo.clear();
+        live.out.clear();
+        live.hold.clear();
+        return StatusCode::NO_CONTENT;
+    };
+    live.solo.remove(&id);
+    live.out.remove(&id);
+    live.hold.remove(&id);
+    match body.mode {
+        LightMode::Solo => {
+            live.solo.insert(id);
+        }
+        LightMode::Out => {
+            live.out.insert(id);
+        }
+        LightMode::Hold => {
+            let color = live.color_of(&id);
+            live.hold.insert(id, color);
+        }
+        LightMode::None => {}
+    }
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct CueBody {
+    list: String,
+    /// Go to this step; else the next one (or `step` from where it is).
+    #[serde(default)]
+    index: Option<usize>,
+    #[serde(default)]
+    step: Option<i64>,
+}
+
+/// Step through a set list: Go, Back, or jump to a step.
+async fn cue(State(app): State<AppState>, Json(body): Json<CueBody>) -> Response {
+    let (look, fade, index) = {
+        let show = app.show.lock();
+        let Some(list) = show.setlists.iter().find(|s| s.id == body.list) else {
+            return problem(StatusCode::NOT_FOUND, "That set list has been deleted");
+        };
+        if list.cues.is_empty() {
+            return problem(StatusCode::BAD_REQUEST, "That set list is empty");
+        }
+        let now = app.live.lock().cue.clone().filter(|(l, _)| *l == body.list).map(|(_, i)| i as i64);
+        let index = match body.index {
+            Some(i) => i as i64,
+            None => now.map(|i| i + body.step.unwrap_or(1)).unwrap_or(0),
+        }
+        .clamp(0, list.cues.len() as i64 - 1) as usize;
+        let cue = &list.cues[index];
+        let Some(look) = show.looks.iter().find(|l| l.id == cue.look_id).cloned() else {
+            return problem(StatusCode::NOT_FOUND, "That step's look has been deleted");
+        };
+        (look, cue.fade_ms.unwrap_or(show.settings.fade_ms), index)
+    };
+    let now = app.now();
+    app.set_raw(None);
+    {
+        let mut live = app.live.lock();
+        live.blackout = false;
+        let id = look.id.clone();
+        live.go(look, Some(id), now, Duration::from_millis(fade as u64));
+        live.cue = Some((body.list, index));
+    }
+    app.remember_live();
+    Json(serde_json::json!({ "index": index })).into_response()
 }
 
 #[derive(Deserialize)]

@@ -132,7 +132,15 @@ pub fn parent_id(id: &str) -> &str {
 /// heads shows its brightest head, plus each head.
 pub fn frame_lights(fixtures: &[Fixture], units: &[Fixture], shown: &[Shown]) -> Vec<serde_json::Value> {
     let round = |v: f32| (v as f64 * 100.0).round() / 100.0;
-    let one = |s: &Shown| serde_json::json!({ "c": s.color.hex(), "at": s.at.map(|(x, y)| [round(x), round(y)]) });
+    let one = |s: &Shown| {
+        serde_json::json!({
+            "c": s.color.hex(),
+            "at": s.at.map(|(x, y)| match s.z {
+                Some(z) => vec![round(x), round(y), round(z)],
+                None => vec![round(x), round(y)],
+            }),
+        })
+    };
     fixtures
         .iter()
         .map(|f| {
@@ -299,6 +307,40 @@ pub struct Shown {
     pub color: Rgb,
     /// Where its light lands on the plan.
     pub at: Option<(f32, f32)>,
+    /// How high above the floor a moving head is aimed there.
+    pub z: Option<f32>,
+}
+
+/// A group fader: every light in a zone, or every light of a kind.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Group {
+    pub key: String,
+    pub name: String,
+    pub level: f32,
+}
+
+/// Groups a light belongs to by kind: "kind:Movers", "kind:SlimPAR".
+fn kind_key(d: &dyn Driver) -> (String, String) {
+    let name = if d.caps().moves {
+        "Movers".to_string()
+    } else {
+        d.def().short.clone().unwrap_or_else(|| d.def().name.clone())
+    };
+    (format!("kind:{name}"), name)
+}
+
+/// Each layer's speed set from the tapped tempo: the speed slider picks how
+/// many cycles per beat (1/8 to 8, middle = one a beat).
+fn in_time(look: &Look, bpm: Option<f32>) -> Look {
+    let mut look = look.clone();
+    if let Some(bpm) = bpm.filter(|b| *b > 0.0) {
+        for layer in &mut look.layers {
+            let per_beat = 2f32.powf(((layer.speed - 0.5) * 6.0).round());
+            let want = bpm / 60.0 * per_beat;
+            layer.speed = ((want / 0.03).ln() / 100f32.ln()).clamp(0.0, 1.0);
+        }
+    }
+    look
 }
 
 /// Everything the phones can change while the show runs.
@@ -320,6 +362,20 @@ pub struct Live {
     /// The state last sent to each light, before master: where fades start.
     last: HashMap<String, LightState>,
     pub shown: Vec<Shown>,
+    /// A look held on over the top while a finger is down, at full.
+    pub flash: Option<Look>,
+    /// Group fader levels by key (zone:… or kind:…); missing means full.
+    pub levels: HashMap<String, f32>,
+    /// The groups there are, worked out each frame, for the phones.
+    pub groups: Vec<Group>,
+    /// Tapped tempo, beats per minute: sets every effect's speed.
+    pub tempo: Option<f32>,
+    /// Only these lights (when any), these left dark, these kept one colour.
+    pub solo: BTreeSet<String>,
+    pub out: BTreeSet<String>,
+    pub hold: HashMap<String, Rgb>,
+    /// Which set list is running and where in it.
+    pub cue: Option<(String, usize)>,
 }
 
 impl Default for Live {
@@ -338,6 +394,14 @@ impl Default for Live {
             raw: None,
             last: HashMap::new(),
             shown: vec![],
+            flash: None,
+            levels: HashMap::new(),
+            groups: vec![],
+            tempo: None,
+            solo: BTreeSet::new(),
+            out: BTreeSet::new(),
+            hold: HashMap::new(),
+            cue: None,
         }
     }
 }
@@ -350,6 +414,16 @@ fn lerp_aim(a: Option<(f32, f32)>, b: Option<(f32, f32)>, t: f32) -> Option<(f32
 }
 
 impl Live {
+    /// The colour a light (or the first head of it) is showing, before master.
+    pub fn color_of(&self, id: &str) -> Rgb {
+        self.last
+            .iter()
+            .filter(|(k, _)| parent_id(k) == id)
+            .map(|(_, s)| s.color)
+            .max_by(|a, b| a.max().total_cmp(&b.max()))
+            .unwrap_or(Rgb::WHITE)
+    }
+
     /// Start fading to a new look from wherever the lights are now.
     pub fn go(&mut self, look: Look, id: Option<String>, now: f32, fade: Duration) {
         self.from = self.last.clone();
@@ -377,9 +451,30 @@ impl Live {
         self.dark += (target_dark - self.dark).clamp(-step, step);
         let master = self.master.clamp(0.0, 1.0) * self.dark;
 
-        let slots = assign(&self.look, fixtures, registry, room);
+        let look = in_time(&self.look, self.tempo);
+        let slots = assign(&look, fixtures, registry, room);
+        let flash = self.flash.as_ref().map(|f| in_time(f, self.tempo));
+        let flash_slots = flash.as_ref().map(|f| assign(f, fixtures, registry, room));
         self.shown.clear();
         let mut last = HashMap::with_capacity(fixtures.len());
+
+        // The groups: zones first, then each kind of light.
+        let mut groups: Vec<Group> = room
+            .zones
+            .iter()
+            .map(|z| Group { key: format!("zone:{}", z.id), name: z.name.clone(), level: 1.0 })
+            .collect();
+        for f in fixtures {
+            if let Some(d) = registry.get(&f.driver) {
+                let (key, name) = kind_key(d.as_ref());
+                if !groups.iter().any(|g| g.key == key) {
+                    groups.push(Group { key, name, level: 1.0 });
+                }
+            }
+        }
+        for g in &mut groups {
+            g.level = self.levels.get(&g.key).copied().unwrap_or(1.0).clamp(0.0, 1.0);
+        }
 
         for (fi, fixture) in fixtures.iter().enumerate() {
             let Some(driver) = registry.get(&fixture.driver) else {
@@ -389,33 +484,39 @@ impl Live {
             let caps = driver.caps();
             let before = self.last.get(&fixture.id).copied().unwrap_or_default();
 
-            // What this look wants from the light.
-            let mut want = LightState { aim: before.aim, ..LightState::default() };
-            let mut floor_z = 0.0;
-            let mut aimed_at = None;
-            if let Some(slot) = slots[fi] {
-                let layer = &self.look.layers[slot.layer];
-                want.color = layer_color(layer, slot.index, slot.count, t);
-                if let (Some((ti, across)), Some(pose)) = (slot.target, fixture.pose()) {
-                    if let Some(target) = layer.area.targets_at(room, layer.height).get(ti) {
-                        let phase = slot.index as f32 / slot.count.max(1) as f32;
-                        let (x, y, z) = target_point(layer, target, across, phase, t);
-                        floor_z = room.floor_at(x, y);
-                        aimed_at = Some((x, y));
-                        let near = before.aim.unwrap_or((0.0, 0.0));
-                        if let Some((p, tl)) = pose.aim(
-                            x as f64,
-                            y as f64,
-                            z as f64,
-                            (near.0 as f64, near.1 as f64),
-                            caps.pan_range as f64,
-                            caps.tilt_range as f64,
-                        ) {
-                            want.aim = Some((p as f32, tl as f32));
+            // What a look wants from the light: its state, the floor height
+            // where it points, and where (and how high) it lands.
+            let wanted = |look: &Look, slot: Option<Slot>| {
+                let mut want = LightState { aim: before.aim, ..LightState::default() };
+                let mut floor_z = 0.0;
+                let mut aimed_at = None;
+                if let Some(slot) = slot {
+                    let layer = &look.layers[slot.layer];
+                    want.color = layer_color(layer, slot.index, slot.count, t);
+                    if let (Some((ti, across)), Some(pose)) = (slot.target, fixture.pose()) {
+                        if let Some(target) = layer.area.targets_at(room, layer.height).get(ti) {
+                            let phase = slot.index as f32 / slot.count.max(1) as f32;
+                            let (x, y, z) = target_point(layer, target, across, phase, t);
+                            let z = layer.z.unwrap_or(z);
+                            floor_z = room.floor_at(x, y);
+                            aimed_at = Some((x, y, z));
+                            let near = before.aim.unwrap_or((0.0, 0.0));
+                            if let Some((p, tl)) = pose.aim(
+                                x as f64,
+                                y as f64,
+                                z as f64,
+                                (near.0 as f64, near.1 as f64),
+                                caps.pan_range as f64,
+                                caps.tilt_range as f64,
+                            ) {
+                                want.aim = Some((p as f32, tl as f32));
+                            }
                         }
                     }
                 }
-            }
+                (want, floor_z, aimed_at)
+            };
+            let (want, mut floor_z, mut aimed_at) = wanted(&look, slots[fi]);
 
             // Cross-fade from where it was when this look started.
             let from = self.from.get(&fixture.id).copied().unwrap_or_default();
@@ -425,12 +526,39 @@ impl Live {
                 zoom: want.zoom,
             };
             last.insert(fixture.id.clone(), state);
-            state.color = state.color.scale(master);
+            let pid = parent_id(&fixture.id);
+            if let Some(held) = self.hold.get(pid) {
+                state.color = *held;
+            }
 
-            if self.identify.contains(parent_id(&fixture.id)) {
+            // Group faders: its kind, and the zone its light lands in.
+            let (kind, _) = kind_key(driver.as_ref());
+            let spot = aimed_at.map(|(x, y, _)| (x, y)).or(fixture.place.map(|p| (p.x, p.y)));
+            let mut level = self.levels.get(&kind).copied().unwrap_or(1.0);
+            if let Some((x, y)) = spot {
+                for z in room.zones.iter().filter(|z| z.rect.contains(x, y)) {
+                    level *= self.levels.get(&format!("zone:{}", z.id)).copied().unwrap_or(1.0);
+                }
+            }
+            state.color = state.color.scale(master * level.clamp(0.0, 1.0));
+
+            // A flash goes over the top, at full, and lets go at once.
+            if let Some((flash, fs)) = flash.as_ref().zip(flash_slots.as_ref()) {
+                if fs[fi].is_some() {
+                    let (w, fz, at) = wanted(flash, fs[fi]);
+                    state = LightState { color: w.color.scale(self.dark), aim: w.aim.or(state.aim), zoom: w.zoom };
+                    floor_z = fz;
+                    aimed_at = at;
+                }
+            }
+            if self.out.contains(pid) || (!self.solo.is_empty() && !self.solo.contains(pid)) {
+                state.color = Rgb::BLACK;
+            }
+
+            if self.identify.contains(pid) {
                 state.color = if (t * 3.0).fract() < 0.5 { Rgb::WHITE } else { Rgb::BLACK };
             }
-            if let Some(manual) = self.manual.get(parent_id(&fixture.id)) {
+            if let Some(manual) = self.manual.get(pid) {
                 state = *manual;
                 last.insert(fixture.id.clone(), state);
             }
@@ -438,16 +566,21 @@ impl Live {
             // Where it lands on the plan: the spot it's aimed at (a person's
             // head, say), or for a light steered by hand, where the beam meets
             // the floor.
-            let steered = self.manual.contains_key(parent_id(&fixture.id));
-            let at = match (fixture.pose(), state.aim) {
-                (Some(_), _) if !steered && aimed_at.is_some() && state.color.max() > 0.0 => aimed_at,
-                (Some(pose), Some((p, tl))) if state.color.max() > 0.0 => pose
-                    .floor_hit(p as f64, tl as f64, floor_z as f64)
-                    .map(|(x, y)| (x as f32, y as f32)),
-                (Some(_), _) => None,
-                _ => fixture.place.map(|p| (p.x, p.y)),
+            let steered = self.manual.contains_key(pid);
+            let lit = state.color.max() > 0.0;
+            let (at, z) = match (fixture.pose(), state.aim) {
+                (Some(_), _) if !steered && lit && aimed_at.is_some() => {
+                    let (x, y, z) = aimed_at.unwrap();
+                    (Some((x, y)), Some(z))
+                }
+                (Some(pose), Some((p, tl))) if lit => (
+                    pose.floor_hit(p as f64, tl as f64, floor_z as f64).map(|(x, y)| (x as f32, y as f32)),
+                    Some(floor_z),
+                ),
+                (Some(_), _) => (None, None),
+                _ => (fixture.place.map(|p| (p.x, p.y)), None),
             };
-            self.shown.push(Shown { color: state.color, at });
+            self.shown.push(Shown { color: state.color, at, z });
 
             let start = fixture.address as usize - 1;
             let end = (start + driver.def().channels.len()).min(UNIVERSE_SIZE);
@@ -455,6 +588,7 @@ impl Live {
                 driver.render(&state, &fixture.calibration, &mut out[start..end]);
             }
         }
+        self.groups = groups;
         self.last = last;
 
         if let Some(raw) = &self.raw {
@@ -538,6 +672,7 @@ mod tests {
             lights: Uses::All,
             motion: Motion::Still,
             height: Default::default(),
+            z: None,
         }
     }
 
@@ -596,6 +731,49 @@ mod tests {
             out = frame(&mut live, &fixtures, 1.2 + k as f32 * 0.025);
         }
         assert_eq!(out[0], 0);
+    }
+
+    #[test]
+    fn flash_solo_out_hold_and_group_levels() {
+        let fixtures = vec![fixture("a", "rgb-3", 1, None), fixture("b", "rgb-3", 4, None)];
+        let mut live = Live::default();
+        live.go(look(vec![layer("#ff0000", Area::default())]), None, 0.0, Duration::ZERO);
+        let out = frame(&mut live, &fixtures, 0.0);
+        assert_eq!((out[0], out[3]), (255, 255));
+        // A flash goes over the top at full, even with master down.
+        live.master = 0.2;
+        live.flash = Some(look(vec![layer("#0000ff", Area::default())]));
+        let out = frame(&mut live, &fixtures, 0.1);
+        assert_eq!((out[0], out[2]), (0, 255));
+        live.flash = None;
+        live.master = 1.0;
+        // Solo one light, leave one out, and hold a colour.
+        live.solo.insert("a".into());
+        let out = frame(&mut live, &fixtures, 0.2);
+        assert_eq!((out[0], out[3]), (255, 0));
+        live.solo.clear();
+        live.out.insert("a".into());
+        let out = frame(&mut live, &fixtures, 0.3);
+        assert_eq!((out[0], out[3]), (0, 255));
+        live.out.clear();
+        live.hold.insert("b".into(), Rgb::parse("#00ff00"));
+        let out = frame(&mut live, &fixtures, 0.4);
+        assert_eq!((out[0], out[3], out[4]), (255, 0, 255));
+        live.hold.clear();
+        // A group fader for their kind dims them both.
+        let key = live.groups.iter().find(|g| g.key.starts_with("kind:")).unwrap().key.clone();
+        live.levels.insert(key, 0.5);
+        let out = frame(&mut live, &fixtures, 0.5);
+        assert!(out[0] > 0 && out[0] < 255 && out[0] == out[3]);
+    }
+
+    #[test]
+    fn tapped_tempo_sets_effect_speed() {
+        let l = look(vec![layer("#ff0000", Area::default())]);
+        let timed = in_time(&l, Some(120.0));
+        // The middle of the speed slider is one cycle a beat: 2 Hz at 120.
+        assert!((hz(timed.layers[0].speed) - 2.0).abs() < 0.01);
+        assert_eq!(in_time(&l, None).layers[0].speed, l.layers[0].speed);
     }
 
     #[test]
