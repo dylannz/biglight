@@ -97,7 +97,13 @@ fn fit_ranges(n: usize, fit: impl Fn(f64, f64) -> Result<Fit, String>) -> Result
     };
     // Start from a few guesses: the search surface can have shallow dips.
     let mut best = ([0.0, 0.0], plain.rms);
-    for start in [[0.0, 0.0], [0.25, 0.0], [-0.25, 0.0], [0.0, 0.25], [0.0, -0.25]] {
+    for start in [
+        [0.0, 0.0],
+        [0.25, 0.0],
+        [-0.25, 0.0],
+        [0.0, 0.25],
+        [0.0, -0.25],
+    ] {
         let found = nelder_mead(&cost, start, 0.1);
         if found.1 < best.1 {
             best = found;
@@ -119,7 +125,10 @@ fn fit_ranges(n: usize, fit: impl Fn(f64, f64) -> Result<Fit, String>) -> Result
 /// rotation from the marks' directions (Kabsch; a mirror image is allowed,
 /// for a pan that runs the other way). Mirrored walks of the marks are
 /// tried too, as in [`solve_near`].
-pub fn solve_at(samples: &[Sample], at: [f64; 3]) -> Result<(Pose, Vec<Sample>, Option<String>), String> {
+pub fn solve_at(
+    samples: &[Sample],
+    at: [f64; 3],
+) -> Result<(Pose, Vec<Sample>, Option<String>), String> {
     if samples.len() < 2 {
         return Err(format!("Need at least 2 marks, have {}", samples.len()));
     }
@@ -132,8 +141,12 @@ pub fn solve_at(samples: &[Sample], at: [f64; 3]) -> Result<(Pose, Vec<Sample>, 
     let Some(first) = tried.first() else {
         return Err("Could not make sense of those marks".into());
     };
-    let best = tried.iter().min_by(|a, b| a.0.error_deg.total_cmp(&b.0.error_deg)).unwrap();
-    let clearly = best.0.error_deg < first.0.error_deg * 0.7 && first.0.error_deg - best.0.error_deg > 1.0;
+    let best = tried
+        .iter()
+        .min_by(|a, b| a.0.error_deg.total_cmp(&b.0.error_deg))
+        .unwrap();
+    let clearly =
+        best.0.error_deg < first.0.error_deg * 0.7 && first.0.error_deg - best.0.error_deg > 1.0;
     let pick = if clearly { best } else { first };
     Ok((pick.0, pick.1.clone(), pick.2.clone()))
 }
@@ -151,16 +164,29 @@ fn facing_at(raw: &[Sample], at: [f64; 3], pan_scale: f64, tilt_scale: f64) -> R
     }
     let svd = h.svd(true, true);
     let rot = svd.u.unwrap() * svd.v_t.unwrap();
-    let pose = Pose { rot: to_rows(&rot), pos: at, error_deg: 0.0, pan_scale, tilt_scale };
+    let pose = Pose {
+        rot: to_rows(&rot),
+        pos: at,
+        error_deg: 0.0,
+        pan_scale,
+        tilt_scale,
+    };
     let errs: Vec<f64> = raw
         .iter()
         .map(|s| {
             let want = pose.local(Vector3::new(s.x, s.y, s.z));
-            want.angle(&direction(s.pan * pan_scale, s.tilt * tilt_scale)).to_degrees()
+            want.angle(&direction(s.pan * pan_scale, s.tilt * tilt_scale))
+                .to_degrees()
         })
         .collect();
     let rms = (errs.iter().map(|e| e * e).sum::<f64>() / errs.len() as f64).sqrt();
-    Ok(Fit { pose: Pose { error_deg: errs.iter().copied().fold(0.0, f64::max), ..pose }, rms })
+    Ok(Fit {
+        pose: Pose {
+            error_deg: errs.iter().copied().fold(0.0, f64::max),
+            ..pose
+        },
+        rms,
+    })
 }
 
 /// The marks as walked, and mirrored left-right, front-back and both: the
@@ -182,7 +208,11 @@ fn mirrors(samples: &[Sample]) -> Vec<(Vec<Sample>, Option<String>)> {
     .map(|(fx, fy, what)| {
         let marks = samples
             .iter()
-            .map(|s| Sample { x: if fx { sx - s.x } else { s.x }, y: if fy { sy - s.y } else { s.y }, ..*s })
+            .map(|s| Sample {
+                x: if fx { sx - s.x } else { s.x },
+                y: if fy { sy - s.y } else { s.y },
+                ..*s
+            })
             .collect();
         (marks, what.map(String::from))
     })
@@ -194,7 +224,10 @@ fn mirrors(samples: &[Sample]) -> Vec<(Vec<Sample>, Option<String>)> {
 /// Knowing roughly where the light is can: try the mirror images and keep
 /// whichever puts the light nearest there. Returns the pose, the marks
 /// (corrected), and what was swapped, if anything.
-pub fn solve_near(samples: &[Sample], near: Option<(f64, f64)>) -> Result<(Pose, Vec<Sample>, Option<String>), String> {
+pub fn solve_near(
+    samples: &[Sample],
+    near: Option<(f64, f64)>,
+) -> Result<(Pose, Vec<Sample>, Option<String>), String> {
     let Some((nx, ny)) = near else {
         return solve(samples).map(|p| (p, samples.to_vec(), None));
     };
@@ -218,7 +251,11 @@ pub fn solve_near(samples: &[Sample], near: Option<(f64, f64)>) -> Result<(Pose,
 
 /// Minimise `f` over two numbers by the Nelder-Mead simplex method.
 fn nelder_mead(f: &dyn Fn([f64; 2]) -> f64, start: [f64; 2], step: f64) -> ([f64; 2], f64) {
-    let mut pts = [start, [start[0] + step, start[1]], [start[0], start[1] + step]];
+    let mut pts = [
+        start,
+        [start[0] + step, start[1]],
+        [start[0], start[1] + step],
+    ];
     let mut vals = pts.map(f);
     for _ in 0..200 {
         let mut idx = [0, 1, 2];
@@ -260,15 +297,24 @@ struct Fit {
 }
 
 fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, String> {
-    let samples: Vec<Sample> =
-        raw.iter().map(|s| Sample { pan: s.pan * pan_scale, tilt: s.tilt * tilt_scale, ..*s }).collect();
+    let samples: Vec<Sample> = raw
+        .iter()
+        .map(|s| Sample {
+            pan: s.pan * pan_scale,
+            tilt: s.tilt * tilt_scale,
+            ..*s
+        })
+        .collect();
     let samples = &samples[..];
     if samples.len() < 4 {
         return Err(format!("Need at least 4 marks, have {}", samples.len()));
     }
     let z0 = samples[0].z;
     if samples.iter().any(|s| (s.z - z0).abs() > 0.05) {
-        return Err("Use marks that are all on the same floor (all on the stage, or all in the audience)".into());
+        return Err(
+            "Use marks that are all on the same floor (all on the stage, or all in the audience)"
+                .into(),
+        );
     }
 
     // Centre and scale the floor points so the maths is well conditioned.
@@ -277,7 +323,11 @@ fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, 
         samples.iter().map(|s| s.x).sum::<f64>() / n,
         samples.iter().map(|s| s.y).sum::<f64>() / n,
     );
-    let spread = samples.iter().map(|s| ((s.x - cx).powi(2) + (s.y - cy).powi(2)).sqrt()).sum::<f64>() / n;
+    let spread = samples
+        .iter()
+        .map(|s| ((s.x - cx).powi(2) + (s.y - cy).powi(2)).sqrt())
+        .sum::<f64>()
+        / n;
     if spread < 0.1 {
         return Err("The marks are too close together - spread them over the stage".into());
     }
@@ -291,9 +341,39 @@ fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, 
         let p = norm * Vector3::new(s.x, s.y, 1.0);
         let d = direction(s.pan, s.tilt);
         let rows: [[f64; 9]; 3] = [
-            [0.0, 0.0, 0.0, -d.z * p.x, -d.z * p.y, -d.z * p.z, d.y * p.x, d.y * p.y, d.y * p.z],
-            [d.z * p.x, d.z * p.y, d.z * p.z, 0.0, 0.0, 0.0, -d.x * p.x, -d.x * p.y, -d.x * p.z],
-            [-d.y * p.x, -d.y * p.y, -d.y * p.z, d.x * p.x, d.x * p.y, d.x * p.z, 0.0, 0.0, 0.0],
+            [
+                0.0,
+                0.0,
+                0.0,
+                -d.z * p.x,
+                -d.z * p.y,
+                -d.z * p.z,
+                d.y * p.x,
+                d.y * p.y,
+                d.y * p.z,
+            ],
+            [
+                d.z * p.x,
+                d.z * p.y,
+                d.z * p.z,
+                0.0,
+                0.0,
+                0.0,
+                -d.x * p.x,
+                -d.x * p.y,
+                -d.x * p.z,
+            ],
+            [
+                -d.y * p.x,
+                -d.y * p.y,
+                -d.y * p.z,
+                d.x * p.x,
+                d.x * p.y,
+                d.x * p.z,
+                0.0,
+                0.0,
+                0.0,
+            ],
         ];
         for row in rows {
             let r = SMatrix::<f64, 1, 9>::from_row_slice(&row);
@@ -319,7 +399,11 @@ fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, 
         hm = -hm;
     }
 
-    let (h1, h2, h3) = (hm.column(0).into_owned(), hm.column(1).into_owned(), hm.column(2).into_owned());
+    let (h1, h2, h3) = (
+        hm.column(0).into_owned(),
+        hm.column(1).into_owned(),
+        hm.column(2).into_owned(),
+    );
     let scale = 2.0 / (h1.norm() + h2.norm());
     let (r1, r2, t) = (h1 * scale, h2 * scale, h3 * scale);
 
@@ -340,7 +424,13 @@ fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, 
         return Err("Could not make sense of those positions - check each mark was hit".into());
     };
 
-    let mut pose = Pose { rot: to_rows(&rot), pos: [pos.x, pos.y, pos.z + z0], error_deg: 0.0, pan_scale, tilt_scale };
+    let mut pose = Pose {
+        rot: to_rows(&rot),
+        pos: [pos.x, pos.y, pos.z + z0],
+        error_deg: 0.0,
+        pan_scale,
+        tilt_scale,
+    };
     let errs: Vec<f64> = samples
         .iter()
         .map(|s| {
@@ -355,13 +445,19 @@ fn solve_scaled(raw: &[Sample], pan_scale: f64, tilt_scale: f64) -> Result<Fit, 
 }
 
 fn to_rows(m: &Matrix3<f64>) -> [[f64; 3]; 3] {
-    [[m[(0, 0)], m[(0, 1)], m[(0, 2)]], [m[(1, 0)], m[(1, 1)], m[(1, 2)]], [m[(2, 0)], m[(2, 1)], m[(2, 2)]]]
+    [
+        [m[(0, 0)], m[(0, 1)], m[(0, 2)]],
+        [m[(1, 0)], m[(1, 1)], m[(1, 2)]],
+        [m[(2, 0)], m[(2, 1)], m[(2, 2)]],
+    ]
 }
 
 impl Pose {
     fn rot(&self) -> Matrix3<f64> {
         let r = &self.rot;
-        Matrix3::new(r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2])
+        Matrix3::new(
+            r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2],
+        )
     }
 
     /// Unit direction to a stage point, in the light's frame.
@@ -373,7 +469,15 @@ impl Pose {
     /// usually reach a point two ways (and pan wraps); pick the one nearest
     /// `near` so it doesn't swing round the long way. `None` if the point is
     /// outside what the light's pan and tilt can reach.
-    pub fn aim(&self, x: f64, y: f64, z: f64, near: (f64, f64), pan_range: f64, tilt_range: f64) -> Option<(f64, f64)> {
+    pub fn aim(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        near: (f64, f64),
+        pan_range: f64,
+        tilt_range: f64,
+    ) -> Option<(f64, f64)> {
         let d = self.local(Vector3::new(x, y, z));
         // Work in driver degrees: that is what the DMX limits are in.
         let (ps, ts) = (self.pan_scale, self.tilt_scale);
@@ -383,7 +487,10 @@ impl Pose {
         let (half_pan, half_tilt) = (pan_range / 2.0 + 1e-6, tilt_range / 2.0 + 1e-6);
         let mut best = (f64::INFINITY, (0.0, 0.0), false);
         for k in -2..=2 {
-            for (p, t) in [(pan + turn * k as f64, tilt), (pan + flip + turn * k as f64, -tilt)] {
+            for (p, t) in [
+                (pan + turn * k as f64, tilt),
+                (pan + flip + turn * k as f64, -tilt),
+            ] {
                 let outside = (p.abs() - half_pan).max(0.0) + (t.abs() - half_tilt).max(0.0);
                 let cost = outside * 1e6 + (p - near.0).powi(2) + (t - near.1).powi(2);
                 if cost < best.0 {
@@ -396,7 +503,8 @@ impl Pose {
 
     /// Where the beam crosses height `z` at this pan and tilt, if it does.
     pub fn floor_hit(&self, pan: f64, tilt: f64, z: f64) -> Option<(f64, f64)> {
-        let world = self.rot().transpose() * direction(pan * self.pan_scale, tilt * self.tilt_scale);
+        let world =
+            self.rot().transpose() * direction(pan * self.pan_scale, tilt * self.tilt_scale);
         if world.z > -1e-6 {
             return None;
         }
@@ -421,7 +529,11 @@ mod tests {
     impl Rig {
         fn new(mirror: bool) -> Self {
             let world_from_light = Rotation3::from_euler_angles(std::f64::consts::PI, 0.2, 0.6);
-            Rig { rot: world_from_light.inverse().into_inner(), pos: Vector3::new(3.0, -1.0, 5.0), mirror }
+            Rig {
+                rot: world_from_light.inverse().into_inner(),
+                pos: Vector3::new(3.0, -1.0, 5.0),
+                mirror,
+            }
         }
 
         fn pan_tilt(&self, x: f64, y: f64) -> (f64, f64) {
@@ -443,7 +555,14 @@ mod tests {
                 .map(|(i, &(x, y))| {
                     let (pan, tilt) = self.pan_tilt(x, y);
                     let wobble = noise * if i % 2 == 0 { 1.0 } else { -1.0 };
-                    Sample { x, y, z: 0.0, pan: pan + wobble, tilt: tilt - wobble, ceiling: false }
+                    Sample {
+                        x,
+                        y,
+                        z: 0.0,
+                        pan: pan + wobble,
+                        tilt: tilt - wobble,
+                        ceiling: false,
+                    }
                 })
                 .collect()
         }
@@ -465,7 +584,10 @@ mod tests {
             for (x, y) in [(2.0, 2.0), (6.5, 3.7), (4.0, 0.2)] {
                 let (pan, tilt) = pose.aim(x, y, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
                 let (hx, hy) = pose.floor_hit(pan, tilt, 0.0).unwrap();
-                assert!((hx - x).abs() < 0.01 && (hy - y).abs() < 0.01, "mirror {mirror}: {x},{y} -> {hx},{hy}");
+                assert!(
+                    (hx - x).abs() < 0.01 && (hy - y).abs() < 0.01,
+                    "mirror {mirror}: {x},{y} -> {hx},{hy}"
+                );
             }
         }
     }
@@ -473,7 +595,11 @@ mod tests {
     #[test]
     fn a_bit_of_slop_in_the_marks_still_works_and_is_reported() {
         let pose = solve(&Rig::new(false).samples(0.4)).unwrap();
-        assert!(pose.error_deg > 0.05 && pose.error_deg < 2.0, "{}", pose.error_deg);
+        assert!(
+            pose.error_deg > 0.05 && pose.error_deg < 2.0,
+            "{}",
+            pose.error_deg
+        );
         let (pan, tilt) = pose.aim(4.0, 2.5, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
         let (hx, hy) = pose.floor_hit(pan, tilt, 0.0).unwrap();
         assert!((hx - 4.0).abs() < 0.15 && (hy - 2.5).abs() < 0.15);
@@ -484,7 +610,9 @@ mod tests {
         let pose = solve(&Rig::new(false).samples(0.0)).unwrap();
         let (pan, tilt) = pose.aim(4.0, 2.0, 1.5, (0.0, 0.0), 540.0, 270.0).unwrap();
         let d = direction(pan, tilt);
-        let want = (Rig::new(false).rot * (Vector3::new(4.0, 2.0, 1.5) - Vector3::new(3.0, -1.0, 5.0))).normalize();
+        let want = (Rig::new(false).rot
+            * (Vector3::new(4.0, 2.0, 1.5) - Vector3::new(3.0, -1.0, 5.0)))
+        .normalize();
         assert!(d.angle(&want).to_degrees() < 0.05);
     }
 
@@ -492,7 +620,9 @@ mod tests {
     fn prefers_the_nearest_way_round() {
         let pose = solve(&Rig::new(false).samples(0.0)).unwrap();
         let a = pose.aim(4.0, 2.0, 0.0, (200.0, 0.0), 540.0, 270.0).unwrap();
-        let b = pose.aim(4.0, 2.0, 0.0, (-200.0, 0.0), 540.0, 270.0).unwrap();
+        let b = pose
+            .aim(4.0, 2.0, 0.0, (-200.0, 0.0), 540.0, 270.0)
+            .unwrap();
         assert!(a.0 > b.0, "{a:?} {b:?}");
         assert!((a.0 - 200.0).abs() <= 180.0 && (b.0 + 200.0).abs() <= 180.0);
     }
@@ -504,13 +634,27 @@ mod tests {
         let rot = Rotation3::from_euler_angles(0.05, -0.08, 0.7).into_inner();
         let pos = Vector3::new(4.0, 5.0, 0.3);
         let (w, d, h) = (8.0, 10.0, 2.6);
-        let marks = [(0.0, 0.0), (w, 0.0), (w, d), (0.0, d), (w / 2.0, 0.0), (0.0, d / 2.0)];
+        let marks = [
+            (0.0, 0.0),
+            (w, 0.0),
+            (w, d),
+            (0.0, d),
+            (w / 2.0, 0.0),
+            (0.0, d / 2.0),
+        ];
         let sample = |ceiling| {
             marks
                 .iter()
                 .map(|&(x, y)| {
                     let v = (rot * (Vector3::new(x, y, h) - pos)).normalize();
-                    Sample { x, y, z: h, pan: v.y.atan2(v.x).to_degrees(), tilt: v.z.acos().to_degrees(), ceiling }
+                    Sample {
+                        x,
+                        y,
+                        z: h,
+                        pan: v.y.atan2(v.x).to_degrees(),
+                        tilt: v.z.acos().to_degrees(),
+                        ceiling,
+                    }
                 })
                 .collect::<Vec<_>>()
         };
@@ -533,23 +677,57 @@ mod tests {
         // The real marks from a living room: two movers walked with left and
         // right swapped. They stand at the left and in the middle.
         let walk = |m: &[(f64, f64, f64, f64)]| -> Vec<Sample> {
-            m.iter().map(|&(pan, tilt, x, y)| Sample { x, y, z: 0.0, pan, tilt, ceiling: false }).collect()
+            m.iter()
+                .map(|&(pan, tilt, x, y)| Sample {
+                    x,
+                    y,
+                    z: 0.0,
+                    pan,
+                    tilt,
+                    ceiling: false,
+                })
+                .collect()
         };
-        let m1 = walk(&[(60.6, 37.8, 0.2, 0.8), (-11.1, 61.1, 1.8, 0.8), (5.5, 69.8, 1.8, 0.0), (62.0, 55.2, 0.2, 0.0), (14.53, 38.48, 1.0, 0.8), (28.34, 52.88, 1.0, 0.4)]);
-        let m2 = walk(&[(-61.8, -45.6, 0.2, 0.8), (-137.4, -58.7, 1.8, 0.8), (-126.8, -69.1, 1.8, 0.0), (-65.3, -61.2, 0.2, 0.0), (-103.59, -36.08, 1.0, 0.8), (-94.45, -54.8, 1.0, 0.4)]);
+        let m1 = walk(&[
+            (60.6, 37.8, 0.2, 0.8),
+            (-11.1, 61.1, 1.8, 0.8),
+            (5.5, 69.8, 1.8, 0.0),
+            (62.0, 55.2, 0.2, 0.0),
+            (14.53, 38.48, 1.0, 0.8),
+            (28.34, 52.88, 1.0, 0.4),
+        ]);
+        let m2 = walk(&[
+            (-61.8, -45.6, 0.2, 0.8),
+            (-137.4, -58.7, 1.8, 0.8),
+            (-126.8, -69.1, 1.8, 0.0),
+            (-65.3, -61.2, 0.2, 0.0),
+            (-103.59, -36.08, 1.0, 0.8),
+            (-94.45, -54.8, 1.0, 0.4),
+        ]);
         let (pose, marks, fixed) = solve_near(&m2, Some((0.3, 1.0))).unwrap();
         assert_eq!(fixed.as_deref(), Some("left and right"));
         assert!(pose.pos[0] < 1.0, "now on the left half: {:?}", pose.pos);
-        assert!((marks[0].x - 1.8).abs() < 1e-6, "the first mark was really on the right");
+        assert!(
+            (marks[0].x - 1.8).abs() < 1e-6,
+            "the first mark was really on the right"
+        );
         let (pose, _, fixed) = solve_near(&m1, Some((0.7, 1.0))).unwrap();
-        assert!(fixed.is_some() && pose.pos[0] < 1.1, "{fixed:?} {:?}", pose.pos);
+        assert!(
+            fixed.is_some() && pose.pos[0] < 1.1,
+            "{fixed:?} {:?}",
+            pose.pos
+        );
         // Said to be in the middle, where it already nearly is: left alone.
         let (_, _, fixed) = solve_near(&m1, Some((1.0, 1.0))).unwrap();
         assert!(fixed.is_none());
         // Without a hint nothing changes, and the range fit stays believable.
         let (pose, _, fixed) = solve_near(&m1, None).unwrap();
         assert!(fixed.is_none());
-        assert!((0.65..=1.55).contains(&pose.tilt_scale) && pose.pos[0] < 2.0, "{:?}", pose);
+        assert!(
+            (0.65..=1.55).contains(&pose.tilt_scale) && pose.pos[0] < 2.0,
+            "{:?}",
+            pose
+        );
         // A light already where it was said to be is left alone.
         let rig = Rig::new(false);
         let (pose, _, fixed) = solve_near(&rig.samples(0.0), Some((rig.pos.x, rig.pos.y))).unwrap();
@@ -562,13 +740,21 @@ mod tests {
             let rig = Rig::new(mirror);
             let at = [rig.pos.x, rig.pos.y, rig.pos.z];
             // Even a little off, and with rough marks, aims land close.
-            let (pose, _, fixed) = solve_at(&rig.samples(0.5), [at[0] + 0.1, at[1], at[2]]).unwrap();
+            let (pose, _, fixed) =
+                solve_at(&rig.samples(0.5), [at[0] + 0.1, at[1], at[2]]).unwrap();
             assert!(fixed.is_none());
             let (p, t) = pose.aim(4.0, 2.0, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
             let (wp, wt) = rig.pan_tilt(4.0, 2.0);
-            assert!(direction(p, t).angle(&direction(wp, wt)).to_degrees() < 2.5, "mirror {mirror}");
+            assert!(
+                direction(p, t).angle(&direction(wp, wt)).to_degrees() < 2.5,
+                "mirror {mirror}"
+            );
             // Marks walked left-right swapped are spotted and put right.
-            let swapped: Vec<Sample> = rig.samples(0.0).iter().map(|s| Sample { x: 8.0 - s.x, ..*s }).collect();
+            let swapped: Vec<Sample> = rig
+                .samples(0.0)
+                .iter()
+                .map(|s| Sample { x: 8.0 - s.x, ..*s })
+                .collect();
             let (pose, marks, fixed) = solve_at(&swapped, at).unwrap();
             assert_eq!(fixed.as_deref(), Some("left and right"));
             assert!(pose.error_deg < 0.1 && (marks[0].x - 1.0).abs() < 1e-9);
@@ -587,7 +773,14 @@ mod tests {
             .iter()
             .map(|&(x, y)| {
                 let d = (rig.rot * (Vector3::new(x, y, 0.8) - rig.pos)).normalize();
-                Sample { x, y, z: 0.8, pan: d.y.atan2(d.x).to_degrees(), tilt: d.z.acos().to_degrees(), ceiling: false }
+                Sample {
+                    x,
+                    y,
+                    z: 0.8,
+                    pan: d.y.atan2(d.x).to_degrees(),
+                    tilt: d.z.acos().to_degrees(),
+                    ceiling: false,
+                }
             })
             .collect();
         let pose = solve(&samples).unwrap();
@@ -603,23 +796,50 @@ mod tests {
         // DMX value for a real angle reads as a different driver angle.
         let rig = Rig::new(false);
         let (sp, st) = (630.0 / 540.0, 200.0 / 270.0);
-        let marks = [(1.0, 1.0), (7.0, 1.0), (7.0, 4.0), (1.0, 4.0), (4.0, 2.5), (2.5, 3.0)];
+        let marks = [
+            (1.0, 1.0),
+            (7.0, 1.0),
+            (7.0, 4.0),
+            (1.0, 4.0),
+            (4.0, 2.5),
+            (2.5, 3.0),
+        ];
         let samples: Vec<Sample> = marks
             .iter()
             .map(|&(x, y)| {
                 let (pan, tilt) = rig.pan_tilt(x, y);
-                Sample { x, y, z: 0.0, pan: pan / sp, tilt: tilt / st, ceiling: false }
+                Sample {
+                    x,
+                    y,
+                    z: 0.0,
+                    pan: pan / sp,
+                    tilt: tilt / st,
+                    ceiling: false,
+                }
             })
             .collect();
         let pose = solve(&samples).unwrap();
-        assert!((pose.pan_scale - sp).abs() < 0.02 && (pose.tilt_scale - st).abs() < 0.02, "{pose:?}");
+        assert!(
+            (pose.pan_scale - sp).abs() < 0.02 && (pose.tilt_scale - st).abs() < 0.02,
+            "{pose:?}"
+        );
         assert!(pose.error_deg < 0.2, "{}", pose.error_deg);
         assert!((pose.pos[2] - 5.0).abs() < 0.1, "{:?}", pose.pos);
         let (pan, tilt) = pose.aim(5.0, 3.5, 0.0, (0.0, 0.0), 540.0, 270.0).unwrap();
         let (hx, hy) = pose.floor_hit(pan, tilt, 0.0).unwrap();
-        assert!((hx - 5.0).abs() < 0.05 && (hy - 3.5).abs() < 0.05, "{hx},{hy}");
+        assert!(
+            (hx - 5.0).abs() < 0.05 && (hy - 3.5).abs() < 0.05,
+            "{hx},{hy}"
+        );
         // and the same marks with right ranges are left alone
-        let right: Vec<Sample> = samples.iter().map(|s| Sample { pan: s.pan * sp, tilt: s.tilt * st, ..*s }).collect();
+        let right: Vec<Sample> = samples
+            .iter()
+            .map(|s| Sample {
+                pan: s.pan * sp,
+                tilt: s.tilt * st,
+                ..*s
+            })
+            .collect();
         let pose = solve(&right).unwrap();
         assert_eq!((pose.pan_scale, pose.tilt_scale), (1.0, 1.0));
     }
@@ -639,10 +859,16 @@ mod tests {
             .map(|i| {
                 let x = 1.0 + i as f64;
                 let (pan, tilt) = rig.pan_tilt(x, 2.0);
-                Sample { x, y: 2.0, z: 0.0, pan, tilt, ceiling: false }
+                Sample {
+                    x,
+                    y: 2.0,
+                    z: 0.0,
+                    pan,
+                    tilt,
+                    ceiling: false,
+                }
             })
             .collect();
         assert!(solve(&line).is_err());
     }
 }
-

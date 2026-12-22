@@ -85,7 +85,10 @@ impl DmxOutput {
 
     fn try_connect(&mut self) {
         let candidates = match &self.preferred_port {
-            Some(p) => vec![PortInfo { port: p.clone(), name: p.clone() }],
+            Some(p) => vec![PortInfo {
+                port: p.clone(),
+                name: p.clone(),
+            }],
             None => likely_ports(),
         };
         if candidates.is_empty() {
@@ -96,7 +99,10 @@ impl DmxOutput {
             return;
         }
         for c in candidates {
-            match serialport::new(&c.port, 57_600).timeout(Duration::from_millis(200)).open() {
+            match serialport::new(&c.port, 57_600)
+                .timeout(Duration::from_millis(200))
+                .open()
+            {
                 Ok(port) => {
                     tracing::info!(port = %c.port, name = %c.name, "DMX interface connected");
                     self.status = OutputStatus {
@@ -132,7 +138,11 @@ pub struct PortInfo {
 
 /// Every serial port, for the settings screen.
 pub fn all_ports() -> Vec<PortInfo> {
-    serialport::available_ports().unwrap_or_default().iter().map(describe).collect()
+    serialport::available_ports()
+        .unwrap_or_default()
+        .iter()
+        .map(describe)
+        .collect()
 }
 
 /// Ports that look like DMX interfaces: FTDI chips (Enttec and DMXking use
@@ -151,7 +161,11 @@ fn likely_ports() -> Vec<PortInfo> {
                     usb.manufacturer.as_deref().unwrap_or("")
                 )
                 .to_lowercase();
-                usb.vid == 0x0403 || usb.vid == 0x1fc9 && text.contains("dmxking") || text.contains("ftdi") || text.contains("dmx") || text.contains("enttec")
+                usb.vid == 0x0403
+                    || usb.vid == 0x1fc9 && text.contains("dmxking")
+                    || text.contains("ftdi")
+                    || text.contains("dmx")
+                    || text.contains("enttec")
             }
             _ => false,
         })
@@ -168,7 +182,10 @@ fn describe(info: &serialport::SerialPortInfo) -> PortInfo {
             .unwrap_or_else(|| info.port_name.clone()),
         _ => info.port_name.clone(),
     };
-    PortInfo { port: info.port_name.clone(), name }
+    PortInfo {
+        port: info.port_name.clone(),
+        name,
+    }
 }
 
 /// Build an Enttec Pro "send DMX" packet for the universe into `out`.

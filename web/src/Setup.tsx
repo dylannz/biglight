@@ -41,44 +41,51 @@ import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
 import { canPoint, PhonePointingSetup, PointButton } from './phone'
 import { SteerScreen } from './steer'
+import { Icon } from './icons'
 
-type Tab = 'venue' | 'lights' | 'room' | 'looks' | 'setlists' | 'box'
+type Tab = 'lights' | 'room' | 'looks' | 'setlists' | 'settings'
+type SettingsPage = 'connection' | 'phone' | 'venue' | 'home' | null
+
+const TABS: [Tab, string, string][] = [
+  ['lights', 'Lights', 'lights'],
+  ['room', 'Room', 'room'],
+  ['looks', 'Looks', 'looks'],
+  ['setlists', 'Set lists', 'setlists'],
+  ['settings', 'Settings', 'settings'],
+]
 
 export function Setup({ close }: { close: () => void }) {
   const [tab, setTab] = useState<Tab>('lights')
+  const [page, setPage] = useState<SettingsPage>(null)
   const { state } = useLights()
+  const go = (t: Tab, p: SettingsPage = null) => {
+    setTab(t)
+    setPage(p)
+    window.scrollTo(0, 0)
+  }
   return (
     <div className="setup">
       <header className="top">
         <button className="ghost" onClick={close}>
           ‹ Back to lights
         </button>
-        <button className="venue-chip" onClick={() => setTab('venue')}>
-          📍 {state?.show.venue ?? ''}
+        <button className="venue-chip" onClick={() => go('settings', 'venue')}>
+          <Icon name="venue" size={16} /> {state?.show.venue ?? ''}
         </button>
       </header>
-      <nav className="tabs">
-        {(
-          [
-            ['venue', 'Venue'],
-            ['lights', 'Lights'],
-            ['room', 'Room'],
-            ['looks', 'Looks'],
-            ['setlists', 'Set lists'],
-            ['box', 'Box'],
-          ] as [Tab, string][]
-        ).map(([id, name]) => (
-          <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
-            {name}
+      <nav className="tabs icon-tabs">
+        {TABS.map(([id, name, icon]) => (
+          <button key={id} className={tab === id ? 'on' : ''} onClick={() => go(id)}>
+            <Icon name={icon} />
+            <span>{name}</span>
           </button>
         ))}
       </nav>
-      {tab === 'venue' && <VenueTab />}
       {tab === 'lights' && <LightsTab />}
       {tab === 'room' && <RoomTab />}
       {tab === 'looks' && <LooksTab />}
       {tab === 'setlists' && <SetListsTab />}
-      {tab === 'box' && <BoxTab />}
+      {tab === 'settings' && <SettingsTab page={page} setPage={setPage} />}
     </div>
   )
 }
@@ -1337,9 +1344,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
         <span className="light-swatch" style={{ background: color }} />
         <div className="light-id">
           <b>{d?.name ?? 'Unknown type'}</b>
-          <span>
-            DMX channels {channelSpan(f, state.drivers)}
-          </span>
+          <span>DMX channels {channelSpan(f, state.drivers)}</span>
         </div>
         <FlashButton id={f.id} />
       </div>
@@ -3043,61 +3048,162 @@ function LayerEditor({
   )
 }
 
-/* ------------------------------------------------------------- light box */
+/* -------------------------------------------------------------- settings */
 
-function BoxTab() {
+/** Ports that look like a DMX interface, rather than every serial port. */
+const likelyDmx = (p: { port: string; name: string }) =>
+  /dmx|enttec|ftdi|ultra/i.test(p.name) || /ttyACM|ttyUSB|usbserial|usbmodem/i.test(p.port)
+
+function SettingsTab({ page, setPage }: { page: SettingsPage; setPage: (p: SettingsPage) => void }) {
+  const { state, frame, save } = useLights()
+  const [fade, setFade] = useState<number | null>(null)
+  if (!state) return null
+  const output = frame?.output ?? state.output
+  const fadeSecs = fade ?? state.show.settings.fade_ms / 1000
+  const pointing = canPoint()
+  const back = (
+    <button className="ghost back-link" onClick={() => setPage(null)}>
+      <Icon name="back" size={18} /> Settings
+    </button>
+  )
+  if (page === 'connection')
+    return (
+      <section className="page">
+        {back}
+        <ConnectionPage />
+      </section>
+    )
+  if (page === 'phone')
+    return (
+      <section className="page">
+        {back}
+        <PhonePointingSetup />
+      </section>
+    )
+  if (page === 'venue')
+    return (
+      <>
+        <section className="page">{back}</section>
+        <VenueTab />
+      </>
+    )
+  if (page === 'home')
+    return (
+      <section className="page">
+        {back}
+        <h3>Put it on your home screen</h3>
+        <ol className="howto">
+          <li>
+            Open <b>{location.host}</b> in Safari.
+          </li>
+          <li>
+            Tap the <b>Share</b> button (the square with an arrow), then <b>Add to Home Screen</b>.
+          </li>
+          <li>It then opens like an app, full screen.</li>
+        </ol>
+        <p className="hint">
+          If you've set up phone pointing, do this from the <b>https</b> address, so the icon opens the secure one.
+        </p>
+      </section>
+    )
+
+  const row = (icon: string, title: string, sub: string, state: string, go: SettingsPage) => (
+    <button className="task" onClick={() => setPage(go)}>
+      <span className={`task-icon ${state}`}>
+        <Icon name={icon} />
+      </span>
+      <span className="task-text">
+        <b>{title}</b>
+        <span>{sub}</span>
+      </span>
+      <span className="task-go">›</span>
+    </button>
+  )
+  return (
+    <section className="page">
+      <div className="tasks">
+        {row(
+          'plug',
+          'Connection to the lights',
+          output.connected ? `Connected - ${output.name}` : (output.problem ?? 'Not connected'),
+          output.connected ? 'ok' : 'warn',
+          'connection',
+        )}
+        {row(
+          'phone',
+          'Point with the phone',
+          pointing ? 'Ready on this phone' : 'Steer lights by pointing your phone - set up once per phone',
+          pointing ? 'ok' : '',
+          'phone',
+        )}
+        {row('venue', 'Venue', `${state.show.venue} - switch, rename or start a new one`, '', 'venue')}
+        {row('home', 'Add to home screen', 'Open it like an app', '', 'home')}
+      </div>
+      <div className="setting-card">
+        <div className="setting-card-head">
+          <span className="task-icon">
+            <Icon name="fade" />
+          </span>
+          <span className="task-text">
+            <b>Fade time</b>
+            <span>How long the lights take to change to a new look</span>
+          </span>
+        </div>
+        <Slider
+          label="Fade"
+          value={fadeSecs / 5}
+          format={(v) => `${(v * 5).toFixed(1)} s`}
+          onChange={(v) => setFade(Math.round(v * 50) / 10)}
+          onDone={(v) => save((s) => void (s.settings.fade_ms = Math.round(v * 50) * 100)).then(() => setFade(null))}
+        />
+      </div>
+      <p className="hint">Every change is saved with its history on the light box, so nothing is lost.</p>
+    </section>
+  )
+}
+
+function ConnectionPage() {
   const { state, frame, save } = useLights()
   const [ports, setPorts] = useState<{ port: string; name: string }[]>([])
-  const [fade, setFade] = useState<number | null>(null)
+  const [all, setAll] = useState(false)
   useEffect(() => {
     api.ports().then(setPorts, () => setPorts([]))
   }, [])
   if (!state) return null
   const output = frame?.output ?? state.output
   const chosen = state.show.settings.dmx_port
-  const fadeSecs = fade ?? state.show.settings.fade_ms / 1000
-
+  const likely = ports.filter(likelyDmx)
+  const shown = all ? ports : likely.length ? likely : []
   return (
-    <section className="page">
-      <h3>DMX interface</h3>
+    <>
+      <h3>Connection to the lights</h3>
       <p className={output.connected ? 'ok' : 'warn'}>
-        {output.connected ? `Connected: ${output.name} (${output.port})` : (output.problem ?? 'Not connected')}
+        {output.connected
+          ? `✓ Connected to ${output.name}`
+          : `✗ ${output.problem ?? 'Not connected'} - check the USB DMX box is plugged into the light box.`}
       </p>
       <button
         className={`choice ${!chosen ? 'on' : ''}`}
         onClick={() => save((s) => void (s.settings.dmx_port = null))}
       >
         <b>Find it automatically</b>
-        <span>Recommended. Works with Enttec DMX USB Pro and DMXking ultraDMX.</span>
+        <span>Recommended. Works with the DMXking ultraDMX and Enttec DMX USB Pro.</span>
       </button>
-      {ports.map((p) => (
+      {shown.map((p) => (
         <button
           key={p.port}
           className={`choice ${chosen === p.port ? 'on' : ''}`}
           onClick={() => save((s) => void (s.settings.dmx_port = p.port))}
         >
-          <b>{p.name}</b>
+          <b>Use {p.name}</b>
           <span>{p.port}</span>
         </button>
       ))}
-
-      <h3>Fade time</h3>
-      <p className="hint">How long the lights take to change when you tap a look.</p>
-      <Slider
-        label="Fade"
-        value={fadeSecs / 5}
-        format={(v) => `${(v * 5).toFixed(1)} s`}
-        onChange={(v) => setFade(Math.round(v * 50) / 10)}
-        onDone={(v) => save((s) => void (s.settings.fade_ms = Math.round(v * 50) * 100)).then(() => setFade(null))}
-      />
-
-      <PhonePointingSetup />
-      <h3>On your phone or iPad</h3>
-      <p className="hint">
-        Open <b>{location.host}</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens like
-        an app.
-      </p>
-      <p className="hint">Every change to the setup is saved with its history on the light box, so nothing is lost.</p>
-    </section>
+      {ports.length > likely.length && (
+        <button className="ghost wide" onClick={() => setAll(!all)}>
+          {all ? 'Show only DMX-looking ports' : `Show every port on the box (${ports.length})`}
+        </button>
+      )}
+    </>
   )
 }

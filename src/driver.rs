@@ -90,7 +90,15 @@ pub struct ChannelDef {
 
 impl ChannelDef {
     pub fn new(cap: Cap) -> Self {
-        Self { cap, value: None, label: None, open: None, closed: None, slots: vec![], head: None }
+        Self {
+            cap,
+            value: None,
+            label: None,
+            open: None,
+            closed: None,
+            slots: vec![],
+            head: None,
+        }
     }
 }
 
@@ -163,7 +171,9 @@ pub struct Caps {
 pub enum Match {
     Exact,
     /// The nearest it has, e.g. a colour wheel slot.
-    Close { name: String },
+    Close {
+        name: String,
+    },
     No,
 }
 
@@ -180,7 +190,11 @@ pub trait Driver: Send + Sync {
 impl DriverDef {
     /// How many separately controlled heads: 0 for an ordinary light.
     pub fn heads(&self) -> u8 {
-        self.channels.iter().filter_map(|c| c.head).max().unwrap_or(0)
+        self.channels
+            .iter()
+            .filter_map(|c| c.head)
+            .max()
+            .unwrap_or(0)
     }
 
     /// The driver for one head: its own channels, the shared ones it needs,
@@ -192,16 +206,32 @@ impl DriverDef {
             .channels
             .iter()
             .map(|c| match c.head {
-                Some(x) if x == h => ChannelDef { head: None, ..c.clone() },
+                Some(x) if x == h => ChannelDef {
+                    head: None,
+                    ..c.clone()
+                },
                 Some(_) => ChannelDef::new(Cap::Skip),
                 None => match c.cap {
-                    Cap::Dimmer => ChannelDef { cap: Cap::Fixed, value: Some(255), ..c.clone() },
-                    Cap::Shutter => ChannelDef { cap: Cap::Fixed, value: Some(c.open.unwrap_or(255)), ..c.clone() },
+                    Cap::Dimmer => ChannelDef {
+                        cap: Cap::Fixed,
+                        value: Some(255),
+                        ..c.clone()
+                    },
+                    Cap::Shutter => ChannelDef {
+                        cap: Cap::Fixed,
+                        value: Some(c.open.unwrap_or(255)),
+                        ..c.clone()
+                    },
                     _ => c.clone(),
                 },
             })
             .collect();
-        DriverDef { id: head_driver_id(&self.id, h), name: format!("{} · head {h}", self.name), channels, ..self.clone() }
+        DriverDef {
+            id: head_driver_id(&self.id, h),
+            name: format!("{} · head {h}", self.name),
+            channels,
+            ..self.clone()
+        }
     }
 }
 
@@ -255,7 +285,11 @@ impl ChannelDriver {
         self.wheel()?
             .slots
             .iter()
-            .filter_map(|s| s.color.as_deref().map(|c| (s, Rgb::parse(c).distance(color))))
+            .filter_map(|s| {
+                s.color
+                    .as_deref()
+                    .map(|c| (s, Rgb::parse(c).distance(color)))
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -276,7 +310,9 @@ impl Driver for ChannelDriver {
             ColorKind::Mix => Match::Exact,
             ColorKind::Wheel => match self.nearest_slot(color) {
                 Some((_, d)) if d < 0.05 => Match::Exact,
-                Some((slot, d)) if d < CLOSE_ENOUGH => Match::Close { name: slot.name.clone() },
+                Some((slot, d)) if d < CLOSE_ENOUGH => Match::Close {
+                    name: slot.name.clone(),
+                },
                 _ => Match::No,
             },
             ColorKind::Single => {
@@ -289,7 +325,9 @@ impl Driver for ChannelDriver {
                 if d < 0.05 {
                     Match::Exact
                 } else if d < CLOSE_ENOUGH {
-                    Match::Close { name: "white".into() }
+                    Match::Close {
+                        name: "white".into(),
+                    }
                 } else {
                     Match::No
                 }
@@ -308,7 +346,11 @@ impl Driver for ChannelDriver {
         // out. Screen values to light, as a screen does (gamma 2.2).
         let hue = color.hue();
         let light = |v: f32| v.clamp(0.0, 1.0).powf(2.2);
-        let (mut r, mut g, mut b) = (light(hue.r) * cal.red, light(hue.g) * cal.green, light(hue.b) * cal.blue);
+        let (mut r, mut g, mut b) = (
+            light(hue.r) * cal.red,
+            light(hue.g) * cal.green,
+            light(hue.b) * cal.blue,
+        );
         let mut w = 0.0;
         let mut a = 0.0;
         match self.caps.color {
@@ -341,7 +383,8 @@ impl Driver for ChannelDriver {
         let k = if has_dimmer { 1.0 } else { curve(level) };
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         let (pan, tilt) = state.aim.unwrap_or((0.0, 0.0));
-        let to16 = |deg: f32, range: f32| ((deg / range + 0.5).clamp(0.0, 1.0) * 65535.0).round() as u16;
+        let to16 =
+            |deg: f32, range: f32| ((deg / range + 0.5).clamp(0.0, 1.0) * 65535.0).round() as u16;
         let pan16 = to16(pan, self.caps.pan_range);
         let tilt16 = to16(tilt, self.caps.tilt_range);
         let wheel_value = self.nearest_slot(color).map(|(s, _)| s.value);
@@ -390,8 +433,8 @@ pub fn builtin_defs() -> Vec<DriverDef> {
     BUILTIN_DRIVERS
         .iter()
         .map(|(file, text)| {
-            let mut def: DriverDef =
-                serde_json::from_str(text).unwrap_or_else(|e| panic!("drivers/{file} is not a valid driver: {e}"));
+            let mut def: DriverDef = serde_json::from_str(text)
+                .unwrap_or_else(|e| panic!("drivers/{file} is not a valid driver: {e}"));
             def.builtin = true;
             def
         })
@@ -422,10 +465,17 @@ impl Registry {
         // engine can treat the heads as separate lights.
         let heads: Vec<Arc<dyn Driver>> = list
             .iter()
-            .flat_map(|d| (1..=d.def().heads()).map(|h| Arc::new(ChannelDriver::new(d.def().head(h))) as Arc<dyn Driver>))
+            .flat_map(|d| {
+                (1..=d.def().heads())
+                    .map(|h| Arc::new(ChannelDriver::new(d.def().head(h))) as Arc<dyn Driver>)
+            })
             .collect();
         list.extend(heads);
-        let by_id = list.iter().enumerate().map(|(i, d)| (d.def().id.clone(), i)).collect();
+        let by_id = list
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.def().id.clone(), i))
+            .collect();
         Self { list, by_id, shown }
     }
 
@@ -457,7 +507,10 @@ mod tests {
     use super::*;
 
     fn driver(id: &str) -> Arc<dyn Driver> {
-        Registry::new(&[]).get(id).cloned().unwrap_or_else(|| panic!("no driver {id}"))
+        Registry::new(&[])
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no driver {id}"))
     }
 
     fn render(id: &str, state: LightState) -> Vec<u8> {
@@ -468,7 +521,10 @@ mod tests {
     }
 
     fn lit(hex: &str) -> LightState {
-        LightState { color: Rgb::parse(hex), ..LightState::default() }
+        LightState {
+            color: Rgb::parse(hex),
+            ..LightState::default()
+        }
     }
 
     #[test]
@@ -483,18 +539,33 @@ mod tests {
 
     #[test]
     fn red_on_a_seven_channel_par() {
-        assert_eq!(render("par-7", lit("#ff0000")), vec![255, 255, 0, 0, 0, 0, 0]);
-        assert_eq!(render("chauvet-slimpar-56-7", lit("#ff0000")), vec![255, 0, 0, 0, 0, 0, 255]);
+        assert_eq!(
+            render("par-7", lit("#ff0000")),
+            vec![255, 255, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            render("chauvet-slimpar-56-7", lit("#ff0000")),
+            vec![255, 0, 0, 0, 0, 0, 255]
+        );
         // A screen blue with a touch of red and green is blue on an LED.
         let blue = render("chauvet-slimpar-56-7", lit("#1b3dff"));
         assert!(blue[0] <= 2 && blue[1] <= 15 && blue[2] == 255, "{blue:?}");
-        assert_eq!(render("chauvet-4bar-lt-quadbt-6", lit("#0000ff")), vec![0, 0, 255, 0, 255, 0]);
+        assert_eq!(
+            render("chauvet-4bar-lt-quadbt-6", lit("#0000ff")),
+            vec![0, 0, 255, 0, 255, 0]
+        );
         let revo = render("beamz-revo-9-burst-14", lit("#ff0000"));
         assert_eq!(&revo[..4], &[0, 0, 0, 255]);
         assert_eq!(revo[13], 70, "red picked on the colour channel");
-        assert_eq!(render("beamz-revo-9-burst-14", lit("#000000"))[3..12], [0; 9]);
+        assert_eq!(
+            render("beamz-revo-9-burst-14", lit("#000000"))[3..12],
+            [0; 9]
+        );
         let orange = render("chauvet-4bar-lt-quadbt-4", lit("#ff8000"));
-        assert!(orange[3] > 0 && orange[2] == 0, "amber helps make orange: {orange:?}");
+        assert!(
+            orange[3] > 0 && orange[2] == 0,
+            "amber helps make orange: {orange:?}"
+        );
     }
 
     #[test]
@@ -517,7 +588,10 @@ mod tests {
         assert_eq!(d.caps().color, ColorKind::Wheel);
         assert!(d.caps().moves);
         assert_eq!(d.color_match(Rgb::parse("#ff0000")), Match::Exact);
-        assert_eq!(d.color_match(Rgb::parse("#ff1010")), Match::Close { name: "Red".into() });
+        assert_eq!(
+            d.color_match(Rgb::parse("#ff1010")),
+            Match::Close { name: "Red".into() }
+        );
         let out = render("generic-spot-11", lit("#ff0000"));
         assert_eq!(out[4], 10, "red slot");
         assert_eq!(out[6], 255, "shutter open");
@@ -526,9 +600,21 @@ mod tests {
 
     #[test]
     fn pan_and_tilt_are_sixteen_bit_from_degrees() {
-        let out = render("generic-spot-11", LightState { aim: Some((0.0, 0.0)), ..lit("#ffffff") });
+        let out = render(
+            "generic-spot-11",
+            LightState {
+                aim: Some((0.0, 0.0)),
+                ..lit("#ffffff")
+            },
+        );
         assert_eq!((out[0], out[2]), (128, 128), "centre of the range");
-        let out = render("generic-spot-11", LightState { aim: Some((270.0, -135.0)), ..lit("#ffffff") });
+        let out = render(
+            "generic-spot-11",
+            LightState {
+                aim: Some((270.0, -135.0)),
+                ..lit("#ffffff")
+            },
+        );
         assert_eq!((out[0], out[1], out[2], out[3]), (255, 255, 0, 0));
     }
 
@@ -536,7 +622,10 @@ mod tests {
     fn calibration_trims_a_channel() {
         let d = driver("rgb-3");
         let mut out = vec![0; 3];
-        let cal = Calibration { blue: 0.5, ..Calibration::default() };
+        let cal = Calibration {
+            blue: 0.5,
+            ..Calibration::default()
+        };
         d.render(&lit("#ffffff"), &cal, &mut out);
         assert_eq!(out, vec![255, 255, 128]);
     }

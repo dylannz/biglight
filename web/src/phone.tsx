@@ -142,7 +142,7 @@ export function PointButton({
   )
 }
 
-/** How to turn on https and install the box's certificate, for the Box tab. */
+/** How to turn on https and install the box's certificate, for Settings. */
 export function PhonePointingSetup() {
   const [info, setInfo] = useState<{ port: number | null; names: string[] } | null>(null)
   useEffect(() => {

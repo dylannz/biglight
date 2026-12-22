@@ -30,8 +30,14 @@ async fn cert() -> Response {
     match crate::tls::CA.get() {
         Some(der) => (
             [
-                (axum::http::header::CONTENT_TYPE, "application/x-x509-ca-cert"),
-                (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"biglight.crt\""),
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "application/x-x509-ca-cert",
+                ),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"biglight.crt\"",
+                ),
             ],
             der.clone(),
         )
@@ -117,8 +123,16 @@ async fn put_show(State(app): State<AppState>, Json(mut incoming): Json<Show>) -
         if incoming.venue.trim().is_empty() {
             return problem(StatusCode::BAD_REQUEST, "The venue needs a name");
         }
-        if app.store.list_venues(&show.venue).iter().any(|v| same_venue(&v.name, &incoming.venue)) {
-            return problem(StatusCode::CONFLICT, format!("There is already a venue called {}", incoming.venue));
+        if app
+            .store
+            .list_venues(&show.venue)
+            .iter()
+            .any(|v| same_venue(&v.name, &incoming.venue))
+        {
+            return problem(
+                StatusCode::CONFLICT,
+                format!("There is already a venue called {}", incoming.venue),
+            );
         }
         app.store.forget_venue(&show.venue); // renamed: no stale copy under the old name
     }
@@ -190,7 +204,12 @@ async fn try_look(State(app): State<AppState>, Json(body): Json<TryBody>) -> Sta
     let now = app.now();
     let mut live = app.live.lock();
     live.blackout = false;
-    live.go(body.look, None, now, Duration::from_millis(body.fade_ms as u64));
+    live.go(
+        body.look,
+        None,
+        now,
+        Duration::from_millis(body.fade_ms as u64),
+    );
     StatusCode::NO_CONTENT
 }
 
@@ -324,7 +343,13 @@ async fn cue(State(app): State<AppState>, Json(body): Json<CueBody>) -> Response
         if list.cues.is_empty() {
             return problem(StatusCode::BAD_REQUEST, "That set list is empty");
         }
-        let now = app.live.lock().cue.clone().filter(|(l, _)| *l == body.list).map(|(_, i)| i as i64);
+        let now = app
+            .live
+            .lock()
+            .cue
+            .clone()
+            .filter(|(l, _)| *l == body.list)
+            .map(|(_, i)| i as i64);
         let index = match body.index {
             Some(i) => i as i64,
             None => now.map(|i| i + body.step.unwrap_or(1)).unwrap_or(0),
@@ -387,7 +412,10 @@ struct RawBody {
 /// Send `{}` to stop.
 async fn raw(State(app): State<AppState>, Json(body): Json<RawBody>) -> StatusCode {
     match body.start {
-        Some(start) if (1..=512).contains(&start) => app.set_raw(Some(RawBlock { start, values: body.values })),
+        Some(start) if (1..=512).contains(&start) => app.set_raw(Some(RawBlock {
+            start,
+            values: body.values,
+        })),
         _ => app.set_raw(None),
     }
     StatusCode::NO_CONTENT
@@ -418,7 +446,12 @@ async fn plan(State(app): State<AppState>, Json(look): Json<Look>) -> Json<Value
         (show.fixtures.clone(), show.room.clone())
     };
     let registry = app.registry.lock().clone();
-    Json(engine::explain(&look, &engine::expand(&fixtures, &registry), &registry, &room))
+    Json(engine::explain(
+        &look,
+        &engine::expand(&fixtures, &registry),
+        &registry,
+        &room,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -440,7 +473,14 @@ async fn manual(State(app): State<AppState>, Json(body): Json<ManualBody>) -> St
                 (Some(p), Some(t)) => Some((p, t)),
                 _ => None,
             };
-            live.manual.insert(body.id, LightState { color: Rgb::parse(&color), aim, zoom: body.zoom });
+            live.manual.insert(
+                body.id,
+                LightState {
+                    color: Rgb::parse(&color),
+                    aim,
+                    zoom: body.zoom,
+                },
+            );
         }
         None => {
             live.manual.remove(&body.id);
@@ -466,7 +506,10 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
         let Some(f) = show.fixtures.iter().find(|f| f.id == body.id).cloned() else {
             return problem(StatusCode::NOT_FOUND, "That light has been removed");
         };
-        (f, body.z.unwrap_or_else(|| show.room.floor_at(body.x, body.y)))
+        (
+            f,
+            body.z.unwrap_or_else(|| show.room.floor_at(body.x, body.y)),
+        )
     };
     let registry = app.registry.lock().clone();
     let (Some(pose), Some(driver)) = (fixture.pose(), registry.get(&fixture.driver)) else {
@@ -474,7 +517,11 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
     };
     let caps = driver.caps();
     let mut live = app.live.lock();
-    let near = live.manual.get(&body.id).and_then(|m| m.aim).unwrap_or((0.0, 0.0));
+    let near = live
+        .manual
+        .get(&body.id)
+        .and_then(|m| m.aim)
+        .unwrap_or((0.0, 0.0));
     let Some((pan, tilt)) = pose.aim(
         body.x as f64,
         body.y as f64,
@@ -486,7 +533,14 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
         return problem(StatusCode::BAD_REQUEST, "This light can't point that far");
     };
     let aim = Some((pan as f32, tilt as f32));
-    live.manual.insert(body.id, LightState { color: Rgb::WHITE, aim, zoom: Some(0.0) });
+    live.manual.insert(
+        body.id,
+        LightState {
+            color: Rgb::WHITE,
+            aim,
+            zoom: Some(0.0),
+        },
+    );
     Json(json!({ "pan": pan, "tilt": tilt })).into_response()
 }
 
@@ -531,8 +585,20 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
     }
     let (near, at) = {
         let show = app.show.lock();
-        let kept = show.fixtures.iter().find(|f| f.id == body.id).and_then(|f| f.aim.clone()).unwrap_or_default();
-        (body.near.or(kept.near), if body.unmeasured { None } else { body.at.or(kept.at) })
+        let kept = show
+            .fixtures
+            .iter()
+            .find(|f| f.id == body.id)
+            .and_then(|f| f.aim.clone())
+            .unwrap_or_default();
+        (
+            body.near.or(kept.near),
+            if body.unmeasured {
+                None
+            } else {
+                body.at.or(kept.at)
+            },
+        )
     };
     let near = at.map(|[x, y, _]| [x, y]).or(near);
     let (pose, samples, fixed) = if body.samples.is_empty() {
@@ -551,7 +617,13 @@ async fn save_aim(State(app): State<AppState>, Json(body): Json<AimBody>) -> Res
     let Some(fixture) = show.fixtures.iter_mut().find(|f| f.id == body.id) else {
         return problem(StatusCode::NOT_FOUND, "That light has been removed");
     };
-    fixture.aim = Some(AimCalibration { samples, pose, draft: vec![], near, at });
+    fixture.aim = Some(AimCalibration {
+        samples,
+        pose,
+        draft: vec![],
+        near,
+        at,
+    });
     let message = format!("Calibrate aim of {}", fixture.name);
     app.changed(&mut show, message);
     Json(json!({ "rev": show.rev, "pose": pose, "fixed": fixed })).into_response()
@@ -585,7 +657,9 @@ async fn set_where(State(app): State<AppState>, Json(body): Json<WhereBody>) -> 
     if kept.samples.len() >= 2 {
         let r = match body.at {
             Some(at) => aim::solve_at(&kept.samples, at),
-            None if kept.samples.len() >= 4 => aim::solve_near(&kept.samples, kept.near.map(|[x, y]| (x, y))),
+            None if kept.samples.len() >= 4 => {
+                aim::solve_near(&kept.samples, kept.near.map(|[x, y]| (x, y)))
+            }
             None => Err("Not enough spots to work out where it is - redo its aim setup".into()),
         };
         match r {
@@ -660,7 +734,10 @@ fn switch_to(app: &App, show: &mut Show, mut next: Show, message: String) -> Res
         return problem(StatusCode::BAD_REQUEST, e);
     }
     if let Err(e) = app.store.save_venue(show) {
-        return problem(StatusCode::INTERNAL_SERVER_ERROR, format!("Could not put {} away: {e}", show.venue));
+        return problem(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Could not put {} away: {e}", show.venue),
+        );
     }
     next.rev = show.rev;
     *show = next;
@@ -682,7 +759,10 @@ async fn open_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) ->
         return Json(json!({ "show": *show, "drivers": drivers })).into_response();
     }
     let Some(next) = app.store.load_venue(&body.name) else {
-        return problem(StatusCode::NOT_FOUND, format!("No venue called {}", body.name));
+        return problem(
+            StatusCode::NOT_FOUND,
+            format!("No venue called {}", body.name),
+        );
     };
     let message = format!("Switch to {}", next.venue);
     switch_to(&app, &mut show, next, message)
@@ -694,11 +774,23 @@ async fn new_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) -> 
     if name.is_empty() {
         return problem(StatusCode::BAD_REQUEST, "The venue needs a name");
     }
-    if same_venue(&show.venue, name) || app.store.list_venues(&show.venue).iter().any(|v| same_venue(&v.name, name)) {
-        return problem(StatusCode::CONFLICT, format!("There is already a venue called {name}"));
+    if same_venue(&show.venue, name)
+        || app
+            .store
+            .list_venues(&show.venue)
+            .iter()
+            .any(|v| same_venue(&v.name, name))
+    {
+        return problem(
+            StatusCode::CONFLICT,
+            format!("There is already a venue called {name}"),
+        );
     }
     let next = if body.copy {
-        Show { venue: name.to_string(), ..show.clone() }
+        Show {
+            venue: name.to_string(),
+            ..show.clone()
+        }
     } else {
         show.for_new_venue(name)
     };
@@ -708,7 +800,10 @@ async fn new_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) -> 
 async fn forget_venue(State(app): State<AppState>, Json(body): Json<VenueBody>) -> Response {
     let mut show = app.show.lock();
     if same_venue(&show.venue, &body.name) {
-        return problem(StatusCode::BAD_REQUEST, "That's the venue in use - switch to another first");
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "That's the venue in use - switch to another first",
+        );
     }
     app.store.forget_venue(&body.name);
     app.changed(&mut show, format!("Forget venue {}", body.name));
@@ -737,7 +832,10 @@ async fn guess_aim(State(app): State<AppState>, Json(body): Json<GuessBody>) -> 
         let Some(f) = show.fixtures.iter().find(|f| f.id == body.id) else {
             return problem(StatusCode::NOT_FOUND, "That light has been removed");
         };
-        (f.driver.clone(), body.z.unwrap_or_else(|| show.room.floor_at(body.x, body.y)))
+        (
+            f.driver.clone(),
+            body.z.unwrap_or_else(|| show.room.floor_at(body.x, body.y)),
+        )
     };
     let Some(driver) = app.registry.lock().get(&driver).cloned() else {
         return problem(StatusCode::BAD_REQUEST, "Unknown light type");
@@ -752,7 +850,14 @@ async fn guess_aim(State(app): State<AppState>, Json(body): Json<GuessBody>) -> 
     };
     let near = body.samples.last().map_or((0.0, 0.0), |s| (s.pan, s.tilt));
     let caps = driver.caps();
-    match pose.aim(body.x as f64, body.y as f64, z as f64, near, caps.pan_range as f64, caps.tilt_range as f64) {
+    match pose.aim(
+        body.x as f64,
+        body.y as f64,
+        z as f64,
+        near,
+        caps.pan_range as f64,
+        caps.tilt_range as f64,
+    ) {
         Some((pan, tilt)) => Json(json!({ "pan": pan, "tilt": tilt })).into_response(),
         None => problem(StatusCode::BAD_REQUEST, "Out of reach"),
     }

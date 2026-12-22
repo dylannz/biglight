@@ -9,8 +9,16 @@ pub struct Rgb {
 }
 
 impl Rgb {
-    pub const WHITE: Rgb = Rgb { r: 1.0, g: 1.0, b: 1.0 };
-    pub const BLACK: Rgb = Rgb { r: 0.0, g: 0.0, b: 0.0 };
+    pub const WHITE: Rgb = Rgb {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+    };
+    pub const BLACK: Rgb = Rgb {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+    };
 
     pub fn parse(hex: &str) -> Rgb {
         let h = hex.trim_start_matches('#');
@@ -18,7 +26,11 @@ impl Rgb {
             return Rgb::WHITE;
         }
         let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(255) as f32 / 255.0;
-        Rgb { r: byte(0), g: byte(2), b: byte(4) }
+        Rgb {
+            r: byte(0),
+            g: byte(2),
+            b: byte(4),
+        }
     }
 
     pub fn hex(self) -> String {
@@ -27,7 +39,11 @@ impl Rgb {
     }
 
     pub fn scale(self, k: f32) -> Rgb {
-        Rgb { r: self.r * k, g: self.g * k, b: self.b * k }
+        Rgb {
+            r: self.r * k,
+            g: self.g * k,
+            b: self.b * k,
+        }
     }
 
     pub fn lerp(self, other: Rgb, t: f32) -> Rgb {
@@ -81,7 +97,11 @@ impl Rgb {
             _ => (c, 0.0, x),
         };
         let m = v - c;
-        Rgb { r: r + m, g: g + m, b: b + m }
+        Rgb {
+            r: r + m,
+            g: g + m,
+            b: b + m,
+        }
     }
 }
 

@@ -10,8 +10,8 @@
 
 use anyhow::Context;
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair,
-    KeyUsagePurpose,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, KeyUsagePurpose,
 };
 use std::path::{Path, PathBuf};
 
@@ -56,7 +56,11 @@ impl Tls {
         // time, so it's the same authority the phones already trust.
         let ca_der = ca_params().self_signed(&ca_key)?.der().to_vec();
         std::fs::write(dir.join("biglight.crt"), &ca_der)?;
-        Ok(Tls { dir, ca_key, ca_der })
+        Ok(Tls {
+            dir,
+            ca_key,
+            ca_der,
+        })
     }
 
     /// A server certificate for these names, reusing the saved one if it
@@ -73,7 +77,11 @@ impl Tls {
             let had: Vec<String> = lines.map(str::to_string).collect();
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
             if had == names && until - now > 30 * 86_400 {
-                return Ok(ServerCert { cert_pem, key_pem, names: had });
+                return Ok(ServerCert {
+                    cert_pem,
+                    key_pem,
+                    names: had,
+                });
             }
         }
 
@@ -81,10 +89,16 @@ impl Tls {
         let key = KeyPair::generate()?;
         let mut p = CertificateParams::new(names.to_vec())?;
         let mut dn = DistinguishedName::new();
-        dn.push(DnType::CommonName, names.first().cloned().unwrap_or_else(|| "biglight".into()));
+        dn.push(
+            DnType::CommonName,
+            names.first().cloned().unwrap_or_else(|| "biglight".into()),
+        );
         p.distinguished_name = dn;
         p.is_ca = IsCa::ExplicitNoCa;
-        p.key_usages = vec![KeyUsagePurpose::DigitalSignature, KeyUsagePurpose::KeyEncipherment];
+        p.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyEncipherment,
+        ];
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         // Apple refuses server certificates that last longer than 825 days.
         let now = time::OffsetDateTime::now_utc();
@@ -104,7 +118,11 @@ impl Tls {
         }
         std::fs::write(self.dir.join("server.names"), info)?;
         tracing::info!("made a certificate for {}", names.join(", "));
-        Ok(ServerCert { cert_pem, key_pem, names: names.to_vec() })
+        Ok(ServerCert {
+            cert_pem,
+            key_pem,
+            names: names.to_vec(),
+        })
     }
 }
 
@@ -115,7 +133,11 @@ fn ca_params() -> CertificateParams {
     dn.push(DnType::OrganizationName, "biglight");
     p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
+    p.key_usages = vec![
+        KeyUsagePurpose::KeyCertSign,
+        KeyUsagePurpose::CrlSign,
+        KeyUsagePurpose::DigitalSignature,
+    ];
     p.not_before = rcgen::date_time_ymd(2025, 1, 1);
     p.not_after = rcgen::date_time_ymd(2045, 1, 1);
     p
@@ -168,14 +190,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("biglight-tls-{}", uuid::Uuid::new_v4()));
         let tls = Tls::open(&dir).unwrap();
         let again = Tls::open(&dir).unwrap();
-        assert_eq!(tls.ca_key.public_key_der(), again.ca_key.public_key_der(), "same authority");
+        assert_eq!(
+            tls.ca_key.public_key_der(),
+            again.ca_key.public_key_der(),
+            "same authority"
+        );
 
-        let a = tls.server(&["ace.local".into(), "192.168.0.52".into()]).unwrap();
-        let b = tls.server(&["ace.local".into(), "192.168.0.52".into()]).unwrap();
+        let a = tls
+            .server(&["ace.local".into(), "192.168.0.52".into()])
+            .unwrap();
+        let b = tls
+            .server(&["ace.local".into(), "192.168.0.52".into()])
+            .unwrap();
         assert_eq!(a.cert_pem, b.cert_pem, "kept while the names are the same");
-        let c = tls.server(&["ace.local".into(), "10.0.0.7".into()]).unwrap();
+        let c = tls
+            .server(&["ace.local".into(), "10.0.0.7".into()])
+            .unwrap();
         assert_ne!(a.cert_pem, c.cert_pem, "remade for a new address");
-        assert!(c.cert_pem.matches("BEGIN CERTIFICATE").count() == 2, "sent with its authority");
+        assert!(
+            c.cert_pem.matches("BEGIN CERTIFICATE").count() == 2,
+            "sent with its authority"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 }

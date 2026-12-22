@@ -15,7 +15,12 @@ fn main() {
     let mut code = String::from("pub const BUILTIN_DRIVERS: &[(&str, &str)] = &[\n");
     for f in files {
         let name = f.file_name().unwrap().to_string_lossy().to_string();
-        writeln!(code, "    ({name:?}, include_str!({:?})),", f.display().to_string()).unwrap();
+        writeln!(
+            code,
+            "    ({name:?}, include_str!({:?})),",
+            f.display().to_string()
+        )
+        .unwrap();
     }
     code.push_str("];\n");
     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("drivers.rs");

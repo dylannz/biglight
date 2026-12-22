@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use crate::color::Rgb;
 use crate::dmx::UNIVERSE_SIZE;
-use crate::driver::{ColorKind, Driver, LightState, Match, Registry, head_driver_id};
+use crate::driver::{head_driver_id, ColorKind, Driver, LightState, Match, Registry};
 use crate::show::{Effect, Fixture, Layer, Look, Motion, Room, Target, Uses};
 
 /// The speed slider (0-1) as cycles per second, spread so the slow end is
@@ -79,7 +79,8 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, t: f32) -> Rgb {
             let slot = (t * rate).floor() as u32;
             let phase = (t * rate).fract();
             if hash(i as u32, slot) < 0.3 {
-                palette[(hash(slot, i as u32) * len as f32) as usize % len].scale(0.15 + 0.85 * (1.0 - phase))
+                palette[(hash(slot, i as u32) * len as f32) as usize % len]
+                    .scale(0.15 + 0.85 * (1.0 - phase))
             } else {
                 palette[0].scale(0.15)
             }
@@ -130,7 +131,11 @@ pub fn parent_id(id: &str) -> &str {
 
 /// What the phones show for each light, in the show's order: a light with
 /// heads shows its brightest head, plus each head.
-pub fn frame_lights(fixtures: &[Fixture], units: &[Fixture], shown: &[Shown]) -> Vec<serde_json::Value> {
+pub fn frame_lights(
+    fixtures: &[Fixture],
+    units: &[Fixture],
+    shown: &[Shown],
+) -> Vec<serde_json::Value> {
     let round = |v: f32| (v as f64 * 100.0).round() / 100.0;
     let one = |s: &Shown| {
         serde_json::json!({
@@ -144,13 +149,20 @@ pub fn frame_lights(fixtures: &[Fixture], units: &[Fixture], shown: &[Shown]) ->
     fixtures
         .iter()
         .map(|f| {
-            let mine: Vec<&Shown> =
-                units.iter().zip(shown).filter(|(u, _)| parent_id(&u.id) == f.id).map(|(_, s)| s).collect();
+            let mine: Vec<&Shown> = units
+                .iter()
+                .zip(shown)
+                .filter(|(u, _)| parent_id(&u.id) == f.id)
+                .map(|(_, s)| s)
+                .collect();
             match mine.as_slice() {
                 [] => serde_json::json!({ "c": "#000000", "at": null }),
                 [s] if units.iter().any(|u| u.id == f.id) => one(s),
                 heads => {
-                    let brightest = heads.iter().max_by(|a, b| a.color.max().total_cmp(&b.color.max())).unwrap();
+                    let brightest = heads
+                        .iter()
+                        .max_by(|a, b| a.color.max().total_cmp(&b.color.max()))
+                        .unwrap();
                     serde_json::json!({
                         "c": brightest.color.hex(),
                         "at": null,
@@ -186,13 +198,18 @@ pub fn can_serve(f: &Fixture, d: &dyn Driver, layer: &Layer, room: &Room) -> Res
         Uses::Movers if !mover => return Err(LeftOut::NotHere),
         _ => {}
     }
-    let in_area = mover || layer.area.everywhere() || f.place.is_some_and(|p| layer.area.contains(room, p.x, p.y));
+    let in_area = mover
+        || layer.area.everywhere()
+        || f.place.is_some_and(|p| layer.area.contains(room, p.x, p.y));
     if !in_area {
         return Err(LeftOut::NotHere);
     }
     let makes_colour = match layer.effect {
         Effect::Rainbow => d.caps().color != ColorKind::Single,
-        _ => layer.colors.iter().any(|c| d.color_match(Rgb::parse(c)) != Match::No),
+        _ => layer
+            .colors
+            .iter()
+            .any(|c| d.color_match(Rgb::parse(c)) != Match::No),
     };
     if !makes_colour {
         return Err(LeftOut::Colour);
@@ -202,8 +219,15 @@ pub fn can_serve(f: &Fixture, d: &dyn Driver, layer: &Layer, room: &Room) -> Res
         let caps = d.caps();
         let reachable = layer.area.targets_at(room, layer.height).iter().any(|t| {
             let (x, y) = t.rect.centre();
-            pose.aim(x as f64, y as f64, t.aim_z as f64, (0.0, 0.0), caps.pan_range as f64, caps.tilt_range as f64)
-                .is_some()
+            pose.aim(
+                x as f64,
+                y as f64,
+                t.aim_z as f64,
+                (0.0, 0.0),
+                caps.pan_range as f64,
+                caps.tilt_range as f64,
+            )
+            .is_some()
         });
         if !reachable {
             return Err(LeftOut::Reach);
@@ -224,7 +248,12 @@ pub struct Slot {
 }
 
 /// Give every light to the topmost layer it can serve.
-pub fn assign(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Room) -> Vec<Option<Slot>> {
+pub fn assign(
+    look: &Look,
+    fixtures: &[Fixture],
+    registry: &Registry,
+    room: &Room,
+) -> Vec<Option<Slot>> {
     let mut chosen: Vec<Option<usize>> = vec![None; fixtures.len()];
     for (li, layer) in look.layers.iter().enumerate().rev() {
         for (fi, f) in fixtures.iter().enumerate() {
@@ -250,12 +279,18 @@ pub fn assign(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Roo
 
     let mut slots = vec![None; fixtures.len()];
     for (li, layer) in look.layers.iter().enumerate() {
-        let mut members: Vec<usize> = (0..fixtures.len()).filter(|&i| chosen[i] == Some(li)).collect();
+        let mut members: Vec<usize> = (0..fixtures.len())
+            .filter(|&i| chosen[i] == Some(li))
+            .collect();
         members.sort_by(|&a, &b| x_of(&fixtures[a], a).total_cmp(&x_of(&fixtures[b], b)));
         let movers: Vec<usize> = members
             .iter()
             .copied()
-            .filter(|&i| registry.get(&fixtures[i].driver).is_some_and(|d| is_mover(&fixtures[i], d.as_ref())))
+            .filter(|&i| {
+                registry
+                    .get(&fixtures[i].driver)
+                    .is_some_and(|d| is_mover(&fixtures[i], d.as_ref()))
+            })
             .collect();
         let targets = layer.area.targets_at(room, layer.height).len().max(1);
         for (index, &fi) in members.iter().enumerate() {
@@ -267,14 +302,25 @@ pub fn assign(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Roo
                 let k = j / targets;
                 (t, (k as f32 + 0.5) / in_t as f32)
             });
-            slots[fi] = Some(Slot { layer: li, index, count: members.len(), target });
+            slots[fi] = Some(Slot {
+                layer: li,
+                index,
+                count: members.len(),
+                target,
+            });
         }
     }
     slots
 }
 
 /// Where a moving head in a layer should point right now.
-fn target_point(layer: &Layer, target: &Target, across: f32, phase: f32, t: f32) -> (f32, f32, f32) {
+fn target_point(
+    layer: &Layer,
+    target: &Target,
+    across: f32,
+    phase: f32,
+    t: f32,
+) -> (f32, f32, f32) {
     let r = target.rect;
     let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
     let (y0, y1) = (r.y0.min(r.y1), r.y0.max(r.y1));
@@ -324,7 +370,10 @@ fn kind_key(d: &dyn Driver) -> (String, String) {
     let name = if d.caps().moves {
         "Movers".to_string()
     } else {
-        d.def().short.clone().unwrap_or_else(|| d.def().name.clone())
+        d.def()
+            .short
+            .clone()
+            .unwrap_or_else(|| d.def().name.clone())
     };
     (format!("kind:{name}"), name)
 }
@@ -381,7 +430,11 @@ pub struct Live {
 impl Default for Live {
     fn default() -> Self {
         Self {
-            look: Look { id: String::new(), name: "Off".into(), layers: vec![] },
+            look: Look {
+                id: String::new(),
+                name: "Off".into(),
+                layers: vec![],
+            },
             look_id: None,
             from: HashMap::new(),
             fade_start: 0.0,
@@ -444,7 +497,11 @@ impl Live {
         out: &mut [u8; UNIVERSE_SIZE],
     ) {
         out.fill(0);
-        let fade = if self.fade_secs <= 0.0 { 1.0 } else { ((t - self.fade_start) / self.fade_secs).clamp(0.0, 1.0) };
+        let fade = if self.fade_secs <= 0.0 {
+            1.0
+        } else {
+            ((t - self.fade_start) / self.fade_secs).clamp(0.0, 1.0)
+        };
         let fade = smooth(fade);
         let target_dark = if self.blackout { 0.0 } else { 1.0 };
         let step = dt / 0.25;
@@ -462,18 +519,31 @@ impl Live {
         let mut groups: Vec<Group> = room
             .zones
             .iter()
-            .map(|z| Group { key: format!("zone:{}", z.id), name: z.name.clone(), level: 1.0 })
+            .map(|z| Group {
+                key: format!("zone:{}", z.id),
+                name: z.name.clone(),
+                level: 1.0,
+            })
             .collect();
         for f in fixtures {
             if let Some(d) = registry.get(&f.driver) {
                 let (key, name) = kind_key(d.as_ref());
                 if !groups.iter().any(|g| g.key == key) {
-                    groups.push(Group { key, name, level: 1.0 });
+                    groups.push(Group {
+                        key,
+                        name,
+                        level: 1.0,
+                    });
                 }
             }
         }
         for g in &mut groups {
-            g.level = self.levels.get(&g.key).copied().unwrap_or(1.0).clamp(0.0, 1.0);
+            g.level = self
+                .levels
+                .get(&g.key)
+                .copied()
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0);
         }
 
         for (fi, fixture) in fixtures.iter().enumerate() {
@@ -487,7 +557,10 @@ impl Live {
             // What a look wants from the light: its state, the floor height
             // where it points, and where (and how high) it lands.
             let wanted = |look: &Look, slot: Option<Slot>| {
-                let mut want = LightState { aim: before.aim, ..LightState::default() };
+                let mut want = LightState {
+                    aim: before.aim,
+                    ..LightState::default()
+                };
                 let mut floor_z = 0.0;
                 let mut aimed_at = None;
                 if let Some(slot) = slot {
@@ -533,11 +606,17 @@ impl Live {
 
             // Group faders: its kind, and the zone its light lands in.
             let (kind, _) = kind_key(driver.as_ref());
-            let spot = aimed_at.map(|(x, y, _)| (x, y)).or(fixture.place.map(|p| (p.x, p.y)));
+            let spot = aimed_at
+                .map(|(x, y, _)| (x, y))
+                .or(fixture.place.map(|p| (p.x, p.y)));
             let mut level = self.levels.get(&kind).copied().unwrap_or(1.0);
             if let Some((x, y)) = spot {
                 for z in room.zones.iter().filter(|z| z.rect.contains(x, y)) {
-                    level *= self.levels.get(&format!("zone:{}", z.id)).copied().unwrap_or(1.0);
+                    level *= self
+                        .levels
+                        .get(&format!("zone:{}", z.id))
+                        .copied()
+                        .unwrap_or(1.0);
                 }
             }
             state.color = state.color.scale(master * level.clamp(0.0, 1.0));
@@ -546,7 +625,11 @@ impl Live {
             if let Some((flash, fs)) = flash.as_ref().zip(flash_slots.as_ref()) {
                 if fs[fi].is_some() {
                     let (w, fz, at) = wanted(flash, fs[fi]);
-                    state = LightState { color: w.color.scale(self.dark), aim: w.aim.or(state.aim), zoom: w.zoom };
+                    state = LightState {
+                        color: w.color.scale(self.dark),
+                        aim: w.aim.or(state.aim),
+                        zoom: w.zoom,
+                    };
                     floor_z = fz;
                     aimed_at = at;
                 }
@@ -556,7 +639,11 @@ impl Live {
             }
 
             if self.identify.contains(pid) {
-                state.color = if (t * 3.0).fract() < 0.5 { Rgb::WHITE } else { Rgb::BLACK };
+                state.color = if (t * 3.0).fract() < 0.5 {
+                    Rgb::WHITE
+                } else {
+                    Rgb::BLACK
+                };
             }
             if let Some(manual) = self.manual.get(pid) {
                 state = *manual;
@@ -574,13 +661,18 @@ impl Live {
                     (Some((x, y)), Some(z))
                 }
                 (Some(pose), Some((p, tl))) if lit => (
-                    pose.floor_hit(p as f64, tl as f64, floor_z as f64).map(|(x, y)| (x as f32, y as f32)),
+                    pose.floor_hit(p as f64, tl as f64, floor_z as f64)
+                        .map(|(x, y)| (x as f32, y as f32)),
                     Some(floor_z),
                 ),
                 (Some(_), _) => (None, None),
                 _ => (fixture.place.map(|p| (p.x, p.y)), None),
             };
-            self.shown.push(Shown { color: state.color, at, z });
+            self.shown.push(Shown {
+                color: state.color,
+                at,
+                z,
+            });
 
             let start = fixture.address as usize - 1;
             let end = (start + driver.def().channels.len()).min(UNIVERSE_SIZE);
@@ -604,7 +696,12 @@ impl Live {
 
 /// For the app: which lights each layer of a look will use, and which lights
 /// in its area it can't (and why), so people know what to expect.
-pub fn explain(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Room) -> serde_json::Value {
+pub fn explain(
+    look: &Look,
+    fixtures: &[Fixture],
+    registry: &Registry,
+    room: &Room,
+) -> serde_json::Value {
     let slots = assign(look, fixtures, registry, room);
     let layers: Vec<serde_json::Value> = look
         .layers
@@ -614,7 +711,9 @@ pub fn explain(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Ro
             let mut used = vec![];
             let mut skipped = vec![];
             for (fi, f) in fixtures.iter().enumerate() {
-                let Some(d) = registry.get(&f.driver) else { continue };
+                let Some(d) = registry.get(&f.driver) else {
+                    continue;
+                };
                 if slots[fi].is_some_and(|s| s.layer == li) {
                     let note = if is_mover(f, d.as_ref()) {
                         Some("aimed here".to_string())
@@ -627,12 +726,11 @@ pub fn explain(look: &Look, fixtures: &[Fixture], registry: &Registry, room: &Ro
                     used.push(serde_json::json!({ "id": f.id, "name": f.name, "note": note }));
                 } else {
                     match can_serve(f, d.as_ref(), layer, room) {
-                        Err(why @ (LeftOut::Colour | LeftOut::Reach)) => {
-                            skipped.push(serde_json::json!({ "id": f.id, "name": f.name, "why": why }))
-                        }
-                        Ok(()) => {
-                            skipped.push(serde_json::json!({ "id": f.id, "name": f.name, "why": "covered" }))
-                        }
+                        Err(why @ (LeftOut::Colour | LeftOut::Reach)) => skipped
+                            .push(serde_json::json!({ "id": f.id, "name": f.name, "why": why })),
+                        Ok(()) => skipped.push(
+                            serde_json::json!({ "id": f.id, "name": f.name, "why": "covered" }),
+                        ),
                         Err(LeftOut::NotHere) => {}
                     }
                 }
@@ -677,40 +775,83 @@ mod tests {
     }
 
     fn look(layers: Vec<Layer>) -> Look {
-        Look { id: "x".into(), name: "x".into(), layers }
+        Look {
+            id: "x".into(),
+            name: "x".into(),
+            layers,
+        }
     }
 
     fn stage_part(part: Part) -> Area {
-        Area { zones: vec!["stage".into()], part: Some(part), rect: None }
+        Area {
+            zones: vec!["stage".into()],
+            part: Some(part),
+            rect: None,
+        }
     }
 
     /// A moving head hung over the front of the stage, calibrated from
     /// synthetic marks.
     fn mover(id: &str, address: u16) -> Fixture {
-        let rot = nalgebra::Rotation3::from_euler_angles(std::f64::consts::PI, 0.0, 0.0).inverse().into_inner();
+        let rot = nalgebra::Rotation3::from_euler_angles(std::f64::consts::PI, 0.0, 0.0)
+            .inverse()
+            .into_inner();
         mover_at(id, address, rot, nalgebra::Vector3::new(5.0, 4.5, 5.0))
     }
 
     /// A moving head standing on the floor in front of the stage, facing up.
     fn standing_mover(id: &str, address: u16) -> Fixture {
-        mover_at(id, address, nalgebra::Matrix3::identity(), nalgebra::Vector3::new(5.0, 6.0, 0.3))
+        mover_at(
+            id,
+            address,
+            nalgebra::Matrix3::identity(),
+            nalgebra::Vector3::new(5.0, 6.0, 0.3),
+        )
     }
 
-    fn mover_at(id: &str, address: u16, rot: nalgebra::Matrix3<f64>, pos: nalgebra::Vector3<f64>) -> Fixture {
+    fn mover_at(
+        id: &str,
+        address: u16,
+        rot: nalgebra::Matrix3<f64>,
+        pos: nalgebra::Vector3<f64>,
+    ) -> Fixture {
         let samples = [(2.0, 1.0), (8.0, 1.0), (8.0, 3.2), (2.0, 3.2), (5.0, 2.0)]
             .iter()
             .map(|&(x, y)| {
                 let d = (rot * (nalgebra::Vector3::new(x, y, 0.0) - pos)).normalize();
-                Sample { x, y, z: 0.0, pan: d.y.atan2(d.x).to_degrees(), tilt: d.z.acos().to_degrees(), ceiling: false }
+                Sample {
+                    x,
+                    y,
+                    z: 0.0,
+                    pan: d.y.atan2(d.x).to_degrees(),
+                    tilt: d.z.acos().to_degrees(),
+                    ceiling: false,
+                }
             })
             .collect::<Vec<_>>();
         let pose = solve(&samples).unwrap();
-        Fixture { aim: Some(AimCalibration { samples, pose: Some(pose), draft: vec![], near: None, at: None }), ..fixture(id, "generic-wash-rgbw-14", address, None) }
+        Fixture {
+            aim: Some(AimCalibration {
+                samples,
+                pose: Some(pose),
+                draft: vec![],
+                near: None,
+                at: None,
+            }),
+            ..fixture(id, "generic-wash-rgbw-14", address, None)
+        }
     }
 
     fn frame(live: &mut Live, fixtures: &[Fixture], t: f32) -> [u8; UNIVERSE_SIZE] {
         let mut out = [0u8; UNIVERSE_SIZE];
-        live.render(fixtures, &Registry::new(&[]), &Room::default(), t, 0.025, &mut out);
+        live.render(
+            fixtures,
+            &Registry::new(&[]),
+            &Room::default(),
+            t,
+            0.025,
+            &mut out,
+        );
         out
     }
 
@@ -719,12 +860,25 @@ mod tests {
         let fixtures = vec![fixture("a", "rgb-3", 1, None)];
         let mut live = Live::default();
         frame(&mut live, &fixtures, 0.0);
-        live.go(look(vec![layer("#ff0000", Area::default())]), None, 0.0, Duration::from_secs(1));
+        live.go(
+            look(vec![layer("#ff0000", Area::default())]),
+            None,
+            0.0,
+            Duration::from_secs(1),
+        );
         let out = frame(&mut live, &fixtures, 0.5);
-        assert!(out[0] > 0 && out[0] < 255, "halfway through the fade: {}", out[0]);
+        assert!(
+            out[0] > 0 && out[0] < 255,
+            "halfway through the fade: {}",
+            out[0]
+        );
         assert_eq!(frame(&mut live, &fixtures, 1.0)[0], 255);
         live.master = 0.5;
-        assert_eq!(frame(&mut live, &fixtures, 1.1)[0], 64, "half master is a quarter power on the curve");
+        assert_eq!(
+            frame(&mut live, &fixtures, 1.1)[0],
+            64,
+            "half master is a quarter power on the curve"
+        );
         live.blackout = true;
         let mut out = [0; UNIVERSE_SIZE];
         for k in 0..20 {
@@ -735,9 +889,17 @@ mod tests {
 
     #[test]
     fn flash_solo_out_hold_and_group_levels() {
-        let fixtures = vec![fixture("a", "rgb-3", 1, None), fixture("b", "rgb-3", 4, None)];
+        let fixtures = vec![
+            fixture("a", "rgb-3", 1, None),
+            fixture("b", "rgb-3", 4, None),
+        ];
         let mut live = Live::default();
-        live.go(look(vec![layer("#ff0000", Area::default())]), None, 0.0, Duration::ZERO);
+        live.go(
+            look(vec![layer("#ff0000", Area::default())]),
+            None,
+            0.0,
+            Duration::ZERO,
+        );
         let out = frame(&mut live, &fixtures, 0.0);
         assert_eq!((out[0], out[3]), (255, 255));
         // A flash goes over the top at full, even with master down.
@@ -761,7 +923,13 @@ mod tests {
         assert_eq!((out[0], out[3], out[4]), (255, 0, 255));
         live.hold.clear();
         // A group fader for their kind dims them both.
-        let key = live.groups.iter().find(|g| g.key.starts_with("kind:")).unwrap().key.clone();
+        let key = live
+            .groups
+            .iter()
+            .find(|g| g.key.starts_with("kind:"))
+            .unwrap()
+            .key
+            .clone();
         live.levels.insert(key, 0.5);
         let out = frame(&mut live, &fixtures, 0.5);
         assert!(out[0] > 0 && out[0] < 255 && out[0] == out[3]);
@@ -784,7 +952,12 @@ mod tests {
             fixture("crowd", "rgb-3", 7, Some((5.0, 8.0))),
         ];
         let mut live = Live::default();
-        live.go(look(vec![layer("#ff0000", stage_part(Part::Left))]), None, 0.0, Duration::ZERO);
+        live.go(
+            look(vec![layer("#ff0000", stage_part(Part::Left))]),
+            None,
+            0.0,
+            Duration::ZERO,
+        );
         let out = frame(&mut live, &fixtures, 0.0);
         assert_eq!(&out[0..9], &[255, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
@@ -801,7 +974,12 @@ mod tests {
         let units = expand(std::slice::from_ref(&bar), &registry);
         assert_eq!(units.len(), 4);
         let mut live = Live::default();
-        live.go(look(vec![layer("#ff0000", stage_part(Part::Left))]), None, 0.0, Duration::ZERO);
+        live.go(
+            look(vec![layer("#ff0000", stage_part(Part::Left))]),
+            None,
+            0.0,
+            Duration::ZERO,
+        );
         let mut out = [0u8; UNIVERSE_SIZE];
         live.render(&units, &registry, &Room::default(), 1.0, 0.025, &mut out);
         // programs off, dimmer full, no strobe; red on heads 1 and 2 only
@@ -825,11 +1003,17 @@ mod tests {
             fixture("white", "dimmer-1", 4, Some((2.5, 2.0))),
         ];
         let mut live = Live::default();
-        let l = look(vec![layer("#ffffff", Area::default()), layer("#ff0000", stage_part(Part::Left))]);
+        let l = look(vec![
+            layer("#ffffff", Area::default()),
+            layer("#ff0000", stage_part(Part::Left)),
+        ]);
         live.go(l.clone(), None, 0.0, Duration::ZERO);
         let out = frame(&mut live, &fixtures, 0.0);
         assert_eq!(&out[0..3], &[255, 0, 0], "the RGB light goes red");
-        assert_eq!(out[3], 255, "the white light can't, so it stays on the white layer underneath");
+        assert_eq!(
+            out[3], 255,
+            "the white light can't, so it stays on the white layer underneath"
+        );
 
         let why = explain(&l, &fixtures, &Registry::new(&[]), &Room::default());
         assert_eq!(why["layers"][1]["used"][0]["id"], "rgb");
@@ -840,20 +1024,41 @@ mod tests {
     fn a_mover_is_aimed_into_the_area_and_lands_there() {
         let fixtures = vec![mover("m", 1)];
         let mut live = Live::default();
-        let area = Area { zones: vec!["stage".into()], part: Some(Part::Right), rect: None };
-        live.go(look(vec![layer("#0000ff", area)]), None, 0.0, Duration::ZERO);
+        let area = Area {
+            zones: vec!["stage".into()],
+            part: Some(Part::Right),
+            rect: None,
+        };
+        live.go(
+            look(vec![layer("#0000ff", area)]),
+            None,
+            0.0,
+            Duration::ZERO,
+        );
         let out = frame(&mut live, &fixtures, 0.0);
         assert!(out[5] > 0, "dimmer up");
         let (x, y) = live.shown[0].at.expect("beam lands somewhere");
-        assert!(x > 6.3 && x < 9.0 && y > 0.0 && y < 4.0, "on the right of the stage: {x},{y}");
+        assert!(
+            x > 6.3 && x < 9.0 && y > 0.0 && y < 4.0,
+            "on the right of the stage: {x},{y}"
+        );
     }
 
     #[test]
     fn movers_can_be_sent_to_the_audience() {
         let fixtures = vec![mover("m", 1)];
         let mut live = Live::default();
-        let area = Area { zones: vec!["audience".into()], part: None, rect: None };
-        live.go(look(vec![layer("#ffffff", area)]), None, 0.0, Duration::ZERO);
+        let area = Area {
+            zones: vec!["audience".into()],
+            part: None,
+            rect: None,
+        };
+        live.go(
+            look(vec![layer("#ffffff", area)]),
+            None,
+            0.0,
+            Duration::ZERO,
+        );
         frame(&mut live, &fixtures, 0.0);
         let (_, y) = live.shown[0].at.expect("beam lands");
         assert!(y > 5.0, "in the audience: {y}");
@@ -861,10 +1066,22 @@ mod tests {
 
     #[test]
     fn movers_aim_at_the_floor_at_people_or_up_into_the_air() {
-        let area = Area { zones: vec!["stage".into()], part: Some(Part::Centre), rect: None };
+        let area = Area {
+            zones: vec!["stage".into()],
+            part: Some(Part::Centre),
+            rect: None,
+        };
         let aim = |fixtures: &[Fixture], height| {
             let mut live = Live::default();
-            live.go(look(vec![Layer { height, ..layer("#ffffff", area.clone()) }]), None, 0.0, Duration::ZERO);
+            live.go(
+                look(vec![Layer {
+                    height,
+                    ..layer("#ffffff", area.clone())
+                }]),
+                None,
+                0.0,
+                Duration::ZERO,
+            );
             frame(&mut live, fixtures, 0.0);
             live.last["m"].aim
         };
@@ -872,24 +1089,44 @@ mod tests {
         let hung = vec![mover("m", 1)];
         let pose = hung[0].pose().unwrap();
         let (p, t) = aim(&hung, Height::Floor).unwrap();
-        let (x, y) = pose.floor_hit(p as f64, t as f64, 0.0).expect("the floor aim hits the floor");
-        assert!((x - 5.0).abs() < 0.1 && (y - 2.0).abs() < 0.1, "centre of the stage: {x},{y}");
+        let (x, y) = pose
+            .floor_hit(p as f64, t as f64, 0.0)
+            .expect("the floor aim hits the floor");
+        assert!(
+            (x - 5.0).abs() < 0.1 && (y - 2.0).abs() < 0.1,
+            "centre of the stage: {x},{y}"
+        );
         let (p, t) = aim(&hung, Height::People).unwrap();
         let (_, y) = pose.floor_hit(p as f64, t as f64, 0.0).unwrap();
-        assert!(y < 2.0 - 0.1, "aiming at chests, the beam carries on and lands nearer the light: {y}");
+        assert!(
+            y < 2.0 - 0.1,
+            "aiming at chests, the beam carries on and lands nearer the light: {y}"
+        );
         // Standing on the floor, facing up: it can.
         let standing = vec![standing_mover("m", 1)];
         let pose = standing[0].pose().unwrap();
         let (p, t) = aim(&standing, Height::Air).expect("reaches up");
-        assert!(pose.floor_hit(p as f64, t as f64, 0.0).is_none(), "beams in the air never reach the floor");
+        assert!(
+            pose.floor_hit(p as f64, t as f64, 0.0).is_none(),
+            "beams in the air never reach the floor"
+        );
     }
 
     #[test]
     fn manual_control_and_raw_channels_win() {
         let fixtures = vec![fixture("a", "rgb-3", 1, None)];
         let mut live = Live::default();
-        live.manual.insert("a".into(), LightState { color: Rgb::parse("#00ff00"), ..LightState::default() });
-        live.raw = Some(RawBlock { start: 3, values: vec![99] });
+        live.manual.insert(
+            "a".into(),
+            LightState {
+                color: Rgb::parse("#00ff00"),
+                ..LightState::default()
+            },
+        );
+        live.raw = Some(RawBlock {
+            start: 3,
+            values: vec![99],
+        });
         let out = frame(&mut live, &fixtures, 0.0);
         assert_eq!(&out[0..3], &[0, 255, 99]);
     }
@@ -906,11 +1143,18 @@ mod tests {
             Effect::Sparkle,
             Effect::Strobe,
         ] {
-            let l = Layer { effect, colors: vec!["#ff0000".into(), "#00ff00".into()], ..layer("#fff", Area::default()) };
+            let l = Layer {
+                effect,
+                colors: vec!["#ff0000".into(), "#00ff00".into()],
+                ..layer("#fff", Area::default())
+            };
             for i in 0..5 {
                 for k in 0..50 {
                     let c = layer_color(&l, i, 5, k as f32 * 0.37);
-                    assert!(c.max() <= 1.0001 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0, "{effect:?}");
+                    assert!(
+                        c.max() <= 1.0001 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0,
+                        "{effect:?}"
+                    );
                 }
             }
         }

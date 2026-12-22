@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 
 use dmx::{DmxOutput, OutputStatus, UNIVERSE_SIZE};
-use engine::Live;
 use driver::Registry;
+use engine::Live;
 use show::{Show, Store};
 
 const FRAME: Duration = Duration::from_millis(25);
@@ -69,7 +69,10 @@ impl App {
 
     pub fn remember_live(&self) {
         let live = self.live.lock();
-        let resume = Resume { look_id: live.look_id.clone(), master: Some(live.master) };
+        let resume = Resume {
+            look_id: live.look_id.clone(),
+            master: Some(live.master),
+        };
         drop(live);
         if let Ok(text) = serde_json::to_string(&resume) {
             let _ = std::fs::write(self.store.dir().join("live.json"), text);
@@ -80,11 +83,17 @@ impl App {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .init();
 
-    let data_dir = std::env::var("BIGLIGHT_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("data"));
-    let web_dir = std::env::var("BIGLIGHT_WEB").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("web/dist"));
+    let data_dir = std::env::var("BIGLIGHT_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("data"));
+    let web_dir = std::env::var("BIGLIGHT_WEB")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("web/dist"));
     // Which app the phones should be running: changes when a new one is built.
     let index = std::fs::read(web_dir.join("index.html")).unwrap_or_default();
     let _ = BUILD.set(format!("{:x}", {
@@ -93,7 +102,10 @@ async fn main() -> anyhow::Result<()> {
         index.hash(&mut h);
         h.finish()
     }));
-    let port: u16 = std::env::var("BIGLIGHT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+    let port: u16 = std::env::var("BIGLIGHT_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
 
     let store = Store::new(&data_dir);
     let show = store.load();
@@ -118,18 +130,32 @@ async fn main() -> anyhow::Result<()> {
     resume(&app);
     tokio::spawn(saver(app.clone(), save_rx));
     let render_app = app.clone();
-    std::thread::Builder::new().name("dmx".into()).spawn(move || render_loop(render_app))?;
+    std::thread::Builder::new()
+        .name("dmx".into())
+        .spawn(move || render_loop(render_app))?;
 
     let router = api::router(app.clone(), &web_dir);
-    let https_port: u16 = std::env::var("BIGLIGHT_HTTPS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8443);
+    let https_port: u16 = std::env::var("BIGLIGHT_HTTPS_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8443);
     if https_port != 0 {
         if let Err(e) = https(&data_dir, https_port, router.clone()).await {
             tracing::warn!("no https (phone pointing won't work): {e:#}");
         }
     }
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
-    tracing::info!("biglight on http://0.0.0.0:{port} (data in {data_dir:?}, web from {web_dir:?})");
-    axum::serve(listener, router).with_graceful_shutdown(shutdown()).await?;
+    // Both IPv4 and IPv6: phones often reach ace.local by its IPv6 address first.
+    let listener = match tokio::net::TcpListener::bind(("::", port)).await {
+        Ok(l) => l,
+        Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", port)).await?,
+    };
+    tracing::info!(
+        "biglight on http://{} (data in {data_dir:?}, web from {web_dir:?})",
+        listener.local_addr()?
+    );
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown())
+        .await?;
     Ok(())
 }
 
@@ -142,7 +168,8 @@ async fn https(data_dir: &std::path::Path, port: u16, router: axum::Router) -> a
     let _ = rustls::crypto::ring::default_provider().install_default();
     let certs = tls::Tls::open(data_dir)?;
     let cert = certs.server(&tls::names())?;
-    let config = RustlsConfig::from_pem(cert.cert_pem.into_bytes(), cert.key_pem.into_bytes()).await?;
+    let config =
+        RustlsConfig::from_pem(cert.cert_pem.into_bytes(), cert.key_pem.into_bytes()).await?;
     let _ = tls::CA.set(certs.ca_der.clone());
 
     let reload = config.clone();
@@ -155,7 +182,10 @@ async fn https(data_dir: &std::path::Path, port: u16, router: axum::Router) -> a
                 continue;
             }
             match certs.server(&now) {
-                Ok(c) => match reload.reload_from_pem(c.cert_pem.into_bytes(), c.key_pem.into_bytes()).await {
+                Ok(c) => match reload
+                    .reload_from_pem(c.cert_pem.into_bytes(), c.key_pem.into_bytes())
+                    .await
+                {
                     Ok(()) => had = now,
                     Err(e) => tracing::warn!("couldn't switch certificates: {e}"),
                 },
@@ -164,15 +194,19 @@ async fn https(data_dir: &std::path::Path, port: u16, router: axum::Router) -> a
         }
     });
 
-    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
-    let server = axum_server::bind_rustls(addr, config);
+    // As for http: IPv6 and IPv4 on one socket, or IPv4 alone if there's no IPv6.
+    let listener = std::net::TcpListener::bind(("::", port))
+        .or_else(|_| std::net::TcpListener::bind(("0.0.0.0", port)))?;
+    listener.set_nonblocking(true)?;
+    let addr = listener.local_addr()?;
+    let server = axum_server::from_tcp_rustls(listener, config);
     let _ = tls::PORT.set(port);
     tokio::spawn(async move {
         if let Err(e) = server.serve(router.into_make_service()).await {
             tracing::warn!("https stopped: {e}");
         }
     });
-    tracing::info!("and on https://0.0.0.0:{port}");
+    tracing::info!("and on https://{addr}");
     Ok(())
 }
 
@@ -189,7 +223,10 @@ fn resume(app: &App) {
     if let Some(master) = resume.master {
         live.master = master;
     }
-    if let Some(look) = resume.look_id.and_then(|id| show.looks.iter().find(|l| l.id == id).cloned()) {
+    if let Some(look) = resume
+        .look_id
+        .and_then(|id| show.looks.iter().find(|l| l.id == id).cloned())
+    {
         tracing::info!("resuming look {}", look.name);
         let id = look.id.clone();
         live.go(look, Some(id), 0.0, Duration::from_secs(3));
@@ -238,13 +275,22 @@ fn render_loop(app: Arc<App>) {
         last = t;
 
         // Forget a wizard's raw channels if its phone went away mid-step.
-        if app.raw_set_at.lock().is_some_and(|at| at.elapsed() > Duration::from_secs(120)) {
+        if app
+            .raw_set_at
+            .lock()
+            .is_some_and(|at| at.elapsed() > Duration::from_secs(120))
+        {
             app.set_raw(None);
         }
 
         let (fixtures, room, rev, port) = {
             let show = app.show.lock();
-            (show.fixtures.clone(), show.room.clone(), show.rev, show.settings.dmx_port.clone())
+            (
+                show.fixtures.clone(),
+                show.room.clone(),
+                show.rev,
+                show.settings.dmx_port.clone(),
+            )
         };
         let registry = app.registry.lock().clone();
         let units = engine::expand(&fixtures, &registry);

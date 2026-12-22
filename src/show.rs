@@ -30,7 +30,13 @@ pub struct Calibration {
 
 impl Default for Calibration {
     fn default() -> Self {
-        Self { red: 1.0, green: 1.0, blue: 1.0, white: 1.0, level: 1.0 }
+        Self {
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            white: 1.0,
+            level: 1.0,
+        }
     }
 }
 
@@ -59,7 +65,11 @@ impl Rect {
 
     fn third(&self, i: u8) -> Rect {
         let w = (self.x1 - self.x0) / 3.0;
-        Rect { x0: self.x0 + w * i as f32, x1: self.x0 + w * (i + 1) as f32, ..*self }
+        Rect {
+            x0: self.x0 + w * i as f32,
+            x1: self.x0 + w * (i + 1) as f32,
+            ..*self
+        }
     }
 
     fn half(&self, top: bool) -> Rect {
@@ -131,7 +141,12 @@ fn default_ceiling() -> f32 {
 
 impl Room {
     pub fn rect(&self) -> Rect {
-        Rect { x0: 0.0, y0: 0.0, x1: self.width, y1: self.depth }
+        Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: self.width,
+            y1: self.depth,
+        }
     }
 
     pub fn zone(&self, id: &str) -> Option<&Zone> {
@@ -152,8 +167,18 @@ impl Room {
 impl Default for Room {
     /// A stage across the top of a hall, the audience below it.
     fn default() -> Self {
-        let stage = Rect { x0: 1.0, y0: 0.0, x1: 9.0, y1: 4.0 };
-        let mark = |id: &str, name: &str, x: f32, y: f32| Mark { id: id.into(), name: name.into(), x, y };
+        let stage = Rect {
+            x0: 1.0,
+            y0: 0.0,
+            x1: 9.0,
+            y1: 4.0,
+        };
+        let mark = |id: &str, name: &str, x: f32, y: f32| Mark {
+            id: id.into(),
+            name: name.into(),
+            x,
+            y,
+        };
         Self {
             width: 10.0,
             depth: 12.0,
@@ -170,7 +195,12 @@ impl Default for Room {
                 Zone {
                     id: "audience".into(),
                     name: "Audience".into(),
-                    rect: Rect { x0: 0.0, y0: 5.0, x1: 10.0, y1: 12.0 },
+                    rect: Rect {
+                        x0: 0.0,
+                        y0: 5.0,
+                        x1: 10.0,
+                        y1: 12.0,
+                    },
                     floor: 0.0,
                     front: Edge::Top,
                     color: Some("#5aa9ff".into()),
@@ -369,7 +399,10 @@ impl Area {
     pub fn targets_at(&self, room: &Room, height: Height) -> Vec<Target> {
         if let Some(rect) = self.rect {
             let (cx, cy) = rect.centre();
-            return vec![Target { rect, aim_z: height.aim_z(room.floor_at(cx, cy), room) }];
+            return vec![Target {
+                rect,
+                aim_z: height.aim_z(room.floor_at(cx, cy), room),
+            }];
         }
         let cut = |rect: Rect, front: Edge| match self.part {
             None => rect,
@@ -380,12 +413,18 @@ impl Area {
             Some(Part::Back) => rect.half(front == Edge::Bottom),
         };
         if self.zones.is_empty() {
-            return vec![Target { rect: cut(room.rect(), Edge::Bottom), aim_z: height.aim_z(0.0, room) }];
+            return vec![Target {
+                rect: cut(room.rect(), Edge::Bottom),
+                aim_z: height.aim_z(0.0, room),
+            }];
         }
         self.zones
             .iter()
             .filter_map(|id| room.zone(id))
-            .map(|z| Target { rect: cut(z.rect, z.front), aim_z: height.aim_z(z.floor, room) })
+            .map(|z| Target {
+                rect: cut(z.rect, z.front),
+                aim_z: height.aim_z(z.floor, room),
+            })
             .collect()
     }
 
@@ -469,7 +508,11 @@ impl From<LookWire> for Look {
                 });
             }
         }
-        Look { id: w.id, name: w.name, layers }
+        Look {
+            id: w.id,
+            name: w.name,
+            layers,
+        }
     }
 }
 
@@ -484,7 +527,10 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { fade_ms: 1500, dmx_port: None }
+        Self {
+            fade_ms: 1500,
+            dmx_port: None,
+        }
     }
 }
 
@@ -566,10 +612,21 @@ pub struct VenueInfo {
 
 /// A safe file name for a venue.
 fn venue_file(name: &str) -> String {
-    let slug: String =
-        name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let slug: String = name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
     let slug = slug.trim_matches('-').to_string();
-    format!("{}.json", if slug.is_empty() { "venue".into() } else { slug })
+    format!(
+        "{}.json",
+        if slug.is_empty() {
+            "venue".into()
+        } else {
+            slug
+        }
+    )
 }
 
 pub fn same_venue(a: &str, b: &str) -> bool {
@@ -607,7 +664,11 @@ fn look(name: &str, colors: &[&str], effect: Effect, speed: f32) -> Look {
             speed,
             brightness: 1.0,
             lights: Uses::All,
-            motion: if effect == Effect::Solid { Motion::Still } else { Motion::Sweep },
+            motion: if effect == Effect::Solid {
+                Motion::Still
+            } else {
+                Motion::Sweep
+            },
             height: Height::People,
             z: None,
         }],
@@ -628,9 +689,24 @@ impl Default for Show {
                 look("Blue", &["#1b4dff"], Effect::Solid, 0.5),
                 look("Red", &["#ff1a1a"], Effect::Solid, 0.5),
                 look("Purple", &["#8a2cff"], Effect::Solid, 0.5),
-                look("Sunset", &["#ff5e00", "#ff2a6d", "#ffb000"], Effect::Split, 0.5),
-                look("Ocean", &["#0050ff", "#00c2ff", "#00ffa8"], Effect::Fade, 0.35),
-                look("Party", &["#ff0040", "#00ff6a", "#2b6bff", "#ffd000"], Effect::Chase, 0.6),
+                look(
+                    "Sunset",
+                    &["#ff5e00", "#ff2a6d", "#ffb000"],
+                    Effect::Split,
+                    0.5,
+                ),
+                look(
+                    "Ocean",
+                    &["#0050ff", "#00c2ff", "#00ffa8"],
+                    Effect::Fade,
+                    0.35,
+                ),
+                look(
+                    "Party",
+                    &["#ff0040", "#00ff6a", "#2b6bff", "#ffd000"],
+                    Effect::Chase,
+                    0.6,
+                ),
                 look("Rainbow", &["#ffffff"], Effect::Rainbow, 0.4),
                 look("Breathe", &["#ff4a8a"], Effect::Pulse, 0.3),
                 look("Twinkle", &["#fff2d8", "#9cc8ff"], Effect::Sparkle, 0.5),
@@ -648,11 +724,17 @@ impl Show {
     pub fn validate(&self, registry: &Registry) -> Result<(), String> {
         for f in &self.fixtures {
             let Some(d) = registry.get(&f.driver) else {
-                return Err(format!("{} uses a light type that no longer exists", f.name));
+                return Err(format!(
+                    "{} uses a light type that no longer exists",
+                    f.name
+                ));
             };
             let width = d.def().channels.len();
             if f.address == 0 || f.address as usize + width - 1 > 512 {
-                return Err(format!("{}: address {} does not fit (needs {width} channels)", f.name, f.address));
+                return Err(format!(
+                    "{}: address {} does not fit (needs {width} channels)",
+                    f.name, f.address
+                ));
             }
         }
         for l in &self.looks {
@@ -698,7 +780,10 @@ impl Store {
                 }
             },
             Err(_) => {
-                tracing::info!("no show yet in {:?}; starting with the default looks", self.dir);
+                tracing::info!(
+                    "no show yet in {:?}; starting with the default looks",
+                    self.dir
+                );
                 Show::default()
             }
         }
@@ -743,9 +828,14 @@ impl Store {
             .flatten()
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .filter_map(|e| serde_json::from_str::<Show>(&std::fs::read_to_string(e.path()).ok()?).ok())
+            .filter_map(|e| {
+                serde_json::from_str::<Show>(&std::fs::read_to_string(e.path()).ok()?).ok()
+            })
             .filter(|s| !same_venue(&s.venue, current))
-            .map(|s| VenueInfo { name: s.venue, lights: s.fixtures.len() })
+            .map(|s| VenueInfo {
+                name: s.venue,
+                lights: s.fixtures.len(),
+            })
             .collect();
         out.sort_by_key(|v| v.name.to_lowercase());
         out
@@ -790,7 +880,11 @@ mod tests {
             driver: "par-7".into(),
             address: 1,
             calibration: Calibration::default(),
-            place: Some(Place { x: 1.0, y: 1.0, r: 1.0 }),
+            place: Some(Place {
+                x: 1.0,
+                y: 1.0,
+                r: 1.0,
+            }),
             aim: None,
             heads: vec![],
         });
@@ -799,7 +893,11 @@ mod tests {
         assert!(festival.fixtures[0].place.is_none());
         store.save_venue(&home).unwrap();
         store.save_venue(&festival).unwrap();
-        let names: Vec<String> = store.list_venues("Home").into_iter().map(|v| v.name).collect();
+        let names: Vec<String> = store
+            .list_venues("Home")
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
         assert_eq!(names, ["Festival / main stage"]);
         assert_eq!(store.load_venue("Home").unwrap(), home);
         store.forget_venue("Festival / main stage");
@@ -848,15 +946,40 @@ mod tests {
     #[test]
     fn areas_cover_zones_and_parts_of_them() {
         let room = Room::default();
-        let stage_left = Area { zones: vec!["stage".into()], part: Some(Part::Left), rect: None };
+        let stage_left = Area {
+            zones: vec!["stage".into()],
+            part: Some(Part::Left),
+            rect: None,
+        };
         assert!(stage_left.contains(&room, 2.0, 2.0));
         assert!(!stage_left.contains(&room, 8.0, 2.0));
-        assert!(!stage_left.contains(&room, 2.0, 8.0), "audience is not the stage");
-        let stage_front = Area { zones: vec!["stage".into()], part: Some(Part::Front), rect: None };
-        assert!(stage_front.contains(&room, 5.0, 3.5), "front of stage faces the audience");
-        let audience_front = Area { zones: vec!["audience".into()], part: Some(Part::Front), rect: None };
-        assert!(audience_front.contains(&room, 5.0, 6.0), "front rows are nearest the stage");
-        let both = Area { zones: vec!["stage".into(), "audience".into()], part: None, rect: None };
+        assert!(
+            !stage_left.contains(&room, 2.0, 8.0),
+            "audience is not the stage"
+        );
+        let stage_front = Area {
+            zones: vec!["stage".into()],
+            part: Some(Part::Front),
+            rect: None,
+        };
+        assert!(
+            stage_front.contains(&room, 5.0, 3.5),
+            "front of stage faces the audience"
+        );
+        let audience_front = Area {
+            zones: vec!["audience".into()],
+            part: Some(Part::Front),
+            rect: None,
+        };
+        assert!(
+            audience_front.contains(&room, 5.0, 6.0),
+            "front rows are nearest the stage"
+        );
+        let both = Area {
+            zones: vec!["stage".into(), "audience".into()],
+            part: None,
+            rect: None,
+        };
         assert_eq!(both.targets(&room).len(), 2);
     }
 }
