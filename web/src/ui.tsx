@@ -9,6 +9,7 @@ export function Slider({
   color = 'var(--accent)',
   format = (v) => `${Math.round(v * 100)}%`,
   tall = false,
+  vertical = false,
 }: {
   value: number
   onChange: (v: number) => void
@@ -17,17 +18,20 @@ export function Slider({
   color?: string
   format?: (v: number) => string
   tall?: boolean
+  /** Upright: drag up for more. */
+  vertical?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const last = useRef(value)
   const at = (e: React.PointerEvent) => {
     const r = ref.current!.getBoundingClientRect()
-    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
+    const v = vertical ? (r.bottom - e.clientY) / r.height : (e.clientX - r.left) / r.width
+    return Math.min(1, Math.max(0, v))
   }
   return (
     <div
       ref={ref}
-      className={`slider ${tall ? 'tall' : ''}`}
+      className={`slider ${tall ? 'tall' : ''} ${vertical ? 'vertical' : ''}`}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
         last.current = at(e)
@@ -42,7 +46,10 @@ export function Slider({
       onPointerUp={() => onDone?.(last.current)}
       onPointerCancel={() => onDone?.(last.current)}
     >
-      <div className="slider-fill" style={{ width: `${value * 100}%`, background: color }} />
+      <div
+        className="slider-fill"
+        style={vertical ? { height: `${value * 100}%`, background: color } : { width: `${value * 100}%`, background: color }}
+      />
       <div className="slider-text">
         <span>{label}</span>
         <span>{format(value)}</span>

@@ -1,0 +1,489 @@
+import { useRef, useState } from 'react'
+import { Fixture, Height, LightFrame, Rect, Room } from './api'
+import { Plan, PointerKind } from './Plan'
+
+export type View = 'plan' | '3d' | 'front'
+export const VIEWS: { id: View; name: string }[] = [
+  { id: 'plan', name: 'Plan' },
+  { id: '3d', name: '3D' },
+  { id: 'front', name: 'Front' },
+]
+
+/** A point in the room; z is set when it is up a wall or on the ceiling. */
+export interface StagePoint {
+  x: number
+  y: number
+  z?: number | null
+}
+
+type Vec = [number, number, number]
+const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+const mul = (a: Vec, k: number): Vec => [a[0] * k, a[1] * k, a[2] * k]
+const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const norm = (a: Vec): Vec => mul(a, 1 / Math.hypot(...a))
+
+export const ceilingOf = (room: Room) => room.ceiling ?? 3
+const heightZ = (h: Height, room: Room) => (h === 'floor' ? 0 : h === 'people' ? 1.5 : ceilingOf(room))
+
+/** How far past the room's edge (on the plan) reaches the top of the wall. */
+export const WALL_REACH = 1.2
+
+/**
+ * A finger past the edge of the plan climbs the wall there: the further
+ * out, the higher, from the aim height at the edge up to the ceiling.
+ */
+export function wallPoint(x: number, y: number, room: Room, height: Height): StagePoint {
+  const over = Math.max(x < 0 ? -x : x - room.width, y < 0 ? -y : y - room.depth, 0)
+  const cx = Math.min(room.width, Math.max(0, x))
+  const cy = Math.min(room.depth, Math.max(0, y))
+  if (over <= 0) return { x: cx, y: cy, z: null }
+  const base = heightZ(height, room)
+  const top = ceilingOf(room)
+  return { x: cx, y: cy, z: base + (top - base) * Math.min(1, over / WALL_REACH) }
+}
+
+interface Props {
+  view: View
+  room: Room
+  fixtures: Fixture[]
+  lights?: LightFrame[]
+  selectedZones?: string[]
+  highlight?: Rect[]
+  /** Follow spot: dragging steers the moving heads. */
+  spot?: boolean
+  height?: Height
+  /** Plan: the raw pointer, for picking zones and drawing a box. */
+  onPointer?: (kind: PointerKind, x: number, y: number) => void
+  onSpot?: (kind: PointerKind, p: StagePoint) => void
+  onLight?: (id: string) => void
+  maxHeight?: string
+}
+
+/** The room as a plan, in 3D or from the front, all driven the same way. */
+export function Stage(props: Props) {
+  const { view, room, spot, height = 'people', onPointer, onSpot } = props
+  if (view === '3d') return <View3D {...props} />
+  if (view === 'front') return <FrontView {...props} />
+  return (
+    <Plan
+      room={room}
+      fixtures={props.fixtures}
+      lights={props.lights}
+      selectedZones={props.selectedZones}
+      highlight={props.highlight}
+      maxHeight={props.maxHeight}
+      pad={spot ? WALL_REACH : undefined}
+      free={spot}
+      onLight={props.onLight}
+      onPointer={(kind, x, y) => {
+        if (spot) onSpot?.(kind, wallPoint(x, y, room, height))
+        else onPointer?.(kind, x, y)
+      }}
+    >
+      {spot && (
+        <g className="walls" pointerEvents="none">
+          <rect
+            x={-WALL_REACH + 0.05}
+            y={-WALL_REACH + 0.05}
+            width={room.width + WALL_REACH * 2 - 0.1}
+            height={room.depth + WALL_REACH * 2 - 0.1}
+            rx={0.15}
+            className="plan-walls"
+          />
+          <text x={room.width / 2} y={-WALL_REACH / 2} fontSize={Math.max(room.width, room.depth) / 30} textAnchor="middle">
+            back wall ↑
+          </text>
+        </g>
+      )}
+    </Plan>
+  )
+}
+
+/* ------------------------------------------------------------------ 3D */
+
+interface Camera {
+  pos: Vec
+  f: Vec
+  r: Vec
+  u: Vec
+  s: number
+  ox: number
+  oy: number
+}
+
+const W3 = 1000
+const H3 = 640
+
+function camera(room: Room, yaw: number, pitch: number, zoom: number): Camera {
+  const H = ceilingOf(room)
+  const c: Vec = [room.width / 2, room.depth / 2, H / 3]
+  const R = 2.2 * Math.max(room.width, room.depth, H) + 1
+  const pos: Vec = add(c, mul([Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)], R))
+  const f = norm(sub(c, pos))
+  const r = norm(cross(f, [0, 0, 1]))
+  const u = cross(r, f)
+  // Fit the room's corners in the frame.
+  const corners: Vec[] = []
+  for (const x of [0, room.width]) for (const y of [0, room.depth]) for (const z of [0, H]) corners.push([x, y, z])
+  const pts = corners.map((p) => {
+    const d = sub(p, pos)
+    const zc = dot(d, f)
+    return [dot(d, r) / zc, -dot(d, u) / zc]
+  })
+  const xs = pts.map((p) => p[0])
+  const ys = pts.map((p) => p[1])
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  const s = Math.min((W3 * 0.86) / (x1 - x0), (H3 * 0.86) / (y1 - y0)) * zoom
+  return { pos, f, r, u, s, ox: W3 / 2 - ((x0 + x1) / 2) * s, oy: H3 / 2 - ((y0 + y1) / 2) * s }
+}
+
+function project(cam: Camera, p: Vec): [number, number, number] {
+  const d = sub(p, cam.pos)
+  const zc = dot(d, cam.f)
+  return [cam.ox + (cam.s * dot(d, cam.r)) / zc, cam.oy - (cam.s * dot(d, cam.u)) / zc, zc]
+}
+
+/** Where a line of sight from the screen meets the room's far surfaces. */
+function pick(cam: Camera, sx: number, sy: number, room: Room): StagePoint {
+  const H = ceilingOf(room)
+  const dir = norm(add(cam.f, add(mul(cam.r, (sx - cam.ox) / cam.s), mul(cam.u, -(sy - cam.oy) / cam.s))))
+  const P = cam.pos
+  const eps = 1e-6
+  let best: { t: number; p: StagePoint } | null = null
+  const consider = (t: number, p: StagePoint) => {
+    if (t > 0 && (!best || t < best.t)) best = { t, p }
+  }
+  const inX = (x: number) => x >= -eps && x <= room.width + eps
+  const inY = (y: number) => y >= -eps && y <= room.depth + eps
+  const inZ = (z: number) => z >= -eps && z <= H + eps
+  // Floor and ceiling, seen from inside.
+  if (Math.abs(dir[2]) > eps) {
+    for (const [z, seen] of [
+      [0, P[2] > 0],
+      [H, P[2] < H],
+    ] as [number, boolean][]) {
+      if (!seen) continue
+      const t = (z - P[2]) / dir[2]
+      const x = P[0] + dir[0] * t
+      const y = P[1] + dir[1] * t
+      if (inX(x) && inY(y)) consider(t, { x, y, z: z > 0 ? z : null })
+    }
+  }
+  // Walls whose inside faces the camera (the far ones).
+  const walls: [number, number, number][] = [
+    [0, 0, 1],
+    [0, room.width, -1],
+    [1, 0, 1],
+    [1, room.depth, -1],
+  ]
+  for (const [axis, at, inward] of walls) {
+    if ((P[axis] - at) * inward > 0) continue // camera inside of this wall's plane: it's a near wall
+    if (Math.abs(dir[axis]) < eps) continue
+    const t = (at - P[axis]) / dir[axis]
+    const hit = add(P, mul(dir, t))
+    const ok = axis === 0 ? inY(hit[1]) : inX(hit[0])
+    if (ok && inZ(hit[2])) consider(t, { x: hit[0], y: hit[1], z: Math.max(0.05, hit[2]) })
+  }
+  if (best) return (best as { p: StagePoint }).p
+  // Off into space: the floor plane, pulled back into the room.
+  const t = Math.abs(dir[2]) > eps ? -P[2] / dir[2] : 1
+  const x = P[0] + dir[0] * t
+  const y = P[1] + dir[1] * t
+  return { x: Math.min(room.width, Math.max(0, x)), y: Math.min(room.depth, Math.max(0, y)), z: null }
+}
+
+const poly = (cam: Camera, pts: Vec[]) =>
+  pts
+    .map((p) => project(cam, p))
+    .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
+    .join(' ')
+
+const rectPts = (r: Rect, z: number): Vec[] => {
+  const [x0, x1] = [Math.min(r.x0, r.x1), Math.max(r.x0, r.x1)]
+  const [y0, y1] = [Math.min(r.y0, r.y1), Math.max(r.y0, r.y1)]
+  return [
+    [x0, y0, z],
+    [x1, y0, z],
+    [x1, y1, z],
+    [x0, y1, z],
+  ]
+}
+
+const circlePts = (x: number, y: number, z: number, r: number): Vec[] =>
+  Array.from({ length: 18 }, (_, i) => [x + r * Math.cos((i / 18) * Math.PI * 2), y + r * Math.sin((i / 18) * Math.PI * 2), z])
+
+function View3D({ room, fixtures, lights = [], selectedZones = [], highlight = [], spot, onPointer, onSpot, onLight, maxHeight }: Props) {
+  const ref = useRef<SVGSVGElement>(null)
+  const [yaw, setYaw] = useState(0.35)
+  const [pitch, setPitch] = useState(0.55)
+  const [zoom, setZoom] = useState(1.15)
+  const drag = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean } | null>(null)
+  const cam = camera(room, yaw, pitch, zoom)
+  const H = ceilingOf(room)
+
+  const toView = (e: React.PointerEvent) => {
+    const svg = ref.current!
+    const pt = svg.createSVGPoint()
+    pt.x = e.clientX
+    pt.y = e.clientY
+    const p = pt.matrixTransform(svg.getScreenCTM()!.inverse())
+    return [p.x, p.y] as const
+  }
+
+  // Walls: draw the far ones (their inside faces the camera).
+  const walls: { pts: Vec[]; far: boolean }[] = [
+    { pts: [[0, 0, 0], [room.width, 0, 0], [room.width, 0, H], [0, 0, H]], far: cam.pos[1] > 0 },
+    { pts: [[0, room.depth, 0], [room.width, room.depth, 0], [room.width, room.depth, H], [0, room.depth, H]], far: cam.pos[1] < room.depth },
+    { pts: [[0, 0, 0], [0, room.depth, 0], [0, room.depth, H], [0, 0, H]], far: cam.pos[0] > 0 },
+    { pts: [[room.width, 0, 0], [room.width, room.depth, 0], [room.width, room.depth, H], [room.width, 0, H]], far: cam.pos[0] < room.width },
+  ]
+
+  return (
+    <svg
+      ref={ref}
+      className="plan stage3d"
+      viewBox={`0 0 ${W3} ${H3}`}
+      style={{ maxHeight, touchAction: 'none' }}
+      role="img"
+      aria-label="The room in 3D"
+      onWheel={(e) => setZoom((z) => Math.min(3, Math.max(0.5, z * (e.deltaY < 0 ? 1.1 : 0.9))))}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        drag.current = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false }
+        if (spot) onSpot?.('down', pick(cam, ...toView(e), room))
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current
+        if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) d.moved = true
+        if (spot) onSpot?.('move', pick(cam, ...toView(e), room))
+        else if (d.moved) {
+          setYaw(d.yaw - (e.clientX - d.x) * 0.008)
+          setPitch(Math.min(1.45, Math.max(0.05, d.pitch + (e.clientY - d.y) * 0.006)))
+        }
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current
+        drag.current = null
+        const p = pick(cam, ...toView(e), room)
+        if (spot) onSpot?.('up', p)
+        else if (d && !d.moved && p.z == null) {
+          onPointer?.('down', p.x, p.y)
+          onPointer?.('up', p.x, p.y)
+        }
+      }}
+    >
+      {walls
+        .filter((w) => w.far)
+        .map((w, i) => (
+          <polygon key={i} points={poly(cam, w.pts)} className="s3-wall" />
+        ))}
+      <polygon points={poly(cam, rectPts({ x0: 0, y0: 0, x1: room.width, y1: room.depth }, 0))} className="s3-floor" />
+      {Array.from({ length: Math.floor(room.width) }, (_, i) => (
+        <polyline key={`x${i}`} points={poly(cam, [[i + 1, 0, 0], [i + 1, room.depth, 0]])} className="s3-grid" />
+      ))}
+      {Array.from({ length: Math.floor(room.depth) }, (_, i) => (
+        <polyline key={`y${i}`} points={poly(cam, [[0, i + 1, 0], [room.width, i + 1, 0]])} className="s3-grid" />
+      ))}
+      {room.zones.map((z) => {
+        const on = selectedZones.includes(z.id)
+        const color = z.color ?? '#888'
+        const pts = rectPts(z.rect, z.floor)
+        const [lx, ly] = project(cam, pts[0])
+        return (
+          <g key={z.id}>
+            <polygon
+              points={poly(cam, pts)}
+              fill={color}
+              fillOpacity={on ? 0.24 : 0.08}
+              stroke={color}
+              strokeOpacity={on ? 1 : 0.5}
+              strokeWidth={on ? 3 : 1.5}
+            />
+            <text x={lx + 6} y={ly + 16} fill={color} fontSize={16} fontWeight={600}>
+              {z.name}
+            </text>
+          </g>
+        )
+      })}
+      {highlight.map((r, i) => (
+        <polygon key={i} points={poly(cam, rectPts(r, 0.01))} className="s3-highlight" />
+      ))}
+      <polygon points={poly(cam, rectPts({ x0: 0, y0: 0, x1: room.width, y1: room.depth }, H))} className="s3-ceiling" />
+
+      {/* Lights that stay put glow where they land. */}
+      {fixtures.map((f, i) => {
+        if (f.aim?.pose) return null
+        const live = lights[i]
+        const spots = (f.heads?.length ? f.heads : [f.place]).map((p, h) => ({ p, c: live?.heads?.[h]?.c ?? live?.c }))
+        return (
+          <g key={f.id} onClick={(e) => (e.stopPropagation(), onLight?.(f.id))} onPointerDown={(e) => e.stopPropagation()}>
+            {spots.map(({ p, c }, h) =>
+              p ? (
+                <polygon
+                  key={h}
+                  points={poly(cam, circlePts(p.x, p.y, 0.02, Math.max(0.15, p.r)))}
+                  fill={c && c !== '#000000' ? c : '#333'}
+                  fillOpacity={c && c !== '#000000' ? 0.45 : 0.3}
+                  stroke={c && c !== '#000000' ? c : '#555'}
+                />
+              ) : null,
+            )}
+          </g>
+        )
+      })}
+
+      {/* Moving heads: a beam from the light to where it lands. */}
+      {fixtures.map((f, i) => {
+        const pose = f.aim?.pose
+        if (!pose) return null
+        const live = lights[i]
+        const c = live?.c ?? '#000000'
+        const lit = c !== '#000000' && live?.at
+        const [px, py, pz] = project(cam, pose.pos as Vec)
+        const size = Math.max(7, (cam.s * 0.14) / pz)
+        let beam = null
+        if (lit && live?.at) {
+          const t: Vec = [live.at[0], live.at[1], live.at[2] ?? 0]
+          const [tx, ty, tz] = project(cam, t)
+          const w = Math.max(6, (cam.s * 0.22) / tz)
+          const n = norm([-(ty - py), tx - px, 0])
+          beam = (
+            <g pointerEvents="none">
+              <polygon
+                points={`${px},${py} ${tx + n[0] * w},${ty + n[1] * w} ${tx - n[0] * w},${ty - n[1] * w}`}
+                fill={c}
+                fillOpacity={0.28}
+              />
+              <ellipse cx={tx} cy={ty} rx={w} ry={w * 0.55} fill={c} fillOpacity={0.75} />
+            </g>
+          )
+        }
+        return (
+          <g key={f.id}>
+            {beam}
+            <g onClick={(e) => (e.stopPropagation(), onLight?.(f.id))} onPointerDown={(e) => !spot && e.stopPropagation()}>
+              <rect x={px - size / 2} y={py - size / 2} width={size} height={size} rx={2} className="s3-mover" />
+              <text x={px + size} y={py + 4} fontSize={13} className="plan-label">
+                {f.name}
+              </text>
+            </g>
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
+/* --------------------------------------------------------------- front */
+
+function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpot, onLight, maxHeight }: Props) {
+  const ref = useRef<SVGSVGElement>(null)
+  const H = ceilingOf(room)
+  const pad = 0.3
+  const fs = Math.max(room.width, H) / 26
+  // Where a front-view spot sits, front to back: the stage's middle.
+  const stage = room.zones.find((z) => z.front === 'bottom') ?? room.zones[0]
+  const depthAt = stage ? (stage.rect.y0 + stage.rect.y1) / 2 : room.depth / 3
+  const toPoint = (e: React.PointerEvent): StagePoint => {
+    const svg = ref.current!
+    const pt = svg.createSVGPoint()
+    pt.x = e.clientX
+    pt.y = e.clientY
+    const p = pt.matrixTransform(svg.getScreenCTM()!.inverse())
+    const z = H - p.y
+    return {
+      x: Math.min(room.width, Math.max(0, p.x)),
+      y: depthAt,
+      z: z <= 0.1 ? (height === 'floor' ? null : 0.01) : Math.min(H, z),
+    }
+  }
+  const sy = (z: number) => H - z
+  return (
+    <svg
+      ref={ref}
+      className="plan front"
+      viewBox={`${-pad} ${-pad} ${room.width + pad * 2} ${H + pad * 2}`}
+      style={{ maxHeight, touchAction: spot ? 'none' : undefined }}
+      role="img"
+      aria-label="The room from the audience"
+      onPointerDown={
+        spot
+          ? (e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              onSpot?.('down', toPoint(e))
+            }
+          : undefined
+      }
+      onPointerMove={
+        spot ? (e) => e.currentTarget.hasPointerCapture(e.pointerId) && onSpot?.('move', toPoint(e)) : undefined
+      }
+      onPointerUp={spot ? (e) => onSpot?.('up', toPoint(e)) : undefined}
+    >
+      <rect x={0} y={0} width={room.width} height={H} className="s3-wall" />
+      <line x1={0} y1={H} x2={room.width} y2={H} className="front-floor" />
+      {room.zones.map((z) => (
+        <line
+          key={z.id}
+          x1={Math.min(z.rect.x0, z.rect.x1)}
+          x2={Math.max(z.rect.x0, z.rect.x1)}
+          y1={sy(z.floor) - 0.03}
+          y2={sy(z.floor) - 0.03}
+          stroke={z.color ?? '#888'}
+          strokeWidth={0.06}
+        />
+      ))}
+      <text x={0.08} y={fs * 1.2} fontSize={fs * 0.8} className="plan-label">
+        ceiling {H.toFixed(1)} m
+      </text>
+      {fixtures.map((f, i) => {
+        const live = lights[i]
+        const c = live?.c ?? '#000000'
+        const lit = c !== '#000000'
+        const pose = f.aim?.pose
+        if (!pose) {
+          if (!f.place || !lit) return null
+          return (
+            <circle
+              key={f.id}
+              cx={f.place.x}
+              cy={H}
+              r={Math.max(0.15, f.place.r * 0.6)}
+              fill={c}
+              fillOpacity={0.5}
+              onClick={() => onLight?.(f.id)}
+            />
+          )
+        }
+        const [px, , pz] = pose.pos
+        const t = live?.at
+        return (
+          <g key={f.id}>
+            {lit && t && (
+              <>
+                <polygon
+                  points={`${px},${sy(pz)} ${t[0] - 0.15},${sy(t[2] ?? 0)} ${t[0] + 0.15},${sy(t[2] ?? 0)}`}
+                  fill={c}
+                  fillOpacity={0.3}
+                  pointerEvents="none"
+                />
+                <ellipse cx={t[0]} cy={sy(t[2] ?? 0)} rx={0.17} ry={0.06} fill={c} fillOpacity={0.8} pointerEvents="none" />
+              </>
+            )}
+            <rect
+              x={px - 0.1}
+              y={sy(pz) - 0.1}
+              width={0.2}
+              height={0.2}
+              rx={0.03}
+              className="plan-mover"
+              onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}
+            />
+          </g>
+        )
+      })}
+    </svg>
+  )
+}

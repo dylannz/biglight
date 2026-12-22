@@ -189,6 +189,37 @@ export interface Layer {
   lights: 'all' | 'fixed' | 'movers'
   motion: 'still' | 'sweep' | 'circle'
   height?: Height
+  /** Aim exactly this high (a follow spot up a wall). */
+  z?: number | null
+}
+
+/** A step of a set list. */
+export interface Cue {
+  look_id: string
+  fade_ms?: number | null
+  note?: string
+}
+
+export interface SetList {
+  id: string
+  name: string
+  cues: Cue[]
+}
+
+/** A saved place for the moving heads. */
+export interface Position {
+  id: string
+  name: string
+  x: number
+  y: number
+  height: Height
+  z?: number | null
+}
+
+export interface Group {
+  key: string
+  name: string
+  level: number
 }
 
 /** How high moving heads aim, above the floor wherever they point. */
@@ -218,6 +249,8 @@ export interface Show {
   looks: Look[]
   drivers: DriverDef[]
   settings: Settings
+  setlists?: SetList[]
+  positions?: Position[]
 }
 
 export interface OutputStatus {
@@ -235,7 +268,8 @@ export interface State {
 
 export interface LightFrame {
   c: string
-  at: [number, number] | null
+  /** Where it lands on the plan, and for a moving head how high. */
+  at: [number, number] | [number, number, number] | null
   heads?: { c: string; at: [number, number] | null }[]
 }
 
@@ -248,6 +282,13 @@ export interface Frame {
   blackout: boolean
   lights: LightFrame[]
   output: OutputStatus
+  groups?: Group[]
+  tempo?: number | null
+  cue?: { list: string; index: number } | null
+  flash?: boolean
+  solo?: string[]
+  out?: string[]
+  hold?: string[]
 }
 
 export interface PlanLight {
@@ -331,6 +372,15 @@ export const api = {
   tryLook: (look: Look, fade_ms = 0) => call<void>('POST', '/api/try', { look, fade_ms }),
   plan: (look: Look) => call<Plan>('POST', '/api/plan', look),
   master: (value: number) => call<void>('POST', '/api/master', { value }),
+  /** Hold a look over the top at full; null lets go. */
+  flash: (what: { id?: string; look?: Look } | null) => call<void>('POST', '/api/flash', what ?? {}),
+  level: (key: string, value: number) => call<void>('POST', '/api/level', { key, value }),
+  tempo: (bpm: number | null) => call<void>('POST', '/api/tempo', { bpm }),
+  /** One light mid-show; no id with 'none' lets every light go. */
+  lightMode: (id: string | null, mode: 'solo' | 'hold' | 'out' | 'none') =>
+    call<void>('POST', '/api/light', { id, mode }),
+  cue: (list: string, to: { index?: number; step?: number } = {}) =>
+    call<{ index: number }>('POST', '/api/cue', { list, ...to }),
   blackout: (on: boolean) => call<void>('POST', '/api/blackout', { on }),
   identify: (id: string, on: boolean) => call<void>('POST', '/api/identify', { id, on }),
   raw: (start: number | null, values: number[] = []) =>

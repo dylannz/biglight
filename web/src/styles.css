@@ -1208,3 +1208,656 @@ table.patch tr.bad td {
 .near-mark.dim-mark {
   opacity: 0.45;
 }
+
+/* ===================================================== Perform screen */
+
+.pf {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.pf button {
+  min-height: 0;
+}
+.pf .grow {
+  flex: 1;
+}
+.pf .dim {
+  color: var(--dim);
+  font-weight: 400;
+}
+.pf-head {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--panel-2);
+}
+.pf-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--dim);
+  min-width: 0;
+}
+.pf-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ok);
+}
+.pf-status.warn .dot {
+  background: var(--warn);
+}
+.pf-status.bad .dot {
+  background: var(--bad);
+}
+.pf-status.bad .text,
+.pf-status.warn .text {
+  color: var(--warn);
+}
+.pf-status .text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pf.phone .pf-status.ok .text {
+  display: none;
+}
+.pf.phone .pf-status {
+  max-width: 34%;
+}
+.pf-now {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.pf-icon {
+  white-space: nowrap;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 8px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 13px;
+}
+.pf-icon.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.pf-chip {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.pf-chip.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* The stage, with its view switch. */
+.pf-stage {
+  position: relative;
+  background: #08080c;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.pf-stage > svg {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+}
+.pf-stage .empty {
+  margin: 8px;
+}
+.pf-views {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  background: #16161fd9;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.pf-views button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pf-views button.on {
+  background: var(--accent);
+  color: #1a1100;
+}
+.pf-where {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  font-size: 12px;
+  color: #c9c9d6;
+  background: #16161fd9;
+  padding: 4px 8px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.pf-menu {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  max-width: 360px;
+  margin-left: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 8px 24px #000a;
+}
+.pf-row {
+  display: flex;
+  gap: 6px;
+}
+.pf-row > * {
+  flex: 1;
+}
+.pf-row button {
+  height: 36px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+.pf-menu button.on,
+.pf-seg button.on,
+.pf-fx button.on,
+.pf-chips button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1a1100;
+  font-weight: 600;
+}
+
+/* Area chips. */
+.pf-chips {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 6px 8px;
+}
+.pf-chips button {
+  flex: none;
+  height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+.pf-chips .sep {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+}
+.pf-side .pf-chips,
+.pf-left .pf-chips {
+  flex-wrap: wrap;
+  padding: 0;
+}
+
+/* The controls under the tabs. */
+.pf-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pf-panel .hint {
+  margin: 0;
+}
+.pf-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  gap: 6px;
+}
+.pf-swatches button {
+  height: 42px;
+  padding: 0;
+  border-radius: 6px;
+}
+.pf-swatches .more {
+  background:
+    linear-gradient(to bottom, transparent, #0b0b10aa),
+    linear-gradient(90deg, #f33, #fb0, #3f6, #3cf, #73f, #f3c);
+}
+.pf-swatches .off {
+  background: #000;
+  font-size: 12px;
+}
+.pf-fx {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pf-fx button {
+  flex: 1 0 auto;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.pf-seg {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.pf-seg button {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  height: 38px;
+  font-size: 13px;
+  background: var(--panel);
+}
+.pf-positions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+}
+.pf-positions button {
+  height: 42px;
+  font-size: 13px;
+}
+.pf-positions .add {
+  border-style: dashed;
+  background: none;
+  color: var(--dim);
+}
+
+/* Looks: tap to go, hold to flash. */
+.pf-looks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.pf-look {
+  height: 58px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: flex-end;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 650;
+  text-shadow: 0 1px 3px #000;
+  box-shadow: inset 0 -30px 24px -14px #0009;
+  touch-action: manipulation;
+}
+.pf-look.on {
+  border: 2px solid #fff;
+}
+.pf-look.held {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.pf-looks.strip {
+  flex: none;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  max-height: 124px;
+  overflow-y: auto;
+}
+.pf-looks.column {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* Tabs (phone: just above the bar). */
+.pf-tabs {
+  flex: none;
+  display: flex;
+  border-top: 1px solid var(--panel-2);
+}
+.pf-tabs button {
+  flex: 1;
+  height: 46px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 600;
+  border-top: 2px solid transparent;
+}
+.pf-tabs button.on {
+  color: var(--accent);
+  border-top-color: var(--accent);
+}
+.pf-side .pf-tabs {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.pf-side .pf-tabs button {
+  height: 36px;
+  border-top: 0;
+  background: var(--panel-2);
+}
+.pf-side .pf-tabs button.on {
+  background: var(--accent);
+  color: #1a1100;
+}
+
+/* Brightness, Go and Blackout. */
+.pf-bar {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.pf-bar .slider {
+  flex: 1;
+  height: 52px;
+  margin: 0;
+}
+.pf .slider-text {
+  padding: 0 10px;
+  font-size: 13px;
+}
+.pf-go {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1a1100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  min-width: 64px;
+  max-width: 120px;
+  line-height: 1.1;
+}
+.pf-go b {
+  font-size: 16px;
+}
+.pf-go span {
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-go.tall {
+  min-height: 64px;
+  max-width: none;
+}
+.pf-blackout {
+  min-width: 80px;
+  background: #000;
+  border-color: var(--bad);
+  font-weight: 700;
+  font-size: 14px;
+}
+.pf-blackout.on {
+  background: var(--bad);
+  color: #fff;
+}
+.pf-tap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.pf-tap span {
+  color: var(--dim);
+}
+.pf-head .pf-tap {
+  height: 34px;
+  flex-direction: row;
+  gap: 6px;
+}
+
+/* Group faders. */
+.pf-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pf-groups .slider {
+  height: 44px;
+  margin: 0;
+}
+.pf-groups.strip {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+/* Set list. */
+.pf-setlist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pf-cue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  text-align: left;
+  min-height: 44px;
+  background: var(--panel);
+}
+.pf-cue .n {
+  width: 18px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.pf-cue .sw {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  flex: none;
+}
+.pf-cue .name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+}
+.pf-cue small {
+  color: var(--dim);
+  font-size: 12px;
+}
+.pf-cue .fade {
+  color: var(--dim);
+  font-size: 12px;
+}
+.pf-cue.on {
+  border-color: var(--accent);
+  background: #2a2112;
+  font-weight: 700;
+}
+.pf-cue.next {
+  border-color: #5a5a6e;
+}
+
+/* Phone: stage on top, controls in thumb reach. */
+.pf.phone .pf-stage {
+  flex: 0 0 auto;
+  height: min(38dvh, 100vw);
+}
+.pf.phone .pf-panel {
+  flex: 1;
+}
+
+/* Tablet: stage and looks | controls | show rail. */
+.pf-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+}
+.pf-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pf-main .pf-stage {
+  flex: 1;
+  border: 1px solid var(--panel-2);
+  border-radius: 6px;
+}
+.pf-side {
+  width: 330px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  min-height: 0;
+}
+.pf-side .pf-panel {
+  padding: 0;
+}
+.pf-side .pf-swatches {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.pf-rail {
+  width: 96px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pf-rail .pf-go {
+  min-height: 72px;
+}
+.pf-rail .pf-tap {
+  min-height: 48px;
+}
+.pf-rail .slider {
+  flex: 1;
+  height: auto;
+  margin: 0;
+}
+.pf-rail .pf-blackout {
+  min-height: 72px;
+  min-width: 0;
+}
+.slider.vertical .slider-fill {
+  inset: auto 0 0 0;
+}
+
+/* Desktop: set list and looks | stage and groups | controls. */
+.pf-left {
+  width: 270px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.pf-left h3 {
+  margin: 8px 0 0;
+}
+.pf-side .pf-row.bottom {
+  flex: none;
+}
+.pf-side .pf-row.bottom .slider {
+  flex: 3;
+  height: 56px;
+  margin: 0;
+}
+.pf.desktop .pf-side {
+  width: 340px;
+}
+
+/* Stage drawings. */
+.plan-walls {
+  fill: #3d7bff0d;
+  stroke: #3d7bff55;
+  stroke-width: 0.03;
+  stroke-dasharray: 0.1 0.08;
+}
+.walls text {
+  fill: #8fb0ff;
+}
+.s3-floor {
+  fill: #14141d;
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.s3-wall {
+  fill: #101018;
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.front .s3-wall {
+  stroke-width: 0.02;
+}
+.s3-ceiling {
+  fill: none;
+  stroke: #2c2c3b;
+  stroke-dasharray: 6 6;
+}
+.s3-grid {
+  fill: none;
+  stroke: #ffffff0d;
+}
+.s3-highlight {
+  fill: #ffffff14;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-dasharray: 8 6;
+}
+.s3-mover {
+  fill: #2c2c3b;
+  stroke: var(--text);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+.front-floor {
+  stroke: #5a5a6e;
+  stroke-width: 0.03;
+}
+
+.pf-side .pf-fx {
+  flex-wrap: wrap;
+}

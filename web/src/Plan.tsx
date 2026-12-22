@@ -19,6 +19,9 @@ export function Plan({
   onTap,
   children,
   maxHeight = '52vh',
+  pad = 0.4,
+  free = false,
+  onLight,
 }: {
   room: Room
   fixtures?: Fixture[]
@@ -32,10 +35,16 @@ export function Plan({
   onTap?: (x: number, y: number) => void
   children?: ReactNode
   maxHeight?: string
+  /** Room around the plan, in metres. */
+  pad?: number
+  /** Report points past the room's edge too (a follow spot up the walls). */
+  free?: boolean
+  /** A light was tapped. */
+  onLight?: (id: string) => void
 }) {
   const ref = useRef<SVGSVGElement>(null)
-  const pad = 0.4
   const fs = Math.max(room.width, room.depth) / 32
+  const ms = Math.min(0.36, fs * 2.6)
 
   const toRoom = (e: React.MouseEvent) => {
     const svg = ref.current!
@@ -43,8 +52,22 @@ export function Plan({
     pt.x = e.clientX
     pt.y = e.clientY
     const p = pt.matrixTransform(svg.getScreenCTM()!.inverse())
+    if (free) return [p.x, p.y] as const
     return [Math.min(room.width, Math.max(0, p.x)), Math.min(room.depth, Math.max(0, p.y))] as const
   }
+
+  // A light can be tapped without starting a drag on the plan.
+  const tap = (id: string) =>
+    onLight && !free
+      ? {
+          onPointerDown: (e: React.PointerEvent) => e.stopPropagation(),
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation()
+            onLight(id)
+          },
+          style: { cursor: 'pointer' },
+        }
+      : {}
 
   return (
     <svg
@@ -148,14 +171,14 @@ export function Plan({
           const hx = Math.min(room.width, Math.max(0, px))
           const hy = Math.min(room.depth, Math.max(0, py))
           return (
-            <g key={f.id}>
+            <g key={f.id} {...tap(f.id)}>
               {live?.at && !dark && (
                 <>
                   <line x1={hx} y1={hy} x2={live.at[0]} y2={live.at[1]} stroke={color} strokeWidth={0.06} strokeOpacity={0.6} />
                   <circle cx={live.at[0]} cy={live.at[1]} r={0.7} fill={color} mask="url(#glowmask)" />
                 </>
               )}
-              <rect x={hx - 0.18} y={hy - 0.18} width={0.36} height={0.36} rx={0.06} className="plan-mover" />
+              <rect x={hx - ms / 2} y={hy - ms / 2} width={ms} height={ms} rx={ms / 6} className="plan-mover" />
               <text x={hx + 0.3} y={hy + fs * 0.35} fontSize={fs * 0.75} className="plan-label">
                 {f.name}
               </text>
@@ -165,7 +188,7 @@ export function Plan({
         if (live?.heads || (f.heads?.length ?? 0) > 0) {
           const n = Math.max(live?.heads?.length ?? 0, f.heads?.length ?? 0)
           return (
-            <g key={f.id}>
+            <g key={f.id} {...tap(f.id)}>
               {Array.from({ length: n }, (_, h) => {
                 const p = f.heads?.[h] ?? f.place
                 if (!p) return null
@@ -188,7 +211,7 @@ export function Plan({
         if (!f.place) return null
         const { x, y, r } = f.place
         return (
-          <g key={f.id}>
+          <g key={f.id} {...tap(f.id)}>
             {!dark && <circle cx={x} cy={y} r={r * 1.3} fill={color} mask="url(#glowmask)" />}
             <circle cx={x} cy={y} r={r} className="plan-spot" />
             <circle cx={x} cy={y} r={0.12} fill={dark ? '#444' : color} />

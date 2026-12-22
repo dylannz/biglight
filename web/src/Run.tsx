@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
   Area,
@@ -14,20 +14,57 @@ import {
   Part,
   PARTS,
   Plan as PlanResult,
+  Position,
   Rect,
   sameArea,
+  SetList,
   throttle,
   zoneRects,
 } from './api'
-import { Plan, PointerKind } from './Plan'
+import { PointerKind } from './Plan'
+import { Stage, StagePoint, View, VIEWS } from './Stage'
 import { useLights } from './store'
 import { ColorPicker, Sheet, Slider, SWATCHES } from './ui'
 
-const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', 'rainbow']
+const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', 'rainbow', 'strobe']
 
-/** The screen people actually use. */
+type Layout = 'phone' | 'tablet' | 'desktop'
+type Tab = 'colour' | 'looks' | 'spot' | 'groups'
+
+/** Phone, tablet or desktop, from the window's size. */
+function useLayout(): Layout {
+  const get = (): Layout => {
+    const w = window.innerWidth
+    const h = window.innerHeight
+    if (w < 700 || (w < 900 && h > w)) return 'phone'
+    if (w < 1280) return 'tablet'
+    return 'desktop'
+  }
+  const [layout, setLayout] = useState(get)
+  useEffect(() => {
+    const on = () => setLayout(get())
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
+  return layout
+}
+
+/** Remembered on this phone between visits. */
+function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => (localStorage.getItem(key) as T) || initial)
+  return [
+    v,
+    (next: T) => {
+      localStorage.setItem(key, next)
+      setV(next)
+    },
+  ]
+}
+
+/** The screen people actually use during the show. */
 export function Run({ openSetup }: { openSetup: () => void }) {
   const { state, frame, say, save } = useLights()
+  const layout = useLayout()
   const [master, setMaster] = useState<number | null>(null)
   const sendMaster = useMemo(() => throttle((v: number) => api.master(v), 60), [])
 
@@ -38,11 +75,23 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const [box, setBox] = useState<Rect | null>(null)
   const [effect, setEffect] = useState<Effect>('solid')
   const [height, setHeight] = useState<Height>('people')
-  const [spot, setSpot] = useState(false)
   const [picking, setPicking] = useState(false)
   const [plan, setPlan] = useState<PlanResult | null>(null)
+  const [view, setView] = useStored<View>('view', 'plan')
+  const [tab, setTab] = useStored<Tab>('tab', 'colour')
+  const [spread, setSpread] = useState<'same' | 'fan'>('same')
+  const [lightMenu, setLightMenu] = useState<string | null>(null)
+  const [setlistOpen, setSetlistOpen] = useState(false)
+  const [locked, setLockedState] = useState(() => localStorage.getItem('locked') === '1')
+  const setLocked = (on: boolean) => {
+    localStorage.setItem('locked', on ? '1' : '')
+    setLockedState(on)
+  }
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const lastSpot = useRef<StagePoint | null>(null)
+  const undo = useRef<{ scratch: Look | null; lookId: string | null }[]>([])
   const sendSpot = useMemo(() => throttle((l: Look) => api.tryLook(l, 0), 50), [])
+  const [listId, setListId] = useStored<string>('setlist', '')
 
   const blackout = frame?.blackout ?? false
   const painted = scratch && !frame?.look_id
@@ -50,26 +99,47 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     if (frame?.look_id) setScratch(null)
   }, [frame?.look_id])
 
+  // The looks strip lives under the stage on bigger screens.
+  const panelTab: Tab = layout !== 'phone' && tab === 'looks' ? 'colour' : layout === 'desktop' && tab === 'groups' ? 'colour' : tab
+  const spot = panelTab === 'spot'
+
   if (!state) return null
   const { room, fixtures, looks } = state.show
+  const positions = state.show.positions ?? []
+  const lists = state.show.setlists ?? []
   const area: Area = box ? { zones: [], rect: box } : { zones, part }
-  const placed = fixtures.some((f) => f.place || f.aim?.pose)
   const movers = fixtures.filter((f) => f.aim?.pose).length
+
+  const remember = () => {
+    undo.current.push({ scratch, lookId: frame?.look_id ?? null })
+    if (undo.current.length > 30) undo.current.shift()
+  }
+  const undoLast = () => {
+    const prev = undo.current.pop()
+    if (!prev) return say('Nothing to undo')
+    if (prev.scratch) {
+      setScratch(prev.scratch)
+      api.tryLook(prev.scratch, 600).catch((e) => say(e.message))
+    } else if (prev.lookId) api.go(prev.lookId).catch((e) => say(e.message))
+    else api.tryLook({ id: '', name: 'Off', layers: [] }, 600)
+  }
 
   const base = (): Look => {
     if (scratch) return scratch
     const active = looks.find((l) => l.id === frame?.look_id)
-    return {
-      id: '',
-      name: 'Painted',
-      layers: active ? structuredClone(active.layers) : [],
-    }
+    return { id: '', name: 'Painted', layers: active ? structuredClone(active.layers) : [] }
   }
 
   const show = async (look: Look, fade = 600) => {
+    remember()
     setScratch(look)
     api.tryLook(look, fade).catch((e) => say(e.message))
     setPlan(await api.plan(look).catch(() => null))
+  }
+
+  const goLook = (id: string) => {
+    remember()
+    api.go(id).catch((e) => say(e.message))
   }
 
   const paint = (color: string, fx = effect) => {
@@ -99,51 +169,72 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const changeHeight = (h: Height) => {
     setHeight(h)
     const look = base()
-    const layer = look.layers.find((l) => sameArea(l.area, area))
+    const layer = spot ? look.layers.find((l) => l.lights === 'movers' && l.area.rect) : look.layers.find((l) => sameArea(l.area, area))
     if (layer) {
       layer.height = h
+      if (spot) layer.z = null
       show(look)
     }
   }
 
-  const spotAt = (x: number, y: number, kind: PointerKind) => {
+  // Follow spot: the moving heads go where the finger is, keeping their colour.
+  const spotAt = (kind: PointerKind, p: StagePoint, h: Height = height, spreadOut = spread) => {
+    lastSpot.current = p
     const look = base()
-    const s = 0.25
-    // Keep the movers' colour: the spot's own if it has one, else what a
-    // set-up mover is showing now, else white.
+    const s = spreadOut === 'fan' ? 0.9 : 0.04
     const held = look.layers.find((l) => l.lights === 'movers' && l.area.rect)
     const i = fixtures.findIndex((f) => f.aim?.pose)
     const now = i >= 0 ? frame?.lights?.[i]?.c : undefined
     const colors = held?.colors ?? (now && now !== '#000000' ? [now] : ['#ffffff'])
     const layer = {
-      ...newLayer(colors, {
-        zones: [],
-        rect: { x0: x - s, y0: y - s, x1: x + s, y1: y + s },
-      }),
+      ...newLayer(colors, { zones: [], rect: { x0: p.x - s, y0: p.y - s, x1: p.x + s, y1: p.y + s } }),
       lights: 'movers' as const,
-      height,
+      height: h,
+      z: p.z ?? null,
     }
     look.layers = [...look.layers.filter((l) => l.lights !== 'movers' || !l.area.rect), layer]
+    if (kind === 'down') remember()
     setScratch(look)
-    if (kind === 'up') show(look, 0)
-    else sendSpot(look)
+    if (kind === 'up') {
+      api.tryLook(look, 0).catch((e) => say(e.message))
+      api.plan(look).then(setPlan, () => null)
+    } else sendSpot(look)
   }
 
   /** Recolour the follow spot where it is (or the movers, before a touch). */
   const spotColor = (hex: string) => {
     const look = base()
     const held = look.layers.find((l) => l.lights === 'movers' && l.area.rect)
-    if (held) {
-      held.colors = [hex]
-      show(look, 300)
-    } else {
-      look.layers = [...look.layers, { ...newLayer([hex]), lights: 'movers' as const, height }]
-      show(look, 300)
-    }
+    if (held) held.colors = [hex]
+    else look.layers = [...look.layers, { ...newLayer([hex]), lights: 'movers' as const, height }]
+    show(look, 300)
+  }
+
+  const goPosition = (p: Position) => {
+    setHeight(p.height)
+    spotAt('down', { x: p.x, y: p.y, z: p.z }, p.height)
+    spotAt('up', { x: p.x, y: p.y, z: p.z }, p.height)
+  }
+
+  const savePosition = async () => {
+    const p = lastSpot.current
+    if (!p) return say('Drag the beams somewhere first')
+    const name = prompt('Name this position (who or what is there?)')
+    if (!name) return
+    const ok = await save((s) => {
+      s.positions = [...(s.positions ?? []), { id: newId(), name, x: p.x, y: p.y, height, z: p.z ?? null }]
+    })
+    if (ok) say(`Saved "${name}"`)
+  }
+
+  const forgetPosition = async (p: Position) => {
+    if (!confirm(`Forget "${p.name}"?`)) return
+    await save((s) => {
+      s.positions = (s.positions ?? []).filter((q) => q.id !== p.id)
+    })
   }
 
   const onPlan = (kind: PointerKind, x: number, y: number) => {
-    if (spot) return spotAt(x, y, kind)
     if (kind === 'down') drag.current = { x, y, moved: false }
     const d = drag.current
     if (!d) return
@@ -157,12 +248,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         // A tap: pick the zone under the finger.
         const z = room.zones.find((z) => {
           const r = z.rect
-          return (
-            x >= Math.min(r.x0, r.x1) &&
-            x <= Math.max(r.x0, r.x1) &&
-            y >= Math.min(r.y0, r.y1) &&
-            y <= Math.max(r.y0, r.y1)
-          )
+          return x >= Math.min(r.x0, r.x1) && x <= Math.max(r.x0, r.x1) && y >= Math.min(r.y0, r.y1) && y <= Math.max(r.y0, r.y1)
         })
         setBox(null)
         if (z) setZones((zs) => (zs.includes(z.id) ? zs.filter((id) => id !== z.id) : [...zs, z.id]))
@@ -188,194 +274,636 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     }
   }
 
-  return (
-    <div className="run">
-      <header className="top">
-        <Status />
-        <button className="ghost icon" onClick={openSetup} aria-label="Set up">
-          ⚙︎ Setup
-        </button>
-      </header>
+  // Go: the next step of the set list running (or picked), else the next look.
+  const list: SetList | undefined =
+    lists.find((l) => l.id === frame?.cue?.list) ?? lists.find((l) => l.id === listId) ?? lists[0]
+  const cueIndex = list && frame?.cue?.list === list.id ? frame.cue.index : -1
+  const nextLook = (() => {
+    if (list) {
+      const c = list.cues[cueIndex + 1]
+      return c ? looks.find((l) => l.id === c.look_id) : undefined
+    }
+    const i = looks.findIndex((l) => l.id === frame?.look_id)
+    return looks[(i + 1) % Math.max(1, looks.length)]
+  })()
+  const go = () => {
+    remember()
+    if (list) {
+      if (cueIndex + 1 >= list.cues.length) return say('That was the last step')
+      api.cue(list.id, { index: cueIndex + 1 }).catch((e) => say(e.message))
+    } else if (nextLook) api.go(nextLook.id).catch((e) => say(e.message))
+  }
+  const back = () => {
+    if (list && cueIndex > 0) api.cue(list.id, { index: cueIndex - 1 }).catch((e) => say(e.message))
+  }
 
-      <div className={`run-main ${fixtures.length ? 'split' : ''}`}>
-        {fixtures.length === 0 ? (
-          <button className="empty" onClick={openSetup}>
-            <b>No lights set up yet</b>
-            <span>Tap here to add your lights - it takes a minute.</span>
+  /* ------------------------------------------------------------ pieces */
+
+  const lightModes = { solo: frame?.solo ?? [], out: frame?.out ?? [], hold: frame?.hold ?? [] }
+  const anyModes = lightModes.solo.length + lightModes.out.length + lightModes.hold.length > 0
+
+  const header = (
+    <header className="pf-head">
+      <Status />
+      <span className="pf-now">
+        <b>{blackout ? 'Blackout' : (frame?.look_name ?? '')}</b>
+        {layout !== 'phone' && nextLook && <span className="dim"> · next: {nextLook.name}</span>}
+      </span>
+      <span className="grow" />
+      {anyModes && (
+        <button className="pf-chip warn" onClick={() => api.lightMode(null, 'none')}>
+          Let all lights go
+        </button>
+      )}
+      {layout === 'desktop' && <TapTempo tempo={frame?.tempo ?? null} />}
+      {lists.length > 0 && layout !== 'desktop' && (
+        <button className="pf-icon" onClick={() => setSetlistOpen(true)}>
+          Set list
+        </button>
+      )}
+      <button className="pf-icon" onClick={undoLast} aria-label="Undo">
+        <Icon d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" />
+      </button>
+      <LockButton locked={locked} setLocked={setLocked} />
+      {!locked && (
+        <button className="pf-icon" onClick={openSetup} aria-label="Setup">
+          <Icon d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15l1.6 1-2 3.4-1.8-.6a7 7 0 0 1-2.2 1.3L14.6 22h-4l-.4-1.9a7 7 0 0 1-2.2-1.3l-1.8.6-2-3.4 1.6-1a7 7 0 0 1 0-2.6l-1.6-1 2-3.4 1.8.6A7 7 0 0 1 10.2 3.9L10.6 2h4l.4 1.9a7 7 0 0 1 2.2 1.3l1.8-.6 2 3.4-1.6 1a7 7 0 0 1 0 2.6z" />
+        </button>
+      )}
+    </header>
+  )
+
+  const menuFixture = fixtures.find((f) => f.id === lightMenu)
+  const stage = (
+    <div className="pf-stage">
+      {fixtures.length === 0 ? (
+        <button className="empty" onClick={openSetup}>
+          <b>No lights set up yet</b>
+          <span>Tap here to add your lights - it takes a minute.</span>
+        </button>
+      ) : (
+        <Stage
+          view={view}
+          room={room}
+          fixtures={fixtures}
+          lights={frame?.lights}
+          selectedZones={box || spot ? [] : zones}
+          highlight={spot || (!zones.length && !part && !box) ? [] : zoneRects(area, room)}
+          spot={spot}
+          height={height}
+          onPointer={onPlan}
+          onSpot={spotAt}
+          onLight={setLightMenu}
+          maxHeight="100%"
+        />
+      )}
+      <div className="pf-views" role="group" aria-label="View">
+        {VIEWS.map((v) => (
+          <button key={v.id} className={view === v.id ? 'on' : ''} onClick={() => setView(v.id)}>
+            {v.name}
           </button>
-        ) : (
-          <div className="run-plan">
-            <Plan
-              room={room}
-              fixtures={fixtures}
-              lights={frame?.lights}
-              selectedZones={box ? [] : zones}
-              highlight={spot ? [] : zoneRects(area, room)}
-              onPointer={onPlan}
-              maxHeight="var(--plan-max)"
-            />
-            {!placed && (
-              <p className="hint center">
-                Place your lights on the room plan (Setup → Lights) to light just part of the room.
-              </p>
+        ))}
+      </div>
+      <div className="pf-where">
+        {spot
+          ? view === 'front'
+            ? 'Drag: across and up'
+            : 'Drag to steer · past the edge climbs the wall'
+          : view === '3d'
+            ? 'Drag to turn · tap a zone or a light'
+            : describeArea(area, room)}
+      </div>
+      {menuFixture && (
+        <div className="pf-menu">
+          <b>{menuFixture.name}</b>
+          <div className="pf-row">
+            {(['solo', 'hold', 'out'] as const).map((m) => (
+              <button
+                key={m}
+                className={lightModes[m].includes(menuFixture.id) ? 'on' : ''}
+                onClick={() => {
+                  api.lightMode(menuFixture.id, lightModes[m].includes(menuFixture.id) ? 'none' : m)
+                  setLightMenu(null)
+                }}
+              >
+                {m === 'solo' ? 'Only this' : m === 'hold' ? 'Keep its colour' : 'Leave it out'}
+              </button>
+            ))}
+          </div>
+          <div className="pf-row">
+            <button onClick={() => api.identify(menuFixture.id, true).then(() => setTimeout(() => api.identify(menuFixture.id, false), 2000))}>
+              Flash it
+            </button>
+            <button onClick={() => setLightMenu(null)}>Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
+  const areaChips = (
+    <div className="pf-chips">
+      <button
+        className={zones.length === 0 && !box && !part ? 'on' : ''}
+        onClick={() => {
+          setZones([])
+          setBox(null)
+          setPart(null)
+        }}
+      >
+        Everywhere
+      </button>
+      {room.zones.map((z) => (
+        <button
+          key={z.id}
+          className={!box && zones.includes(z.id) ? 'on' : ''}
+          style={{ borderColor: z.color ?? undefined }}
+          onClick={() => {
+            setBox(null)
+            setZones((zs) => (zs.includes(z.id) ? zs.filter((id) => id !== z.id) : [...zs, z.id]))
+          }}
+        >
+          {z.name}
+        </button>
+      ))}
+      <span className="sep" />
+      {PARTS.filter((p) => p.id).map((p) => (
+        <button
+          key={p.name}
+          className={!box && part === p.id ? 'on' : ''}
+          onClick={() => {
+            setBox(null)
+            setPart(part === p.id ? null : p.id)
+          }}
+        >
+          {p.name}
+        </button>
+      ))}
+    </div>
+  )
+
+  const swatches = (onPick: (hex: string) => void, more = true) => (
+    <div className="pf-swatches">
+      {SWATCHES.map(([name, hex]) => (
+        <button key={hex} style={{ background: hex }} onClick={() => onPick(hex)} aria-label={name} title={name} />
+      ))}
+      {more && (
+        <>
+          <button className="more" onClick={() => setPicking(true)} aria-label="More colours" title="More colours" />
+          <button className="off" onClick={() => paint('#000000', 'solid')}>
+            Off
+          </button>
+        </>
+      )}
+    </div>
+  )
+
+  const heightButtons = (onChange: (h: Height) => void) =>
+    movers > 0 && (
+      <div className="pf-seg" role="group" aria-label="Moving heads point at">
+        {HEIGHTS.map((h) => (
+          <button key={h.id} className={height === h.id ? 'on' : ''} onClick={() => onChange(h.id)}>
+            {h.name}
+          </button>
+        ))}
+      </div>
+    )
+
+  const colourPanel = (
+    <>
+      {layout !== 'phone' && areaChips}
+      {swatches((hex) => paint(hex))}
+      <div className="pf-fx">
+        {PAINT_EFFECTS.map((fx) => (
+          <button key={fx} className={effect === fx ? 'on' : ''} onClick={() => changeEffect(fx)}>
+            {EFFECTS.find((e) => e.id === fx)?.name}
+          </button>
+        ))}
+      </div>
+      {heightButtons(changeHeight)}
+      {layerPlan && <PlanNote used={layerPlan.used} skipped={layerPlan.skipped} />}
+      {painted && !locked && (
+        <div className="pf-row">
+          <button onClick={saveScratch}>Save as look</button>
+          <button onClick={() => show({ id: '', name: 'Off', layers: [] })}>Clear</button>
+        </div>
+      )}
+    </>
+  )
+
+  const spotPanel = (
+    <>
+      {movers === 0 ? (
+        <p className="hint">Set up a moving head's aim (Setup → Lights) to use the follow spot.</p>
+      ) : (
+        <>
+          <div className="pf-positions">
+            {positions.map((p) => (
+              <button key={p.id} onClick={() => goPosition(p)} onContextMenu={(e) => (e.preventDefault(), !locked && forgetPosition(p))}>
+                {p.name}
+              </button>
+            ))}
+            {!locked && (
+              <button className="add" onClick={savePosition}>
+                + Save here
+              </button>
             )}
           </div>
-        )}
+          <div className="pf-seg">
+            <button className={spread === 'same' ? 'on' : ''} onClick={() => setSpread('same')}>
+              Same spot
+            </button>
+            <button className={spread === 'fan' ? 'on' : ''} onClick={() => setSpread('fan')}>
+              Spread out
+            </button>
+          </div>
+          {heightButtons(changeHeight)}
+          {swatches(spotColor, false)}
+          {positions.length > 0 && !locked && <p className="hint">Press and hold a position to forget it.</p>}
+        </>
+      )}
+    </>
+  )
 
-        <div className="run-side">
-          {fixtures.length > 0 && (
-            <div className="paint">
-              <div className="chips scroll">
-                <button
-                  className={`chip ${!spot && zones.length === 0 && !box ? 'on' : ''}`}
-                  onClick={() => {
-                    setSpot(false)
-                    setZones([])
-                    setBox(null)
-                  }}
-                >
-                  Everywhere
-                </button>
-                {room.zones.map((z) => (
-                  <button
-                    key={z.id}
-                    className={`chip ${!spot && !box && zones.includes(z.id) ? 'on' : ''}`}
-                    style={{ borderColor: z.color ?? undefined }}
-                    onClick={() => {
-                      setSpot(false)
-                      setBox(null)
-                      setZones((zs) => (zs.includes(z.id) ? zs.filter((id) => id !== z.id) : [...zs, z.id]))
-                    }}
-                  >
-                    {z.name}
-                  </button>
-                ))}
-                {movers > 0 && (
-                  <button className={`chip spot ${spot ? 'on' : ''}`} onClick={() => setSpot(!spot)}>
-                    ◎ Follow spot
-                  </button>
-                )}
-              </div>
-              {spot ? (
-                <>
-                  <p className="hint center">Touch the plan and drag - the moving heads follow your finger.</p>
-                  <HeightButtons value={height} onChange={setHeight} />
-                  <div className="swatch-row">
-                    {SWATCHES.map(([name, hex]) => (
-                      <button key={hex} className="swatch" style={{ background: hex }} onClick={() => spotColor(hex)}>
-                        <span>{name}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="chips scroll small">
-                    {PARTS.map((p) => (
-                      <button
-                        key={p.name}
-                        className={`chip ${!box && (part ?? null) === p.id ? 'on' : ''}`}
-                        onClick={() => {
-                          setBox(null)
-                          setPart(p.id)
-                        }}
-                      >
-                        {p.name}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="where">
-                    <b>{describeArea(area, room)}</b>
-                    {layerPlan && <PlanNote used={layerPlan.used} skipped={layerPlan.skipped} />}
-                  </div>
-                  <div className="swatch-row">
-                    {SWATCHES.map(([name, hex]) => (
-                      <button key={hex} className="swatch" style={{ background: hex }} onClick={() => paint(hex)}>
-                        <span>{name}</span>
-                      </button>
-                    ))}
-                    <button className="swatch more" onClick={() => setPicking(true)}>
-                      <span>More…</span>
-                    </button>
-                    <button className="swatch off" onClick={() => paint('#000000', 'solid')}>
-                      <span>Off</span>
-                    </button>
-                  </div>
-                  {movers > 0 && <HeightButtons value={height} onChange={changeHeight} />}
-                  <div className="chips scroll small">
-                    {PAINT_EFFECTS.map((fx) => (
-                      <button key={fx} className={`chip ${effect === fx ? 'on' : ''}`} onClick={() => changeEffect(fx)}>
-                        {EFFECTS.find((e) => e.id === fx)?.name}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-              {painted && (
-                <div className="buttons">
-                  <button onClick={saveScratch}>Save as a look</button>
-                  <button onClick={() => show({ id: '', name: 'Off', layers: [] })}>Clear</button>
-                </div>
-              )}
-            </div>
-          )}
+  const looksGrid = (cls = '') => (
+    <div className={`pf-looks ${cls}`}>
+      {looks.map((look) => (
+        <LookButton key={look.id} look={look} on={frame?.look_id === look.id && !blackout} onGo={() => goLook(look.id)} />
+      ))}
+    </div>
+  )
 
-          <h3>Looks</h3>
-          <div className="looks">
-            {looks.map((look) => {
-              const on = frame?.look_id === look.id && !blackout
-              return (
-                <button
-                  key={look.id}
-                  className={`look ${on ? 'on' : ''}`}
-                  style={{ background: lookBackground(look) }}
-                  onClick={() => api.go(look.id).catch((e) => say(e.message))}
-                >
-                  <span className="look-name">{look.name}</span>
-                  {look.layers.length === 1 && look.layers[0].effect !== 'solid' && (
-                    <span className="look-effect">{EFFECTS.find((e) => e.id === look.layers[0].effect)?.name}</span>
-                  )}
-                  {look.layers.length > 1 && <span className="look-effect">{look.layers.length} parts</span>}
-                </button>
-              )
-            })}
+  const groupsPanel = <Groups />
+
+  const goButton = (cls = '') => (
+    <button className={`pf-go ${cls}`} onClick={go} disabled={!nextLook}>
+      <b>Go</b>
+      {nextLook && <span>{nextLook.name}</span>}
+    </button>
+  )
+
+  const blackoutButton = (
+    <button className={`pf-blackout ${blackout ? 'on' : ''}`} onClick={() => api.blackout(!blackout)}>
+      {blackout ? 'Lights on' : 'Blackout'}
+    </button>
+  )
+
+  const brightness = (vertical = false) => (
+    <Slider
+      vertical={vertical}
+      label={vertical ? '' : 'Brightness'}
+      value={master ?? frame?.master ?? 1}
+      onChange={(v) => {
+        setMaster(v)
+        sendMaster(v)
+      }}
+      onDone={() => setTimeout(() => setMaster(null), 300)}
+      color="linear-gradient(90deg,#3a3a48,#fff3d6)"
+    />
+  )
+
+  const tabs = (which: Tab[]) => (
+    <nav className="pf-tabs">
+      {which.map((t) => (
+        <button key={t} className={panelTab === t ? 'on' : ''} onClick={() => setTab(t)}>
+          {t === 'colour' ? 'Colour' : t === 'looks' ? 'Looks' : t === 'spot' ? 'Spot' : 'Groups'}
+        </button>
+      ))}
+    </nav>
+  )
+
+  const panel = (
+    <div className="pf-panel">
+      {panelTab === 'colour' && colourPanel}
+      {panelTab === 'looks' && (
+        <>
+          {looksGrid()}
+          <p className="hint">Tap to fade to a look. Hold to flash it until you let go.</p>
+        </>
+      )}
+      {panelTab === 'spot' && spotPanel}
+      {panelTab === 'groups' && groupsPanel}
+    </div>
+  )
+
+  const setlistPanel = list && (
+    <SetListPanel
+      lists={lists}
+      list={list}
+      index={cueIndex}
+      onPick={(l) => setListId(l)}
+      onJump={(i) => (remember(), api.cue(list.id, { index: i }).catch((e) => say(e.message)))}
+    />
+  )
+
+  let body: ReactNode
+  if (layout === 'phone') {
+    body = (
+      <div className="pf phone">
+        {header}
+        {stage}
+        {panelTab === 'colour' && areaChips}
+        {panel}
+        {tabs(['colour', 'looks', 'spot', 'groups'])}
+        <footer className="pf-bar">
+          {brightness()}
+          {goButton()}
+          {blackoutButton}
+        </footer>
+      </div>
+    )
+  } else if (layout === 'tablet') {
+    body = (
+      <div className="pf tablet">
+        {header}
+        <div className="pf-body">
+          <div className="pf-main">
+            {stage}
+            {looksGrid('strip')}
+          </div>
+          <aside className="pf-side">
+            {tabs(['colour', 'spot', 'groups'])}
+            {panel}
+          </aside>
+          <div className="pf-rail">
+            {goButton('tall')}
+            <TapTempo tempo={frame?.tempo ?? null} />
+            {brightness(true)}
+            {blackoutButton}
           </div>
         </div>
       </div>
+    )
+  } else {
+    body = (
+      <div className="pf desktop">
+        {header}
+        <div className="pf-body">
+          <aside className="pf-left">
+            {setlistPanel}
+            {list && (
+              <div className="pf-row">
+                <button onClick={back} disabled={cueIndex <= 0}>
+                  Back
+                </button>
+                {goButton('tall')}
+              </div>
+            )}
+            <h3>Looks</h3>
+            {looksGrid('column')}
+            {!list && goButton('tall')}
+          </aside>
+          <div className="pf-main">
+            {stage}
+            <Groups strip />
+          </div>
+          <aside className="pf-side">
+            {tabs(['colour', 'spot'])}
+            {panel}
+            <div className="pf-row bottom">
+              {brightness()}
+              {blackoutButton}
+            </div>
+          </aside>
+        </div>
+      </div>
+    )
+  }
 
-      <footer className="controls">
-        <Slider
-          tall
-          label="Brightness"
-          value={master ?? frame?.master ?? 1}
-          onChange={(v) => {
-            setMaster(v)
-            sendMaster(v)
-          }}
-          onDone={() => setTimeout(() => setMaster(null), 300)}
-          color="linear-gradient(90deg,#3a3a48,#fff3d6)"
-        />
-        <button className={`blackout ${blackout ? 'on' : ''}`} onClick={() => api.blackout(!blackout)}>
-          {blackout ? 'Lights on' : 'Blackout'}
-        </button>
-      </footer>
-
+  return (
+    <>
+      {body}
       {picking && (
         <Sheet title="Pick a colour" onClose={() => setPicking(false)}>
-          <PickAndPaint onPick={(hex) => paint(hex)} />
+          <PickAndPaint onPick={(hex) => (spot ? spotColor(hex) : paint(hex))} />
         </Sheet>
+      )}
+      {setlistOpen && list && (
+        <Sheet title="Set list" onClose={() => setSetlistOpen(false)}>
+          {setlistPanel}
+          <div className="pf-row">
+            <button onClick={back} disabled={cueIndex <= 0}>
+              Back
+            </button>
+            {goButton('tall')}
+          </div>
+        </Sheet>
+      )}
+    </>
+  )
+}
+
+function Icon({ d }: { d: string }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+
+/** Tap to fade to it; hold to flash it until you let go. */
+function LookButton({ look, on, onGo }: { look: Look; on: boolean; onGo: () => void }) {
+  const timer = useRef<number | null>(null)
+  const flashing = useRef(false)
+  const [held, setHeld] = useState(false)
+  const end = () => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
+    if (flashing.current) {
+      flashing.current = false
+      setHeld(false)
+      api.flash(null)
+      return true
+    }
+    return false
+  }
+  return (
+    <button
+      className={`pf-look ${on ? 'on' : ''} ${held ? 'held' : ''}`}
+      style={{ background: lookBackground(look) }}
+      onPointerDown={() => {
+        timer.current = window.setTimeout(() => {
+          flashing.current = true
+          setHeld(true)
+          api.flash({ id: look.id })
+        }, 350)
+      }}
+      onPointerUp={() => {
+        if (!end()) onGo()
+      }}
+      onPointerLeave={() => end()}
+      onPointerCancel={() => end()}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <span>{look.name}</span>
+    </button>
+  )
+}
+
+/** Tap along with the music; hold to go back to each effect's own speed. */
+function TapTempo({ tempo }: { tempo: number | null }) {
+  const taps = useRef<number[]>([])
+  const hold = useRef<number | null>(null)
+  return (
+    <button
+      className="pf-tap"
+      onPointerDown={() => {
+        hold.current = window.setTimeout(() => {
+          hold.current = null
+          taps.current = []
+          api.tempo(null)
+        }, 700)
+      }}
+      onPointerUp={() => {
+        if (hold.current === null) return
+        clearTimeout(hold.current)
+        hold.current = null
+        const now = performance.now()
+        const t = taps.current.filter((x) => now - x < 2500)
+        t.push(now)
+        taps.current = t.slice(-6)
+        if (taps.current.length >= 2) {
+          const gaps = taps.current.slice(1).map((x, i) => x - taps.current[i])
+          const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length
+          api.tempo(Math.round(60000 / avg))
+        }
+      }}
+    >
+      <b>Tap</b>
+      <span>{tempo ? `${Math.round(tempo)} bpm` : 'tempo'}</span>
+    </button>
+  )
+}
+
+/** Locking keeps the show running but hides Setup; hold to unlock. */
+function LockButton({ locked, setLocked }: { locked: boolean; setLocked: (on: boolean) => void }) {
+  const { say } = useLights()
+  const timer = useRef<number | null>(null)
+  if (!locked)
+    return (
+      <button className="pf-icon" onClick={() => setLocked(true)} aria-label="Lock">
+        <Icon d="M7 11V7a5 5 0 0 1 9.9-1M5 11h14v10H5z" />
+      </button>
+    )
+  return (
+    <button
+      className="pf-icon on"
+      aria-label="Locked: hold to unlock"
+      onPointerDown={() => {
+        timer.current = window.setTimeout(() => {
+          setLocked(false)
+          say('Unlocked')
+        }, 1200)
+      }}
+      onPointerUp={() => {
+        if (timer.current) {
+          clearTimeout(timer.current)
+          say('Hold to unlock')
+        }
+      }}
+    >
+      <Icon d="M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z" />
+    </button>
+  )
+}
+
+/** A fader for each zone and each kind of light. */
+function Groups({ strip = false }: { strip?: boolean }) {
+  const { frame } = useLights()
+  const [local, setLocal] = useState<Record<string, number>>({})
+  const send = useMemo(() => {
+    const per: Record<string, (v: number) => void> = {}
+    return (key: string, v: number) => {
+      per[key] ??= throttle((x: number) => api.level(key, x), 80)
+      per[key](v)
+    }
+  }, [])
+  const groups = frame?.groups ?? []
+  if (!groups.length) return null
+  return (
+    <div className={`pf-groups ${strip ? 'strip' : ''}`}>
+      {groups.map((g) => (
+        <Slider
+          key={g.key}
+          label={g.name}
+          color="linear-gradient(90deg,#2c2c3b,#5a5a6e)"
+          value={local[g.key] ?? g.level}
+          onChange={(v) => {
+            setLocal((l) => ({ ...l, [g.key]: v }))
+            send(g.key, v)
+          }}
+          onDone={() =>
+            setTimeout(
+              () =>
+                setLocal((l) => {
+                  const { [g.key]: _, ...rest } = l
+                  return rest
+                }),
+              400,
+            )
+          }
+        />
+      ))}
+      {groups.some((g) => g.level < 0.99) && (
+        <button onClick={() => groups.forEach((g) => api.level(g.key, 1))}>All to full</button>
       )}
     </div>
   )
 }
 
-/** Floor / People / In the air: how high the moving heads aim. */
+function SetListPanel({
+  lists,
+  list,
+  index,
+  onPick,
+  onJump,
+}: {
+  lists: SetList[]
+  list: SetList
+  index: number
+  onPick: (id: string) => void
+  onJump: (i: number) => void
+}) {
+  const { state } = useLights()
+  const looks = state?.show.looks ?? []
+  const fade = state?.show.settings.fade_ms ?? 1500
+  return (
+    <div className="pf-setlist">
+      {lists.length > 1 ? (
+        <select value={list.id} onChange={(e) => onPick(e.target.value)} aria-label="Set list">
+          {lists.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <b>{list.name}</b>
+      )}
+      {list.cues.map((c, i) => {
+        const look = looks.find((l) => l.id === c.look_id)
+        return (
+          <button key={i} className={`pf-cue ${i === index ? 'on' : ''} ${i === index + 1 ? 'next' : ''}`} onClick={() => onJump(i)}>
+            <span className="n">{i + 1}</span>
+            <span className="sw" style={{ background: look ? lookBackground(look) : '#333' }} />
+            <span className="name">
+              {look?.name ?? 'Deleted look'}
+              {c.note && <small>{c.note}</small>}
+            </span>
+            <span className="fade">{((c.fade_ms ?? fade) / 1000).toFixed(1)}s</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Floor / People / Up: how high the moving heads aim. */
 export function HeightButtons({ value, onChange }: { value: Height; onChange: (h: Height) => void }) {
   return (
-    <div className="heights" role="group" aria-label="Moving heads point at">
+    <div className="pf-seg" role="group" aria-label="Moving heads point at">
       {HEIGHTS.map((h) => (
         <button key={h.id} className={value === h.id ? 'on' : ''} onClick={() => onChange(h.id)}>
-          <span aria-hidden="true">{h.icon}</span>
           {h.name}
         </button>
       ))}
@@ -428,7 +956,15 @@ export function PlanNote({
 function Status() {
   const { frame, online, state } = useLights()
   const output = frame?.output ?? state?.output
-  if (!online) return <span className="status bad">● Not connected to the light box</span>
-  if (!output?.connected) return <span className="status warn">● {output?.problem ?? 'No DMX interface'}</span>
-  return <span className="status ok">● Lights connected</span>
+  const [cls, text] = !online
+    ? ['bad', 'Not connected to the light box']
+    : !output?.connected
+      ? ['warn', output?.problem ?? 'No DMX interface']
+      : ['ok', `${state?.show.venue ?? ''} · lights connected`]
+  return (
+    <span className={`pf-status ${cls}`} title={text}>
+      <span className="dot" aria-hidden="true" />
+      <span className="text">{text}</span>
+    </span>
+  )
 }
