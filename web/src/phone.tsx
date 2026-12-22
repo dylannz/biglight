@@ -91,9 +91,47 @@ function castFrom(me: { x: number; y: number }, yaw0: number, s: Surface) {
  */
 let fixed: { yaw0: number; me: { x: number; y: number } } | null = null
 
-/** Fix the room from pointing at `centre` with the phone at (yaw, pitch). */
+/** Fix the room from pointing at `centre` with the phone at (yaw, pitch), standing straight back from it. */
 export function fixRoom(centre: { x: number; y: number }, yaw: number, pitch: number, s: Surface) {
   fixed = { yaw0: yaw, me: { x: centre.x, y: centre.y + reach(pitch, s) } }
+  return fixed
+}
+
+type Reading = { at: { x: number; y: number }; yaw: number; pitch: number }
+
+/**
+ * Fix the room from pointing at two known spots: how steeply you point at
+ * each says how far away each is, and the turn between them says which side
+ * you're on - so where you stand, and which way the room lies, both follow.
+ */
+export function fixRoomFrom(a: Reading, b: Reading, s: Surface) {
+  const D = Math.PI / 180
+  const ra = reach(a.pitch, s)
+  const rb = reach(b.pitch, s)
+  const dx = b.at.x - a.at.x
+  const dy = b.at.y - a.at.y
+  const d = Math.hypot(dx, dy)
+  if (d < 0.05) return fixRoom(a.at, a.yaw, a.pitch, s)
+  // Where the two circles (you are ra from a, rb from b) cross; if the
+  // readings are a little off and they don't, the nearest point between.
+  const along = Math.max(-ra, Math.min(ra, (ra * ra - rb * rb + d * d) / (2 * d)))
+  const off = Math.sqrt(Math.max(0, ra * ra - along * along))
+  const [ux, uy] = [dx / d, dy / d]
+  const base = { x: a.at.x + ux * along, y: a.at.y + uy * along }
+  const wrap = (v: number) => ((((v + 180) % 360) + 360) % 360) - 180
+  const bearing = (me: { x: number; y: number }, t: { x: number; y: number }) =>
+    Math.atan2(t.x - me.x, -(t.y - me.y)) / D
+  const turned = wrap(b.yaw - a.yaw)
+  // Of the two crossings (mirror images), the one where turning from a to b
+  // goes the way the phone did.
+  const me = [1, -1]
+    .map((side) => ({ x: base.x - uy * off * side, y: base.y + ux * off * side }))
+    .sort(
+      (p, q) =>
+        Math.abs(wrap(bearing(p, b.at) - bearing(p, a.at)) - turned) -
+        Math.abs(wrap(bearing(q, b.at) - bearing(q, a.at)) - turned),
+    )[0]
+  fixed = { yaw0: wrap(a.yaw - bearing(me, a.at)), me }
   return fixed
 }
 
@@ -107,7 +145,7 @@ export function PointButton({
   onPoint,
   surface,
   from,
-  centre,
+  marks,
   label = 'Hold and point the phone',
   onStart,
   onEnd,
@@ -119,10 +157,11 @@ export function PointButton({
   surface?: Surface
   from?: () => { x: number; y: number }
   /**
-   * Go where the phone points, not from where the beams are: the first hold
-   * points at this (the middle of the stage edge, where the beams wait) to learn which way the room lies.
+   * Go where the phone points, not from where the beams are: the first two
+   * holds point at these (the beams wait at each) to learn which way the
+   * room lies and where you're standing.
    */
-  centre?: { x: number; y: number }
+  marks?: { x: number; y: number }[]
   label?: string
   onStart?: () => void
   onEnd?: () => void
@@ -135,9 +174,12 @@ export function PointButton({
   move.current = onMove
   const point = useRef(onPoint)
   point.current = onPoint
-  const where = useRef({ surface, from, centre })
-  where.current = { surface, from, centre }
+  const where = useRef({ surface, from, marks })
+  where.current = { surface, from, marks }
   const [isFixed, setFixed] = useState(() => !!fixed)
+  /** Setting up: the first mark's reading, once it's taken. */
+  const [first, setFirst] = useState<Reading | null>(null)
+  const mark = marks?.[first ? 1 : 0]
   /** While learning the room: the latest way the phone pointed. */
   const seen = useRef<[number, number] | null>(null)
 
@@ -150,8 +192,8 @@ export function PointButton({
     const on = (e: DeviceOrientationEvent) => {
       const p = pointing(e)
       if (!p) return
-      const { surface, from, centre } = where.current
-      if (point.current && surface && centre) {
+      const { surface, from, marks } = where.current
+      if (point.current && surface && marks) {
         if (!fixed) {
           seen.current = p
           return
@@ -228,14 +270,14 @@ export function PointButton({
           }
           setHeld(true)
           onStart?.()
-          // Learning the room: the beams wait in the middle, to point the phone at.
-          if (centre && !fixed) onPoint?.(centre.x, centre.y)
+          // Learning the room: the beams wait at the mark, to point the phone at.
+          if (mark && !fixed) onPoint?.(mark.x, mark.y)
         }}
         onPointerUp={() => {
           setHeld(false)
           const p = seen.current
           seen.current = null
-          if (centre && surface && !fixed && p) {
+          if (mark && surface && !fixed && p) {
             // Pointing almost straight up (or down), a phone can't tell which
             // way it faces: learning the room from that would send every beam astray.
             const steep = surface.above ? p[1] : -p[1]
@@ -243,8 +285,10 @@ export function PointButton({
               alert("You're almost underneath it. Step back so you point at it at more of an angle, then try again.")
             else if (steep < 3)
               alert(`That's pointing away from the ${surface.above ? 'ceiling' : 'floor'}. Try again.`)
+            else if (!first) setFirst({ at: mark, yaw: p[0], pitch: p[1] })
             else {
-              fixRoom(centre, p[0], p[1], surface)
+              fixRoomFrom(first, { at: mark, yaw: p[0], pitch: p[1] }, surface)
+              setFirst(null)
               setFixed(true)
             }
           }
@@ -256,19 +300,20 @@ export function PointButton({
         }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {centre && !isFixed
+        {marks && !isFixed
           ? held
-            ? 'Point at the beams (middle of the stage edge)… let go when on them'
-            : '📱 First: hold, point at the beams, let go'
+            ? `Point at the beams (${first ? 'left side' : 'middle of the stage edge'})… let go when on them`
+            : `📱 Setting up, ${first ? 2 : 1} of 2: hold, point at the beams, let go`
           : held
             ? 'Pointing… let go to stop'
             : `📱 ${label}`}
       </button>
-      {centre && isFixed && !held && (
+      {marks && isFixed && !held && (
         <button
           className="ghost point-recentre"
           onClick={() => {
             fixed = null
+            setFirst(null)
             setFixed(false)
           }}
         >
