@@ -34,6 +34,37 @@ function pointing(e: DeviceOrientationEvent): [number, number] | null {
 
 let allowed = false
 
+/** Where the light should land, as you point: a surface `gap` metres above (or below) the hand. */
+export interface Surface {
+  /** How far the surface is from the phone in your hand, in metres. */
+  gap: number
+  /** The surface is above the hand (a ceiling) rather than below it (a floor). */
+  above: boolean
+}
+
+/**
+ * Follows the phone like a laser pointer: where the line out of its top edge
+ * meets the surface. You're taken to be facing the stage when you start, and
+ * standing where the line through the starting spot comes from, so the spot
+ * doesn't jump when you start; after that it's geometry. Tipping the phone
+ * towards straight up (or down) brings the spot towards you, on a ceiling or a
+ * floor alike, and past overhead it carries on behind you.
+ */
+export function caster(start: { x: number; y: number }, yaw0: number, pitch0: number, s: Surface) {
+  const D = Math.PI / 180
+  // Pitch towards the surface: positive means pointing at it.
+  const toward = (p: number) => (s.above ? p : -p)
+  const steep = (p: number) => Math.max(4, Math.min(90, toward(p))) * D
+  const far = (p: number) => Math.min(s.gap / Math.tan(steep(p)), 30)
+  // You, on the plan: back from the start spot, away from the stage.
+  const me = { x: start.x, y: start.y + far(pitch0) }
+  return (yaw: number, pitch: number) => {
+    const a = (yaw - yaw0) * D
+    const h = far(pitch)
+    return { x: me.x + Math.sin(a) * h, y: me.y - Math.cos(a) * h }
+  }
+}
+
 /**
  * Hold the button and point the phone: each small turn of it is passed on as
  * (degrees right, degrees up). Letting go stops, so you can re-hold and carry
@@ -41,11 +72,19 @@ let allowed = false
  */
 export function PointButton({
   onMove,
+  onPoint,
+  surface,
+  from,
   label = 'Hold and point the phone',
   onStart,
   onEnd,
 }: {
-  onMove: (right: number, up: number) => void
+  /** Small turns, in degrees (right, up): for steering a head directly. */
+  onMove?: (right: number, up: number) => void
+  /** Or: where on the plan the phone points, on `surface`, starting at `from`. */
+  onPoint?: (x: number, y: number) => void
+  surface?: Surface
+  from?: () => { x: number; y: number }
   label?: string
   onStart?: () => void
   onEnd?: () => void
@@ -56,15 +95,27 @@ export function PointButton({
   const last = useRef<[number, number] | null>(null)
   const move = useRef(onMove)
   move.current = onMove
+  const point = useRef(onPoint)
+  point.current = onPoint
+  const where = useRef({ surface, from })
+  where.current = { surface, from }
 
   useEffect(() => {
     if (!held) {
       last.current = null
       return
     }
+    let cast: ((yaw: number, pitch: number) => { x: number; y: number }) | null = null
     const on = (e: DeviceOrientationEvent) => {
       const p = pointing(e)
       if (!p) return
+      const { surface, from } = where.current
+      if (point.current && surface && from) {
+        if (!cast) cast = caster(from(), p[0], p[1], surface)
+        const at = cast(p[0], p[1])
+        point.current(at.x, at.y)
+        return
+      }
       const before = last.current
       last.current = p
       if (!before) return
@@ -74,7 +125,7 @@ export function PointButton({
       const up = p[1] - before[1]
       // Pointing straight up or down, the heading spins: ignore the jump.
       if (Math.abs(right) > 25 || Math.abs(up) > 25) return
-      move.current(right, up)
+      move.current?.(right, up)
     }
     window.addEventListener('deviceorientation', on)
     return () => window.removeEventListener('deviceorientation', on)
@@ -221,4 +272,12 @@ export function PhonePointingSetup() {
       )}
     </>
   )
+}
+
+/** Where your hand is: about chest height, so the floor is ~1.2 m below it, or the ceiling (if rehearsing upside down) some way above. */
+export function pointSurface(room: { ceiling?: number; upside_down?: boolean }): Surface {
+  const hand = 1.2
+  return room.upside_down
+    ? { gap: Math.max(0.3, (room.ceiling ?? 2.4) - hand), above: true }
+    : { gap: hand, above: false }
 }

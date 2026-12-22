@@ -1435,6 +1435,10 @@ table.patch tr.bad td {
 .pf-panel .hint {
   margin: 0;
 }
+/* Rows keep their own height: on a short screen the panel scrolls rather than squashing them. */
+.pf-panel > * {
+  flex: none;
+}
 .pf-swatches {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));

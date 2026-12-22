@@ -24,7 +24,7 @@ import {
 import { PointerKind } from './Plan'
 import { Stage, StagePoint, View, VIEWS, WALL_REACH, wallPoint } from './Stage'
 import { useLights } from './store'
-import { PointButton } from './phone'
+import { PointButton, pointSurface } from './phone'
 import { ColorPicker, Sheet, Slider, SWATCHES } from './ui'
 
 const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', 'rainbow', 'strobe']
@@ -536,13 +536,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               const p = lastSpot.current ?? { x: room.width / 2, y: room.depth / 2 }
               aimed.current = { x: p.x, y: p.y }
             }}
-            onMove={(right, up) => {
+            surface={pointSurface(room)}
+            from={() => aimed.current ?? { x: room.width / 2, y: room.depth / 2 }}
+            onPoint={(x, y) => {
               const v = aimed.current
               if (!v) return
-              // Roughly: sweeping the phone 60 degrees crosses the room.
-              const k = Math.max(room.width, room.depth) / 60
-              v.x = Math.max(-WALL_REACH, Math.min(room.width + WALL_REACH, v.x + right * k))
-              v.y = Math.max(-WALL_REACH, Math.min(room.depth + WALL_REACH, v.y - up * k))
+              v.x = Math.max(-WALL_REACH, Math.min(room.width + WALL_REACH, x))
+              v.y = Math.max(-WALL_REACH, Math.min(room.depth + WALL_REACH, y))
               spotAt('move', wallPoint(v.x, v.y, room, height))
             }}
             onEnd={() => {

@@ -39,7 +39,7 @@ import { Plan, PointerKind } from './Plan'
 import { HeightButtons, PlanNote } from './Run'
 import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
-import { canPoint, PhonePointingSetup, PointButton } from './phone'
+import { canPoint, PhonePointingSetup, PointButton, pointSurface } from './phone'
 import { SteerScreen } from './steer'
 import { Icon } from './icons'
 
@@ -1663,6 +1663,7 @@ function AimWizard({
   startZone?: string | null
   onNext?: (id: string, zone: string) => void
 }) {
+  const phoneAt = useRef<{ x: number; y: number } | null>(null)
   const { state, driver, frame, say, save, reload } = useLights()
   const fixture = state?.show.fixtures.find((f) => f.id === id)
   const d = fixture ? driver(fixture.driver) : undefined
@@ -1760,12 +1761,18 @@ function AimWizard({
   }
   const doneSpots = new Set(samples.map((s) => s.spot))
   /** Pointing the phone: turning it right moves the beam right, tipping it up moves it further away. */
-  const phoneMove = (right: number, up: number) => {
-    const dx = right * flip[0]
-    const dy = -up * flip[1]
+  // The phone as a laser pointer onto the floor (or the ceiling, upside
+  // down): each step of where it points becomes a nudge that way on the plan.
+  const phonePoint = (x: number, y: number) => {
+    const p = phoneAt.current
+    if (!p) return
+    const dx = (x - p.x) * flip[0]
+    const dy = (y - p.y) * flip[1]
     const len = Math.hypot(dx, dy)
-    if (len < 0.05) return
-    move(dx / len, dy / len, len)
+    if (len < 0.01) return
+    phoneAt.current = { x, y }
+    // About 25 degrees of the head per metre on the plan.
+    move(dx / len, dy / len, len * 25)
   }
   // The next moving head still to aim (or just the next one along).
   const movers = state.show.fixtures.filter((f) => driver(f.driver)?.caps.moves && f.id !== id)
@@ -1936,7 +1943,14 @@ function AimWizard({
             ? [{ label: `Finish (${samples.length})`, onClick: () => solve(samples), disabled: busy }]
             : []),
         ]}
-        extra={<PointButton onMove={phoneMove} label="Hold and point the phone" />}
+        extra={
+          <PointButton
+            surface={pointSurface(room)}
+            from={() => (phoneAt.current = { x: 0, y: 0 })}
+            onPoint={phonePoint}
+            label="Hold and point the phone"
+          />
+        }
         help={
           <>
             <ul className="howto">
