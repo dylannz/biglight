@@ -2077,3 +2077,7 @@ a.button.primary {
   background: #1a1100;
   color: var(--accent);
 }
+.on-toggle {
+  border-color: var(--accent);
+  color: var(--accent);
+}
