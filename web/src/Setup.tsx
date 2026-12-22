@@ -40,6 +40,7 @@ import { HeightButtons, PlanNote } from './Run'
 import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
 import { canPoint, PhonePointingSetup, PointButton } from './phone'
+import { SteerScreen } from './steer'
 
 type Tab = 'venue' | 'lights' | 'room' | 'looks' | 'setlists' | 'box'
 
@@ -195,8 +196,6 @@ function AimCheck({ id, onClose, onRedo }: { id: string; onClose: () => void; on
   const [aim, setAim] = useState<[number, number] | null>(null)
   const [all, setAll] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [small, setSmall] = useState(false)
-  const last = useRef<[number, number] | null>(null)
   const movers = (state?.show.fixtures ?? []).filter((f) => f.aim?.pose && driver(f.driver)?.caps.moves)
   const touched = useRef(new Set<string>([id]))
   const send = useMemo(
@@ -267,6 +266,31 @@ function AimCheck({ id, onClose, onRedo }: { id: string; onClose: () => void; on
   const offCount = Object.values(verdict).filter((v) => v === 'off').length
   const surface = room.upside_down ? 'the tape on the ceiling' : samples[0]?.ceiling ? 'the spot' : 'the tape'
 
+  if (fixing)
+    return (
+      <SteerScreen
+        title={`Fix spot ${si + 1} of ${samples.length}`}
+        subtitle={fixture.name}
+        onClose={() => setFixing(false)}
+        plan={
+          <Plan room={room} maxHeight="100%">
+            {samples.map((s, i) => (
+              <g key={i} className={`place-dot ${i === si ? 'on' : ''}`}>
+                <circle cx={s.x} cy={s.y} r={r} />
+                <text x={s.x} y={s.y + r * 0.42} fontSize={r * 1.25} textAnchor="middle">
+                  {i + 1}
+                </text>
+              </g>
+            ))}
+          </Plan>
+        }
+        prompt={`Steer it onto ${surface} at spot ${si + 1}, then save that spot.`}
+        onMove={nudge}
+        primary={{ label: busy ? 'Saving…' : `✓ It's on now - save spot ${si + 1}`, onClick: saveSpot, disabled: busy }}
+        secondary={[{ label: 'Cancel', onClick: () => setFixing(false) }]}
+      />
+    )
+
   return (
     <Sheet title={`Check aim: ${fixture.name}`} onClose={onClose}>
       <p className="lead">
@@ -299,87 +323,34 @@ function AimCheck({ id, onClose, onRedo }: { id: string; onClose: () => void; on
           return <rect x={cx - r} y={cy - r} width={r * 2} height={r * 2} rx={r * 0.3} className="plan-mover" />
         })()}
       </Plan>
-      {!fixing ? (
-        <>
-          <div className="buttons">
-            <button
-              className="primary"
-              onClick={() => {
-                setVerdict((v) => ({ ...v, [si]: 'on' }))
-                nextSpot()
-              }}
-            >
-              ✓ On it
-            </button>
-            <button
-              onClick={() => {
-                setVerdict((v) => ({ ...v, [si]: 'off' }))
-                setFixing(true)
-              }}
-            >
-              ✗ It's off
-            </button>
-          </div>
-          {Object.keys(verdict).length > 0 && (
-            <p className={offCount ? 'warn' : 'ok'}>
-              {onCount} on, {offCount} off, of {samples.length} spots.
-              {offCount === 0 && onCount === samples.length && ' Its aim is good - nothing to redo.'}
-              {offCount >= 3 && ' Several are off: redoing its aim will be quicker.'}
-            </p>
-          )}
-        </>
-      ) : (
-        <>
-          <p className="lead">
-            Steer it onto {surface} at spot {si + 1}, then save that spot.
-          </p>
-          <div
-            className="joypad"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              last.current = [e.clientX, e.clientY]
+      <>
+        <div className="buttons">
+          <button
+            className="primary"
+            onClick={() => {
+              setVerdict((v) => ({ ...v, [si]: 'on' }))
+              nextSpot()
             }}
-            onPointerMove={(e) => {
-              if (!last.current) return
-              const [dx, dy] = [e.clientX - last.current[0], e.clientY - last.current[1]]
-              const len = Math.hypot(dx, dy)
-              if (len > 0) nudge(dx / len, dy / len, len * (small ? 0.03 : 0.3))
-              last.current = [e.clientX, e.clientY]
-            }}
-            onPointerUp={() => (last.current = null)}
           >
-            <span>Drag here, or use the arrows - the beam moves the way they point on the plan</span>
-          </div>
-          <div className="nudges">
-            <button aria-label="Move left" onClick={() => nudge(-1, 0, small ? 0.3 : 3)}>
-              ◀
-            </button>
-            <button aria-label="Move right" onClick={() => nudge(1, 0, small ? 0.3 : 3)}>
-              ▶
-            </button>
-            <button aria-label="Move up the plan" onClick={() => nudge(0, -1, small ? 0.3 : 3)}>
-              ▲
-            </button>
-            <button aria-label="Move down the plan" onClick={() => nudge(0, 1, small ? 0.3 : 3)}>
-              ▼
-            </button>
-          </div>
-          <div className="chips">
-            <button className={!small ? 'chip on' : 'chip'} onClick={() => setSmall(false)}>
-              Big moves
-            </button>
-            <button className={small ? 'chip on' : 'chip'} onClick={() => setSmall(true)}>
-              Tiny moves
-            </button>
-          </div>
-          <button className="wide primary" onClick={saveSpot} disabled={busy}>
-            {busy ? 'Saving…' : `✓ It's on now - save spot ${si + 1}`}
+            ✓ On it
           </button>
-          <button className="wide ghost" onClick={() => setFixing(false)}>
-            Cancel
+          <button
+            onClick={() => {
+              setVerdict((v) => ({ ...v, [si]: 'off' }))
+              setFixing(true)
+            }}
+          >
+            ✗ It's off
           </button>
-        </>
-      )}
+        </div>
+        {Object.keys(verdict).length > 0 && (
+          <p className={offCount ? 'warn' : 'ok'}>
+            {onCount} on, {offCount} off, of {samples.length} spots.
+            {offCount === 0 && onCount === samples.length && ' Its aim is good - nothing to redo.'}
+            {offCount >= 3 && ' Several are off: redoing its aim will be quicker.'}
+          </p>
+        )}
+      </>
       <div className="buttons">
         <button onClick={() => setSi((i) => (i - 1 + samples.length) % samples.length)}>‹ Spot</button>
         <button onClick={nextSpot}>Spot ›</button>
@@ -409,7 +380,7 @@ function AimCheck({ id, onClose, onRedo }: { id: string; onClose: () => void; on
  * A moving head is placed where it hangs (with its height); a light that
  * stays put, where its light lands.
  */
-function PlaceLights({ onClose }: { onClose: () => void }) {
+function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }) {
   const { state, driver, save, say, reload } = useLights()
   const fixtures = state?.show.fixtures ?? []
   const moves = (f: Fixture) => !!driver(f.driver)?.caps.moves
@@ -420,7 +391,7 @@ function PlaceLights({ onClose }: { onClose: () => void }) {
         ? [f.place.x, f.place.y]
         : null
   const placed = (f: Fixture) => spotOf(f) !== null
-  const [sel, setSel] = useState(() => (fixtures.find((f) => !placed(f)) ?? fixtures[0])?.id ?? null)
+  const [sel, setSel] = useState(() => start ?? (fixtures.find((f) => !placed(f)) ?? fixtures[0])?.id ?? null)
   const [aiming, setAiming] = useState<string | null>(null)
   const [checking, setChecking] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -1198,7 +1169,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const { state, save, driver, frame } = useLights()
   const original = state?.show.fixtures.find((f) => f.id === id)
   const [f, setLocal] = useState<Fixture | undefined>(original)
-  const [sub, setSub] = useState<'colour' | 'aim' | 'check' | null>(null)
+  const [sub, setSub] = useState<'colour' | 'aim' | 'check' | 'place' | 'details' | 'heads' | null>(null)
   // Aiming one mover after another, on the same spots.
   const [aimId, setAimId] = useState(id)
   const [aimZone, setAimZone] = useState<string | null>(null)
@@ -1255,7 +1226,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
     if (kind === 'up' || kind === 'down' || kind === 'move') setSpot({ x, y, r: spot?.r ?? 1 })
   }
 
-  const open = async (which: 'colour' | 'aim' | 'check') => {
+  const open = async (which: 'colour' | 'aim' | 'check' | 'place' | 'details' | 'heads') => {
     await flush()
     setSub(which)
   }
@@ -1279,179 +1250,181 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
       />
     )
 
+  if (sub === 'place') return <PlaceLights start={id} onClose={() => setSub(null)} />
+
+  const mover = !!d?.caps.moves
+  const pose = original?.aim?.pose
+  const at = original?.aim?.at ?? (pose ? (pose.pos as [number, number, number]) : null)
+  const fromCeiling = room.upside_down
+  const cal = original?.calibration
+  const matched = cal && (cal.red !== 1 || cal.green !== 1 || cal.blue !== 1 || cal.white !== 1 || cal.level !== 1)
+  const placedHeads = (f.heads ?? []).filter(Boolean).length
+  const color = frame?.lights[index]?.c ?? '#222'
+
+  if (sub === 'details')
+    return (
+      <Sheet title={`${f.name}: details`} onClose={() => flush().then(() => setSub(null))}>
+        <label>
+          Name
+          <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        </label>
+        <label>
+          Kind of light
+          <select value={f.driver} onChange={(e) => setF({ ...f, driver: e.target.value })}>
+            {state.drivers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Address
+          <Stepper value={f.address} onChange={(address) => setF({ ...f, address })} format={pad3} />
+        </label>
+        <details className="howto-box">
+          <summary>How to set this on the light</summary>
+          <HowToSet d={d} address={f.address} />
+        </details>
+        <button className="wide primary" onClick={() => flush().then(() => setSub(null))}>
+          Done
+        </button>
+        <button className="wide danger" onClick={remove}>
+          Remove this light
+        </button>
+      </Sheet>
+    )
+
+  if (sub === 'heads')
+    return (
+      <Sheet title={`${f.name}: where each head lands`} onClose={() => flush().then(() => setSub(null))}>
+        <p className="hint">
+          Its {heads} heads can each light a different spot. Tap the plan where the whole light shines, or pick a head
+          and tap where that head shines.
+        </p>
+        <div className="chips">
+          {Array.from({ length: heads + 1 }, (_, h) => (
+            <button key={h} className={head === h ? 'chip on' : 'chip'} onClick={() => setHead(h)}>
+              {h === 0 ? 'All heads' : `Head ${h}`}
+            </button>
+          ))}
+        </div>
+        <Plan
+          room={room}
+          fixtures={[{ ...f }]}
+          lights={frame ? [frame.lights[index] ?? { c: '#ffffff', at: null }] : []}
+          onPointer={place}
+          maxHeight="40vh"
+        />
+        {spot && (
+          <Slider
+            label={head > 0 ? `Size of head ${head}'s patch of light` : 'Size of the patch of light'}
+            value={(spot.r - 0.3) / 3.7}
+            format={(v) => `${(0.3 + v * 3.7).toFixed(1)} m`}
+            onChange={(v) => setSpot({ ...spot, r: 0.3 + v * 3.7 })}
+          />
+        )}
+        <button className="wide primary" onClick={() => flush().then(() => setSub(null))}>
+          Done
+        </button>
+      </Sheet>
+    )
+
+  const m = (v: number) => v.toFixed(2)
   return (
     <Sheet title={f.name} onClose={close}>
-      <label>
-        Name
-        <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-      </label>
-      <label>
-        Kind of light
-        <select value={f.driver} onChange={(e) => setF({ ...f, driver: e.target.value })}>
-          {state.drivers.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Address
-        <Stepper value={f.address} onChange={(address) => setF({ ...f, address })} format={pad3} />
-      </label>
-      <details className="howto-box">
-        <summary>How to set this on the light</summary>
-        <HowToSet d={d} address={f.address} />
-      </details>
-
-      {d?.caps.moves ? (
-        <>
-          <h3>Aim</h3>
-          {original?.aim?.pose ? (
-            <p className="ok">{poseSummary(original.aim.pose)}</p>
-          ) : (
-            <p className="warn">Not set up yet - it needs this before it can be aimed at the stage or audience.</p>
-          )}
-          {original?.aim?.pose && (original.aim.samples?.length ?? 0) > 0 && (
-            <button className="wide primary" onClick={() => open('check')}>
-              🎯 Check its aim
-            </button>
-          )}
-          <WrongPlace id={id} />
-          <button className="wide" onClick={() => open('aim')}>
-            {original?.aim?.pose ? 'Redo aim calibration' : 'Set up aim'}
-          </button>
-        </>
-      ) : (
-        <>
-          <h3>Where does its light land?</h3>
-          <p className="hint">
-            {heads > 0
-              ? `Its ${heads} heads can each light a different spot. Tap the plan where the whole light shines, or pick a head and tap where that head shines.`
-              : "Tap the plan where this light shines. Flash it if you're not sure which one it is."}
-          </p>
-          {heads > 0 && (
-            <div className="chips">
-              {Array.from({ length: heads + 1 }, (_, h) => (
-                <button key={h} className={head === h ? 'chip on' : 'chip'} onClick={() => setHead(h)}>
-                  {h === 0 ? 'All heads' : `Head ${h}`}
-                </button>
-              ))}
-            </div>
-          )}
-          <Plan
-            room={room}
-            fixtures={[{ ...f }]}
-            lights={frame ? [frame.lights[index] ?? { c: '#ffffff', at: null }] : []}
-            onPointer={place}
-            maxHeight="34vh"
-          />
-          {spot && (
-            <Slider
-              label={head > 0 ? `Size of head ${head}'s patch of light` : 'Size of the patch of light'}
-              value={(spot.r - 0.3) / 3.7}
-              format={(v) => `${(0.3 + v * 3.7).toFixed(1)} m`}
-              onChange={(v) => setSpot({ ...spot, r: 0.3 + v * 3.7 })}
-            />
-          )}
-        </>
-      )}
-
-      <div className="buttons">
+      <div className="light-head">
+        <span className="light-swatch" style={{ background: color }} />
+        <div className="light-id">
+          <b>{d?.name ?? 'Unknown type'}</b>
+          <span>
+            DMX channels {channelSpan(f, state.drivers)}
+          </span>
+        </div>
         <FlashButton id={f.id} />
-        {d?.caps.color !== 'single' && <button onClick={() => open('colour')}>Match colours</button>}
       </div>
-      <p className="hint center">Changes are saved as you make them.</p>
+      <div className="tasks">
+        <button className="task" onClick={() => open('details')}>
+          <span className="task-state ok">✓</span>
+          <span className="task-text">
+            <b>Name, type and address</b>
+            <span>Change them, or see how to set the address on the light</span>
+          </span>
+          <span className="task-go">›</span>
+        </button>
+        {mover ? (
+          <>
+            <button className="task" onClick={() => open('place')}>
+              <span className={`task-state ${at ? 'ok' : 'todo'}`}>{at ? '✓' : '1'}</span>
+              <span className="task-text">
+                <b>Where it is</b>
+                <span>
+                  {at
+                    ? `${m(at[0])} m from the left, ${m(at[1])} m from the stage end, ${at[2].toFixed(2)} m ${fromCeiling ? 'from the ceiling' : 'up'}`
+                    : 'Not set - tell it exactly where it is'}
+                </span>
+              </span>
+              <span className="task-go">›</span>
+            </button>
+            <button className="task" onClick={() => open(pose ? 'check' : 'aim')}>
+              <span className={`task-state ${pose ? (pose.error_deg > 6 ? 'warn' : 'ok') : 'todo'}`}>
+                {pose ? (pose.error_deg > 6 ? '!' : '✓') : '2'}
+              </span>
+              <span className="task-text">
+                <b>{pose ? 'Check its aim' : 'Set up its aim'}</b>
+                <span>
+                  {pose
+                    ? pose.error_deg > 6
+                      ? `Its spots disagree by up to ${pose.error_deg.toFixed(0)}° - check which ones are off`
+                      : `Set up - its spots agree to ${pose.error_deg.toFixed(0)}°. Tap to check it lands right`
+                    : `Point it at a few spots so it can aim anywhere${at ? ' (3 spots)' : ''}`}
+                </span>
+              </span>
+              <span className="task-go">›</span>
+            </button>
+            {pose && (
+              <button className="task minor" onClick={() => open('aim')}>
+                <span className="task-state" />
+                <span className="task-text">
+                  <b>Redo its aim from scratch</b>
+                </span>
+                <span className="task-go">›</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <button className="task" onClick={() => open(heads > 0 ? 'heads' : 'place')}>
+            <span className={`task-state ${f.place ? 'ok' : 'todo'}`}>{f.place ? '✓' : '1'}</span>
+            <span className="task-text">
+              <b>Where its light lands</b>
+              <span>
+                {!f.place
+                  ? 'Not on the plan - it only joins looks for the whole room'
+                  : heads > 0
+                    ? `On the plan${placedHeads ? ` · ${placedHeads} of ${heads} heads placed` : ''}`
+                    : `${m(f.place.x)} m from the left, ${m(f.place.y)} m from the stage end, ${(f.place.r * 2).toFixed(1)} m across`}
+              </span>
+            </span>
+            <span className="task-go">›</span>
+          </button>
+        )}
+        {d?.caps.color !== 'single' && (
+          <button className="task" onClick={() => open('colour')}>
+            <span className={`task-state ${matched ? 'ok' : 'opt'}`}>{matched ? '✓' : '○'}</span>
+            <span className="task-text">
+              <b>Match colours</b>
+              <span>
+                {matched ? 'Matched to your other lights' : 'Optional - so its white and colours match the others'}
+              </span>
+            </span>
+            <span className="task-go">›</span>
+          </button>
+        )}
+      </div>
       <button className="wide primary" onClick={close}>
         Done
       </button>
-      <button className="wide danger" onClick={remove}>
-        Remove this light
-      </button>
     </Sheet>
-  )
-}
-
-/**
- * A calibrated mover shown in the wrong place: tap where it really is and
- * the spots already done are worked out again with that in mind (they were
- * probably walked mirror-wise). No need to redo the setup.
- */
-function WrongPlace({ id }: { id: string }) {
-  const { state, say, reload } = useLights()
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [spot, setSpot] = useState<[number, number] | null>(null)
-  const [height, setHeight] = useState<number | null>(null)
-  const fixture = state?.show.fixtures.find((f) => f.id === id)
-  if (!state || !fixture) return null
-  // Where it's shown, kept on the plan even if the maths put it outside.
-  const room = state.show.room
-  const outside = (v: number, max: number) => v < 0 || v > max
-  const shown = fixture.aim?.pose?.pos ?? fixture.aim?.at ?? [room.width / 2, room.depth / 2, (room.ceiling ?? 3) - 0.4]
-  const [ax, ay] = shown
-  const off = outside(ax, room.width) || outside(ay, room.depth)
-  const [px, py] = [Math.min(room.width, Math.max(0, ax)), Math.min(room.depth, Math.max(0, ay))]
-  const known = fixture.aim?.at
-  const posed = !!fixture.aim?.pose
-  if (!open)
-    return (
-      <button className={posed || known ? 'wide ghost' : 'wide'} onClick={() => setOpen(true)}>
-        {known ? '📍 Change where it is' : posed ? '📍 In the wrong place? Set where it is' : '📍 Set where it is'}
-      </button>
-    )
-  const there = spot ?? (known ? [known[0], known[1]] : null)
-  const high = height ?? known?.[2] ?? Math.max(0, Math.min(room.ceiling ?? 3, shown[2]))
-  const apply = async (unmeasured = false) => {
-    if (!unmeasured && !there) return say('Tap where it is first')
-    setBusy(true)
-    try {
-      const res = await api.setWhere(id, unmeasured ? null : [there![0], there![1], high])
-      await reload()
-      if (res.note) say(res.note)
-      const err = res.pose?.error_deg ?? 0
-      say(
-        unmeasured
-          ? 'Worked out from its spots again'
-          : res.fixed
-            ? `Done - and ${res.fixed} were swapped in its setup, so I flipped them.`
-            : err > 5
-              ? `Done, but its spots only fit to about ${err.toFixed(0)}° - redo its aim setup for better aim.`
-              : 'Done',
-      )
-      setOpen(false)
-    } catch (e) {
-      say(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="card">
-      <p className="lead">
-        Tap where {fixture.name} is{there ? '' : ` (it's shown at the dot${off ? ', really outside the room' : ''})`}.
-      </p>
-      <Plan room={room} onTap={(x, y) => setSpot([x, y])} maxHeight="30vh">
-        {there ? (
-          <circle cx={there[0]} cy={there[1]} r={0.18} className="near-mark" />
-        ) : (
-          <circle cx={px} cy={py} r={0.18} className="near-mark dim-mark" />
-        )}
-      </Plan>
-      <Num label={heightLabel(room)} value={high} step={0.1} min={0} max={30} unit=" m" onChange={setHeight} />
-      <p className="hint">From now on it's kept exactly there; its spots only show which way it faces.</p>
-      <button className="wide primary" disabled={busy || !there} onClick={() => apply()}>
-        {busy ? 'Saving…' : 'Put it here'}
-      </button>
-      {known && (
-        <button className="wide ghost" disabled={busy} onClick={() => apply(true)}>
-          Work it out from its spots instead
-        </button>
-      )}
-      <button className="wide ghost" onClick={() => setOpen(false)}>
-        Cancel
-      </button>
-    </div>
   )
 }
 
@@ -1606,7 +1579,18 @@ function spotsFor(zone: Zone): Spot[] {
   ]
 }
 
-function SpotMarks({ spots, current, done }: { spots: Spot[]; current?: number; done?: Set<number> }) {
+function SpotMarks({
+  spots,
+  current,
+  done,
+  r = 0.3,
+}: {
+  spots: Spot[]
+  current?: number
+  done?: Set<number>
+  /** Size of a mark, in metres: small for a small room. */
+  r?: number
+}) {
   return (
     <>
       {spots.map((s, i) => (
@@ -1614,12 +1598,12 @@ function SpotMarks({ spots, current, done }: { spots: Spot[]; current?: number; 
           <circle
             cx={s.x}
             cy={s.y}
-            r={i === current ? 0.42 : 0.3}
+            r={i === current ? r * 1.4 : r}
             fill={done?.has(i) ? '#3ddc84' : i === current ? '#ffb547' : '#ffffff'}
             stroke="#000"
-            strokeWidth={0.05}
+            strokeWidth={r / 6}
           />
-          <text x={s.x} y={s.y + 0.12} fontSize={0.36} textAnchor="middle" fill="#000" fontWeight={700}>
+          <text x={s.x} y={s.y + r * 0.4} fontSize={r * 1.2} textAnchor="middle" fill="#000" fontWeight={700}>
             {i + 1}
           </text>
         </g>
@@ -1702,7 +1686,6 @@ function AimWizard({
   const [si, setSi] = useState(0)
   const [pan, setPan] = useState(0)
   const [tilt, setTilt] = useState(0)
-  const [small, setSmall] = useState(false)
   const [flip, setFlip] = useState<[number, number]>(() => {
     const f = localStorage.getItem('phone-flip')
     return f === '-x' ? [-1, 1] : f === '-y' ? [1, -1] : f === '-xy' ? [-1, -1] : [1, 1]
@@ -1719,7 +1702,6 @@ function AimWizard({
   const [busy, setBusy] = useState(false)
   // Spots kept from a setup that wasn't finished (a reload, a closed sheet).
   const [resume, setResume] = useState(() => (fixture?.aim?.draft?.length ?? 0) > 0)
-  const last = useRef<[number, number] | null>(null)
   const send = useMemo(
     () => throttle((p: number, t: number) => api.manual(id, { color: '#ffffff', pan: p, tilt: t, zoom: 0 }), 40),
     [id],
@@ -1748,6 +1730,7 @@ function AimWizard({
   const at: [number, number, number] | undefined = near ? [near[0], near[1], height ?? guessHeight] : undefined
   const spots = onCeiling ? ceilingSpots(room) : spotsFor(zone)
   const spot = spots[si]
+  const markR = Math.max(room.width, room.depth) / 20
   // Told where it is, 3 spots are plenty; otherwise 4.
   const need = at ? 3 : 4
   /** What the beam is steered onto: tape, or a corner of the ceiling. */
@@ -1760,7 +1743,6 @@ function AimWizard({
     setPan((p) => Math.max(-hp, Math.min(hp, p + dp)))
     setTilt((t) => Math.max(-ht, Math.min(ht, t + dt)))
   }
-  const big = small ? 0.3 : 3
   // Once a few spots are done, the arrows move the beam across the plan the
   // way they point (whichever way up the light is); until then they swing
   // and tip it.
@@ -1778,7 +1760,7 @@ function AimWizard({
     const dy = -up * flip[1]
     const len = Math.hypot(dx, dy)
     if (len < 0.05) return
-    move(dx / len, dy / len, len * (small ? 0.3 : 1))
+    move(dx / len, dy / len, len)
   }
   // The next moving head still to aim (or just the next one along).
   const movers = state.show.fixtures.filter((f) => driver(f.driver)?.caps.moves && f.id !== id)
@@ -1923,6 +1905,64 @@ function AimWizard({
   }
 
   const progress = (n: number) => <div className="progress">Step {n} of 5</div>
+
+  if (!resume && step === 'spot' && spot)
+    return (
+      <SteerScreen
+        title={`Spot ${si + 1} of ${spots.length}`}
+        subtitle={spot.name}
+        onClose={onClose}
+        plan={
+          <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="100%">
+            <SpotMarks spots={spots} current={si} done={doneSpots} r={markR} />
+          </Plan>
+        }
+        prompt={
+          guessed
+            ? `I've pointed it where I think this spot is. Nudge it until the middle of the beam is on ${mark}.`
+            : `Steer the beam until its middle is on ${mark}.`
+        }
+        onMove={move}
+        primary={{ label: busy ? 'Working it out…' : `✓ It's on ${mark}`, onClick: onSpot, disabled: busy }}
+        secondary={[
+          ...(si > 0 ? [{ label: '‹ Back', onClick: () => goTo(si - 1, samples), disabled: busy }] : []),
+          { label: 'Skip', onClick: () => goTo(si + 1, samples), disabled: busy },
+          ...(samples.length >= need
+            ? [{ label: `Finish (${samples.length})`, onClick: () => solve(samples), disabled: busy }]
+            : []),
+        ]}
+        extra={<PointButton onMove={phoneMove} label="Hold and point the phone" />}
+        help={
+          <>
+            <ul className="howto">
+              <li>
+                {onCeiling
+                  ? "Can't see it? It may be on a wall or the floor - keep moving up or down until it lands on the ceiling."
+                  : room.upside_down
+                    ? "Can't see it? It may be on a wall - keep moving until it lands on the ceiling (your stand-in floor)."
+                    : "Can't see it? It may be on the ceiling or a wall - keep moving until it lands on the floor."}
+              </li>
+              <li>
+                Until a few spots are done, the arrows swing and tip the head, so they may go the "wrong" way. After
+                that they move the beam the way they point on the plan.
+              </li>
+              <li>Big moves to get close, then tiny moves to land it. If it can't reach a spot, skip it.</li>
+            </ul>
+            {canPoint() && (
+              <div className="chips">
+                <span className="hint">Phone goes the wrong way?</span>
+                <button className={flip[0] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([-flip[0], flip[1]])}>
+                  Flip left-right
+                </button>
+                <button className={flip[1] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([flip[0], -flip[1]])}>
+                  Flip up-down
+                </button>
+              </div>
+            )}
+          </>
+        }
+      />
+    )
 
   return (
     <Sheet title={`Aim: ${fixture.name}`} onClose={onClose}>
@@ -2168,7 +2208,7 @@ function AimWizard({
               : 'Stick a small piece of tape at each of these 6 spots:'}
           </p>
           <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="30vh">
-            <SpotMarks spots={spots} />
+            <SpotMarks spots={spots} r={markR} />
           </Plan>
           <ol className="howto">
             {spots.map((s, i) => (
@@ -2185,118 +2225,6 @@ function AimWizard({
           >
             {onCeiling ? 'Got it' : "The tape's down"}
           </button>
-        </>
-      )}
-
-      {step === 'spot' && spot && (
-        <>
-          {progress(5)}
-          <p className="spot-title">
-            Spot {si + 1} of {spots.length}
-            <br />
-            <b>{spot.name}</b>
-          </p>
-          <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="18vh">
-            <SpotMarks spots={spots} current={si} done={doneSpots} />
-          </Plan>
-          <p className="lead">
-            {guessed
-              ? `I've pointed it where I think this spot is. Nudge it until the middle of the beam is on ${mark}.`
-              : `Steer the beam until its middle is on ${mark}.`}
-          </p>
-          <div
-            className="joypad"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              last.current = [e.clientX, e.clientY]
-            }}
-            onPointerMove={(e) => {
-              if (!last.current) return
-              const k = small ? 0.03 : 0.3
-              const [dx, dy] = [e.clientX - last.current[0], e.clientY - last.current[1]]
-              const len = Math.hypot(dx, dy)
-              if (len > 0) move(dx / len, dy / len, len * k)
-              last.current = [e.clientX, e.clientY]
-            }}
-            onPointerUp={() => (last.current = null)}
-          >
-            <span>
-              {steer
-                ? 'Drag here, or use the arrows - the beam now moves the way they point on the plan'
-                : 'Drag here, or use the arrows: ◀ ▶ swing it, ▲ ▼ tip it'}
-            </span>
-          </div>
-          <div className="nudges">
-            <button aria-label={steer ? 'Move left' : 'Swing one way'} onClick={() => move(-1, 0, big)}>
-              ◀
-            </button>
-            <button aria-label={steer ? 'Move right' : 'Swing the other way'} onClick={() => move(1, 0, big)}>
-              ▶
-            </button>
-            <button aria-label={steer ? 'Move up the plan' : 'Tip one way'} onClick={() => move(0, -1, big)}>
-              ▲
-            </button>
-            <button aria-label={steer ? 'Move down the plan' : 'Tip the other way'} onClick={() => move(0, 1, big)}>
-              ▼
-            </button>
-          </div>
-          <PointButton onMove={phoneMove} label="Hold and point the phone where the beam should go" />
-          {canPoint() && (
-            <div className="chips">
-              <span className="hint">Goes the wrong way?</span>
-              <button className={flip[0] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([-flip[0], flip[1]])}>
-                Flip left-right
-              </button>
-              <button className={flip[1] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([flip[0], -flip[1]])}>
-                Flip up-down
-              </button>
-            </div>
-          )}
-          {!canPoint() && window.matchMedia('(pointer: coarse)').matches && (
-            <p className="hint">Tip: you can steer by pointing your phone - see Setup → Box → Phone pointing.</p>
-          )}
-          <div className="chips">
-            <button className={!small ? 'chip on' : 'chip'} onClick={() => setSmall(false)}>
-              Big moves
-            </button>
-            <button className={small ? 'chip on' : 'chip'} onClick={() => setSmall(true)}>
-              Tiny moves
-            </button>
-          </div>
-          <details className="howto-box">
-            <summary>Can't see the beam? Going the wrong way?</summary>
-            <ul className="howto">
-              <li>
-                {onCeiling
-                  ? 'It may be pointing at a wall or the floor. Keep tipping (▲ or ▼) until it lands on the ceiling.'
-                  : 'It may be pointing at the ceiling or a wall. Keep tipping (▲ or ▼) until it lands on the floor.'}
-              </li>
-              <li>
-                If swinging right moves the beam left, that's normal - it depends which way the light faces. Just go the
-                other way.
-              </li>
-              <li>Use big moves to get close, then tiny moves to land it exactly.</li>
-              <li>If it really can't reach this spot, skip it.</li>
-            </ul>
-          </details>
-          <button className="wide primary" onClick={onSpot} disabled={busy}>
-            ✓ It's on {mark}
-          </button>
-          {samples.length >= need && (
-            <button className="wide" onClick={() => solve(samples)} disabled={busy}>
-              That's enough - finish with {samples.length} spots
-            </button>
-          )}
-          <div className="buttons">
-            <button onClick={() => goTo(si + 1, samples)} disabled={busy}>
-              Skip this spot
-            </button>
-            {si > 0 && (
-              <button className="ghost" onClick={() => goTo(si - 1, samples)} disabled={busy}>
-                ‹ Back
-              </button>
-            )}
-          </div>
         </>
       )}
 
@@ -2329,7 +2257,7 @@ function AimWizard({
                 api.point(id, x, y, onCeiling ? room.ceiling : undefined).catch((e) => say(e.message))
             }}
           >
-            <SpotMarks spots={spots} />
+            <SpotMarks spots={spots} r={markR} />
             {frame?.lights[index]?.at && (
               <circle cx={frame.lights[index].at![0]} cy={frame.lights[index].at![1]} r={0.15} fill="#fff" />
             )}

@@ -2081,3 +2081,270 @@ a.button.primary {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* ======================================== Steering: one whole screen */
+.steer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.steer-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.steer-x {
+  width: 38px;
+  height: 38px;
+  min-height: 0;
+  padding: 0;
+  flex: none;
+  font-size: 16px;
+}
+.steer-x.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.steer-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.steer-title b {
+  font-size: 17px;
+}
+.steer-title span {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.steer-plan {
+  flex: none;
+  height: 22dvh;
+  min-height: 110px;
+  display: flex;
+  justify-content: center;
+  padding: 0 8px;
+}
+.steer-plan > svg {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+}
+.steer-prompt {
+  flex: none;
+  margin: 6px 12px;
+  font-size: 14px;
+  color: var(--dim);
+  line-height: 1.35;
+}
+.steer-pad {
+  flex: 1;
+  min-height: 140px;
+  margin: 0 8px;
+  position: relative;
+  border: 1px dashed #4a4a5e;
+  border-radius: 6px;
+  background:
+    radial-gradient(circle at center, #ffffff10 0 2px, transparent 3px) center / 28px 28px,
+    #101018;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: grid;
+  place-items: center;
+}
+.steer-hint {
+  color: var(--dim);
+  font-size: 13px;
+  pointer-events: none;
+  text-align: center;
+  padding: 0 70px;
+}
+.steer-arrow {
+  position: absolute;
+  width: 52px;
+  height: 52px;
+  min-height: 0;
+  padding: 0;
+  font-size: 18px;
+  background: #1f1f2bee;
+}
+.steer-arrow.up {
+  top: 6px;
+  left: calc(50% - 26px);
+}
+.steer-arrow.down {
+  bottom: 6px;
+  left: calc(50% - 26px);
+}
+.steer-arrow.left {
+  left: 6px;
+  top: calc(50% - 26px);
+}
+.steer-arrow.right {
+  right: 6px;
+  top: calc(50% - 26px);
+}
+.steer-size {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-height: 0;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.steer-help {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--panel);
+  border-radius: 6px;
+  padding: 10px;
+  overflow-y: auto;
+  font-size: 14px;
+  touch-action: pan-y;
+}
+.steer-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+.steer-bar .point-btn {
+  min-height: 44px;
+  margin: 0;
+}
+.steer-go {
+  min-height: 54px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.steer-row {
+  display: flex;
+  gap: 6px;
+}
+.steer-row button {
+  flex: 1;
+  min-height: 42px;
+}
+@media (max-height: 640px) {
+  .steer-plan {
+    height: 18dvh;
+    min-height: 90px;
+  }
+  .steer-prompt {
+    font-size: 13px;
+    margin: 4px 10px;
+  }
+}
+
+/* =========================================== A light: a short checklist */
+.light-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0 10px;
+}
+.light-swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  flex: none;
+  border: 1px solid var(--line);
+}
+.light-id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.light-id span {
+  color: var(--dim);
+  font-size: 13px;
+}
+.light-head > button {
+  flex: none;
+}
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 10px;
+  min-height: 60px;
+  background: var(--panel-2);
+}
+.task.minor {
+  min-height: 44px;
+  background: none;
+  padding: 6px 10px;
+}
+.task.minor b {
+  font-weight: 500;
+  color: var(--dim);
+}
+.task-state {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+.task-state.ok {
+  background: #1d3a2a;
+  color: var(--ok);
+}
+.task-state.todo {
+  background: var(--accent);
+  color: #1a1100;
+}
+.task-state.warn {
+  background: #4a2a14;
+  color: var(--warn);
+}
+.task-state.opt {
+  color: var(--dim);
+  border: 1px solid var(--line);
+}
+.task-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.task-text span {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.3;
+}
+.task-go {
+  color: var(--dim);
+  font-size: 20px;
+}
