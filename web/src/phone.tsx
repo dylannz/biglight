@@ -51,18 +51,38 @@ export interface Surface {
  * floor alike, and past overhead it carries on behind you.
  */
 export function caster(start: { x: number; y: number }, yaw0: number, pitch0: number, s: Surface) {
+  return castFrom({ x: start.x, y: start.y + reach(pitch0, s) }, yaw0, s)
+}
+
+/** How far out (across the plan) the line meets the surface, at this pitch. */
+function reach(pitch: number, s: Surface) {
   const D = Math.PI / 180
   // Pitch towards the surface: positive means pointing at it.
-  const toward = (p: number) => (s.above ? p : -p)
-  const steep = (p: number) => Math.max(4, Math.min(90, toward(p))) * D
-  const far = (p: number) => Math.min(s.gap / Math.tan(steep(p)), 30)
-  // You, on the plan: back from the start spot, away from the stage.
-  const me = { x: start.x, y: start.y + far(pitch0) }
+  const toward = s.above ? pitch : -pitch
+  return Math.min(s.gap / Math.tan(Math.max(4, Math.min(90, toward)) * D), 30)
+}
+
+/** From you, standing at `me` on the plan, having faced the stage at heading `yaw0`. */
+function castFrom(me: { x: number; y: number }, yaw0: number, s: Surface) {
+  const D = Math.PI / 180
   return (yaw: number, pitch: number) => {
     const a = (yaw - yaw0) * D
-    const h = far(pitch)
+    const h = reach(pitch, s)
     return { x: me.x + Math.sin(a) * h, y: me.y - Math.cos(a) * h }
   }
+}
+
+/**
+ * Which way the room lies from the phone, once you've pointed it at the
+ * middle of the room: from then on the beams go wherever it points. Kept
+ * while the page is open (the phone's heading is only steady within a visit).
+ */
+let fixed: { yaw0: number; me: { x: number; y: number } } | null = null
+
+/** Fix the room from pointing at `centre` with the phone at (yaw, pitch). */
+export function fixRoom(centre: { x: number; y: number }, yaw: number, pitch: number, s: Surface) {
+  fixed = { yaw0: yaw, me: { x: centre.x, y: centre.y + reach(pitch, s) } }
+  return fixed
 }
 
 /**
@@ -75,6 +95,7 @@ export function PointButton({
   onPoint,
   surface,
   from,
+  centre,
   label = 'Hold and point the phone',
   onStart,
   onEnd,
@@ -85,6 +106,11 @@ export function PointButton({
   onPoint?: (x: number, y: number) => void
   surface?: Surface
   from?: () => { x: number; y: number }
+  /**
+   * Go where the phone points, not from where the beams are: the first hold
+   * points at this (the middle of the room) to learn which way the room lies.
+   */
+  centre?: { x: number; y: number }
   label?: string
   onStart?: () => void
   onEnd?: () => void
@@ -97,8 +123,11 @@ export function PointButton({
   move.current = onMove
   const point = useRef(onPoint)
   point.current = onPoint
-  const where = useRef({ surface, from })
-  where.current = { surface, from }
+  const where = useRef({ surface, from, centre })
+  where.current = { surface, from, centre }
+  const [isFixed, setFixed] = useState(() => !!fixed)
+  /** While learning the room: the latest way the phone pointed. */
+  const seen = useRef<[number, number] | null>(null)
 
   useEffect(() => {
     if (!held) {
@@ -109,7 +138,16 @@ export function PointButton({
     const on = (e: DeviceOrientationEvent) => {
       const p = pointing(e)
       if (!p) return
-      const { surface, from } = where.current
+      const { surface, from, centre } = where.current
+      if (point.current && surface && centre) {
+        if (!fixed) {
+          seen.current = p
+          return
+        }
+        const at = castFrom(fixed.me, fixed.yaw0, surface)(p[0], p[1])
+        point.current(at.x, at.y)
+        return
+      }
       if (point.current && surface && from) {
         if (!cast) cast = caster(from(), p[0], p[1], surface)
         const at = cast(p[0], p[1])
@@ -167,29 +205,56 @@ export function PointButton({
       </button>
     )
   return (
-    <button
-      className={`wide point-btn ${held ? 'held' : ''}`}
-      onPointerDown={(e) => {
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId)
-        } catch {
-          /* not a real pointer */
-        }
-        setHeld(true)
-        onStart?.()
-      }}
-      onPointerUp={() => {
-        setHeld(false)
-        onEnd?.()
-      }}
-      onPointerCancel={() => {
-        setHeld(false)
-        onEnd?.()
-      }}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      {held ? 'Pointing… let go to stop' : `📱 ${label}`}
-    </button>
+    <>
+      <button
+        className={`wide point-btn ${held ? 'held' : ''}`}
+        onPointerDown={(e) => {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId)
+          } catch {
+            /* not a real pointer */
+          }
+          setHeld(true)
+          onStart?.()
+          // Learning the room: the beams wait in the middle, to point the phone at.
+          if (centre && !fixed) onPoint?.(centre.x, centre.y)
+        }}
+        onPointerUp={() => {
+          setHeld(false)
+          const p = seen.current
+          seen.current = null
+          if (centre && surface && !fixed && p) {
+            fixRoom(centre, p[0], p[1], surface)
+            setFixed(true)
+          }
+          onEnd?.()
+        }}
+        onPointerCancel={() => {
+          setHeld(false)
+          onEnd?.()
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {centre && !isFixed
+          ? held
+            ? 'Point at the middle of the room… let go when you are on it'
+            : '📱 First: hold, point at the middle of the room, let go'
+          : held
+            ? 'Pointing… let go to stop'
+            : `📱 ${label}`}
+      </button>
+      {centre && isFixed && !held && (
+        <button
+          className="ghost point-recentre"
+          onClick={() => {
+            fixed = null
+            setFixed(false)
+          }}
+        >
+          Moved? Recentre the phone
+        </button>
+      )}
+    </>
   )
 }
 

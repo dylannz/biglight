@@ -2468,3 +2468,11 @@ a.button.primary {
   gap: 10px;
   margin-bottom: 6px;
 }
+.point-recentre {
+  min-height: 0;
+  padding: 4px;
+  margin-top: -4px;
+  font-size: 13px;
+  color: var(--dim);
+  align-self: center;
+}
