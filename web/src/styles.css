@@ -1861,3 +1861,86 @@ table.patch tr.bad td {
 .pf-side .pf-fx {
   flex-wrap: wrap;
 }
+
+/* Setup: set lists. */
+.cue-edit .cue-top {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.cue-edit .cue-top select {
+  margin: 0;
+  flex: 1;
+}
+.cue-edit .grid2 label {
+  margin: 6px 0;
+}
+.pick-looks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+}
+.pick-looks button {
+  height: 48px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 650;
+  text-shadow: 0 1px 3px #000;
+  display: flex;
+  align-items: flex-end;
+}
+.todo-box {
+  background: #2a2112;
+  border: 1px solid #6b4e1c;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+/* Wide screens: Setup's tabs down the side; sheets open beside the list. */
+@media (min-width: 900px) {
+  .setup {
+    max-width: none;
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 12px;
+  }
+  .setup > .top {
+    grid-column: 1 / -1;
+  }
+  .setup > .tabs {
+    flex-direction: column;
+    align-self: start;
+    position: sticky;
+    top: 8px;
+  }
+  .setup > .tabs button {
+    flex: none;
+    text-align: left;
+  }
+  .setup .page {
+    margin: 0;
+    max-width: 640px;
+  }
+  .sheet-back {
+    align-items: stretch !important;
+    justify-content: flex-end;
+    background: #0007;
+  }
+  .sheet {
+    max-width: 540px;
+    max-height: none;
+    height: 100%;
+    border-radius: 0 !important;
+    border-left: 1px solid var(--line);
+    animation: from-right 0.18s ease-out;
+  }
+}
+@keyframes from-right {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+}

@@ -29,6 +29,7 @@ import {
   Pose,
   Room,
   Sample,
+  SetList,
   throttle,
   Zone,
   zoneRects,
@@ -38,7 +39,7 @@ import { HeightButtons, PlanNote } from './Run'
 import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
 
-type Tab = 'venue' | 'lights' | 'room' | 'looks' | 'box'
+type Tab = 'venue' | 'lights' | 'room' | 'looks' | 'setlists' | 'box'
 
 export function Setup({ close }: { close: () => void }) {
   const [tab, setTab] = useState<Tab>('lights')
@@ -60,6 +61,7 @@ export function Setup({ close }: { close: () => void }) {
             ['lights', 'Lights'],
             ['room', 'Room'],
             ['looks', 'Looks'],
+            ['setlists', 'Set lists'],
             ['box', 'Box'],
           ] as [Tab, string][]
         ).map(([id, name]) => (
@@ -72,6 +74,7 @@ export function Setup({ close }: { close: () => void }) {
       {tab === 'lights' && <LightsTab />}
       {tab === 'room' && <RoomTab />}
       {tab === 'looks' && <LooksTab />}
+      {tab === 'setlists' && <SetListsTab />}
       {tab === 'box' && <BoxTab />}
     </div>
   )
@@ -106,6 +109,15 @@ function LightsTab() {
           <button onClick={() => setSheet(true)}>Address sheet</button>
         </div>
       )}
+      {(() => {
+        const todo = fixtures.filter((f) => (driver(f.driver)?.caps.moves ? !f.aim?.pose : !f.place)).length
+        return todo > 0 && clashes.size === 0 ? (
+          <p className="todo-box">
+            {todo} of {fixtures.length} light{fixtures.length > 1 ? 's' : ''} still need{todo === 1 ? 's' : ''} placing
+            or aiming before they can light just part of the room.
+          </p>
+        ) : null
+      })()}
       {clashes.size > 0 && (
         <p className="warn-box">
           {clashes.size} lights have addresses that run into each other, so they'll do strange things. Fix the addresses
@@ -2099,6 +2111,151 @@ function LooksTab() {
       </button>
       {editing && <LookEditor look={editing} onClose={() => setEditing(null)} />}
     </section>
+  )
+}
+
+/* ------------------------------------------------------------- set lists */
+
+function SetListsTab() {
+  const { state, save } = useLights()
+  const [editing, setEditing] = useState<string | null>(null)
+  if (!state) return null
+  const lists = state.show.setlists ?? []
+  const add = async () => {
+    const id = newId()
+    const ok = await save((s) => {
+      s.setlists = [...(s.setlists ?? []), { id, name: `Set ${lists.length + 1}`, cues: [] }]
+    })
+    if (ok) setEditing(id)
+  }
+  return (
+    <section className="page">
+      <p className="lead">
+        A set list is your looks in the order of the show. On the main screen, Go steps to the next one with its own
+        fade.
+      </p>
+      {lists.map((l) => (
+        <div key={l.id} className="row">
+          <button className="row-main" onClick={() => setEditing(l.id)}>
+            <b>{l.name}</b>
+            <span>
+              {l.cues.length} step{l.cues.length === 1 ? '' : 's'}
+            </span>
+          </button>
+        </div>
+      ))}
+      <button className="wide primary" onClick={add}>
+        + New set list
+      </button>
+      {editing && <SetListEditor id={editing} onClose={() => setEditing(null)} />}
+    </section>
+  )
+}
+
+function SetListEditor({ id, onClose }: { id: string; onClose: () => void }) {
+  const { state, save } = useLights()
+  const list = state?.show.setlists?.find((l) => l.id === id)
+  if (!state || !list) return null
+  const looks = state.show.looks
+  const change = (fn: (l: SetList) => void) =>
+    save((s) => {
+      const l = s.setlists?.find((x) => x.id === id)
+      if (l) fn(l)
+    })
+  return (
+    <Sheet title={list.name} onClose={onClose}>
+      <label>
+        Name
+        <input
+          defaultValue={list.name}
+          onBlur={(e) => {
+            const name = e.target.value.trim()
+            if (name) change((l) => void (l.name = name))
+          }}
+        />
+      </label>
+      <h3>Steps</h3>
+      {list.cues.length === 0 && <p className="hint">Tap looks below to add them in the order of the show.</p>}
+      {list.cues.map((c, i) => (
+        <div key={`${i}-${c.look_id}`} className="card cue-edit">
+          <div className="cue-top">
+            <b>{i + 1}</b>
+            <select
+              value={c.look_id}
+              onChange={(e) => change((l) => void (l.cues[i].look_id = e.target.value))}
+              aria-label="Look"
+            >
+              {looks.map((look) => (
+                <option key={look.id} value={look.id}>
+                  {look.name}
+                </option>
+              ))}
+            </select>
+            <div className="updown">
+              <button onClick={() => change((l) => move(l.cues, i, -1))} disabled={i === 0} aria-label="Earlier">
+                ↑
+              </button>
+              <button
+                onClick={() => change((l) => move(l.cues, i, 1))}
+                disabled={i === list.cues.length - 1}
+                aria-label="Later"
+              >
+                ↓
+              </button>
+            </div>
+          </div>
+          <div className="grid2">
+            <label>
+              Fade (seconds)
+              <input
+                inputMode="decimal"
+                defaultValue={c.fade_ms == null ? '' : String(c.fade_ms / 1000)}
+                placeholder={String(state.show.settings.fade_ms / 1000)}
+                onBlur={(e) => {
+                  const v = parseFloat(e.target.value)
+                  change((l) => void (l.cues[i].fade_ms = isNaN(v) ? null : Math.round(Math.max(0, v) * 1000)))
+                }}
+              />
+            </label>
+            <label>
+              Note
+              <input
+                defaultValue={c.note ?? ''}
+                placeholder="Song, part…"
+                onBlur={(e) => change((l) => void (l.cues[i].note = e.target.value))}
+              />
+            </label>
+          </div>
+          <button className="danger" onClick={() => change((l) => void l.cues.splice(i, 1))}>
+            Remove step
+          </button>
+        </div>
+      ))}
+      <h3>Add a step</h3>
+      <div className="pick-looks">
+        {looks.map((look) => (
+          <button
+            key={look.id}
+            style={{ background: lookBackground(look) }}
+            onClick={() => change((l) => void l.cues.push({ look_id: look.id }))}
+          >
+            {look.name}
+          </button>
+        ))}
+      </div>
+      <button
+        className="wide danger"
+        onClick={async () => {
+          if (!confirm(`Delete the set list "${list.name}"?`)) return
+          onClose()
+          await save((s) => {
+            s.setlists = (s.setlists ?? []).filter((l) => l.id !== id)
+          })
+        }}
+      >
+        Delete this set list
+      </button>
+    </Sheet>
   )
 }
 
