@@ -2030,3 +2030,50 @@ a.button.primary {
   stroke: var(--accent);
   stroke-width: 0.06;
 }
+.place-dot circle,
+.place-dot rect {
+  fill: #2c2c3b;
+  stroke: #8a8aa0;
+  stroke-width: 0.012;
+}
+.place-dot text {
+  fill: #c9c9d6;
+  font-weight: 700;
+}
+.place-dot.on circle:not(.place-patch),
+.place-dot.on rect {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 0.02;
+}
+.place-dot.on text {
+  fill: #1a1100;
+}
+.place-patch {
+  fill: #f5b44d14 !important;
+  stroke: var(--accent) !important;
+  stroke-width: 0.015 !important;
+  stroke-dasharray: 0.06 0.05;
+}
+.place-cross {
+  stroke: var(--accent);
+  stroke-width: 0.008;
+  stroke-opacity: 0.6;
+}
+.place-num {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: #2c2c3b;
+  font-size: 12px;
+  font-weight: 700;
+}
+.place-num.unplaced {
+  background: #6b4e1c;
+}
+.chip.on .place-num {
+  background: #1a1100;
+  color: var(--accent);
+}

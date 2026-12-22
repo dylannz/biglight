@@ -191,7 +191,7 @@ export function Num({
   max?: number
   unit?: string
 }) {
-  const decimals = step < 1 ? 1 : 0
+  const decimals = step < 0.1 ? 2 : step < 1 ? 1 : 0
   const set = (v: number) => onChange(Math.round(Math.min(max, Math.max(min, v)) / step) * step)
   return (
     <label className="num">

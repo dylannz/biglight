@@ -180,19 +180,28 @@ function LightsTab() {
 /* ------------------------------------------------------------ place lights */
 
 /**
- * Every light on one plan: pick a light, tap where it is. A moving head is
- * placed where it hangs (with its height); a light that stays put, where its
- * light lands.
+ * Every light on one clean plan: a small numbered dot each, no glows. Pick a
+ * light, then drag its dot, tap where it is, or type exactly where it is.
+ * A moving head is placed where it hangs (with its height); a light that
+ * stays put, where its light lands.
  */
 function PlaceLights({ onClose }: { onClose: () => void }) {
-  const { state, driver, frame, save, say, reload } = useLights()
+  const { state, driver, save, say, reload } = useLights()
   const fixtures = state?.show.fixtures ?? []
   const moves = (f: Fixture) => !!driver(f.driver)?.caps.moves
-  const placed = (f: Fixture) => (moves(f) ? !!(f.aim?.at ?? f.aim?.pose) : !!f.place)
+  const spotOf = (f: Fixture): [number, number] | null =>
+    moves(f)
+      ? (((f.aim?.at ?? f.aim?.pose?.pos)?.slice(0, 2) as [number, number] | undefined) ?? null)
+      : f.place
+        ? [f.place.x, f.place.y]
+        : null
+  const placed = (f: Fixture) => spotOf(f) !== null
   const [sel, setSel] = useState(() => (fixtures.find((f) => !placed(f)) ?? fixtures[0])?.id ?? null)
   const [aiming, setAiming] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  /** Where the dot is while it's being dragged, before it's saved. */
+  const [dragAt, setDragAt] = useState<[number, number] | null>(null)
   useEffect(() => {
     document.querySelector('.place-chips .chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' })
   }, [sel])
@@ -203,24 +212,25 @@ function PlaceLights({ onClose }: { onClose: () => void }) {
   const f = fixtures.find((x) => x.id === sel)
   const i = fixtures.findIndex((x) => x.id === sel)
   const mover = f ? moves(f) : false
-  const where = f?.aim?.at ?? (f?.aim?.pose ? (f.aim.pose.pos as [number, number, number]) : null)
+  const moverAt = f?.aim?.at ?? (f?.aim?.pose ? (f.aim.pose.pos as [number, number, number]) : null)
+  const at = f ? spotOf(f) : null
+  const height = moverAt?.[2] ?? ceiling - 0.4
+  const size = f?.place?.r ?? 1
 
-  const putMover = async (at: [number, number, number]) => {
+  const putMover = async (x: number, y: number, z: number) => {
     if (!f) return
     setBusy(true)
     try {
-      const res = await api.setWhere(f.id, at)
+      const res = await api.setWhere(f.id, [x, y, z])
       await reload()
       const err = res.pose?.error_deg ?? 0
       setNote(
         res.note
           ? res.note
           : res.fixed
-            ? `Its spots looked like ${res.fixed} were swapped, so I flipped them.`
-            : res.pose && f.aim?.samples?.length
-              ? err > 5
-                ? `Placed. Its aim spots only fit to about ${err.toFixed(0)}° from here - redo its aim for better aim.`
-                : 'Placed, and which way it faces worked out again from its spots.'
+            ? `Its aim spots looked like ${res.fixed} were swapped, so I flipped them.`
+            : res.pose && (f.aim?.samples?.length ?? 0) > 0 && err > 5
+              ? `Its aim spots only fit to about ${err.toFixed(0)}° from here - if this is right, redo its aim.`
               : null,
       )
     } catch (e) {
@@ -229,14 +239,23 @@ function PlaceLights({ onClose }: { onClose: () => void }) {
       setBusy(false)
     }
   }
-  const tap = (x: number, y: number) => {
+  const put = async (x: number, y: number, extra?: { z?: number; r?: number }) => {
     if (!f) return
-    if (mover) return putMover([x, y, where?.[2] ?? ceiling - 0.4])
-    const r = f.place?.r ?? 1
-    save((s) => {
+    const cx = Math.round(Math.min(room.width, Math.max(0, x)) * 100) / 100
+    const cy = Math.round(Math.min(room.depth, Math.max(0, y)) * 100) / 100
+    if (mover) return putMover(cx, cy, extra?.z ?? height)
+    await save((s) => {
       const g = s.fixtures.find((q) => q.id === f.id)
-      if (g) g.place = { x, y, r }
+      if (g) g.place = { x: cx, y: cy, r: extra?.r ?? size }
     })
+  }
+  const onPlan = (kind: PointerKind, x: number, y: number) => {
+    if (!f) return
+    if (kind === 'down' || kind === 'move') setDragAt([x, y])
+    if (kind === 'up') {
+      setDragAt(null)
+      put(x, y)
+    }
   }
   const next = () => {
     const after = [...fixtures.slice(i + 1), ...fixtures.slice(0, i)]
@@ -245,10 +264,15 @@ function PlaceLights({ onClose }: { onClose: () => void }) {
     if (n) setSel(n.id)
   }
 
+  // The dots: small, numbered, and only the chosen one stands out.
+  const scale = Math.max(room.width, room.depth)
+  const r = scale / 32
+  const shown = (x: Fixture): [number, number] | null => (x.id === sel && dragAt ? dragAt : spotOf(x))
+
   return (
     <Sheet title="Where is each light?" onClose={onClose}>
       <div className="place-chips">
-        {fixtures.map((x) => (
+        {fixtures.map((x, n) => (
           <button
             key={x.id}
             className={`chip ${x.id === sel ? 'on' : ''}`}
@@ -257,68 +281,93 @@ function PlaceLights({ onClose }: { onClose: () => void }) {
               setNote(null)
             }}
           >
-            <span className={placed(x) ? 'ok' : 'warn'}>{placed(x) ? '✓' : '●'}</span> {x.name}
+            <span className={`place-num ${placed(x) ? '' : 'unplaced'}`}>{n + 1}</span> {x.name}
           </button>
         ))}
       </div>
       {f && (
         <>
           <p className="lead">
-            {mover ? (
-              <>
-                Tap the plan where <b>{f.name}</b> hangs or stands.
-              </>
-            ) : (
-              <>
-                Tap the plan where <b>{f.name}</b>'s light lands.
-              </>
-            )}{' '}
-            Left and right are as you face the stage from the audience.
+            Drag <b>{f.name}</b>'s dot (or tap) to {mover ? 'where it hangs or stands' : 'where its light lands'}, or
+            type it in exactly below.
           </p>
-          <Plan room={room} fixtures={fixtures} lights={frame?.lights} onTap={tap} maxHeight="42vh">
-            {mover && where && (
-              <circle cx={where[0]} cy={where[1]} r={0.32} className="where-ring" pointerEvents="none" />
-            )}
-            {!mover && f.place && (
-              <circle cx={f.place.x} cy={f.place.y} r={f.place.r} className="near-mark" pointerEvents="none" />
-            )}
+          <Plan room={room} onPointer={onPlan} maxHeight="40vh">
+            {fixtures.map((x, n) => {
+              const p = shown(x)
+              if (!p) return null
+              const on = x.id === sel
+              return (
+                <g key={x.id} pointerEvents="none" className={on ? 'place-dot on' : 'place-dot'}>
+                  {on && !moves(x) && <circle cx={p[0]} cy={p[1]} r={x.place?.r ?? 1} className="place-patch" />}
+                  {on && (
+                    <>
+                      <line x1={p[0]} y1={-0.4} x2={p[0]} y2={room.depth + 0.4} className="place-cross" />
+                      <line x1={-0.4} y1={p[1]} x2={room.width + 0.4} y2={p[1]} className="place-cross" />
+                    </>
+                  )}
+                  {moves(x) ? (
+                    <rect x={p[0] - r} y={p[1] - r} width={r * 2} height={r * 2} rx={r * 0.3} />
+                  ) : (
+                    <circle cx={p[0]} cy={p[1]} r={r} />
+                  )}
+                  <text x={p[0]} y={p[1] + r * 0.42} fontSize={r * 1.25} textAnchor="middle">
+                    {n + 1}
+                  </text>
+                </g>
+              )
+            })}
           </Plan>
+          <div className="grid2">
+            <Num
+              label="From the left wall"
+              value={dragAt?.[0] ?? at?.[0] ?? room.width / 2}
+              step={0.05}
+              min={0}
+              max={room.width}
+              unit=" m"
+              onChange={(x) => put(x, at?.[1] ?? room.depth / 2)}
+            />
+            <Num
+              label="From the stage end"
+              value={dragAt?.[1] ?? at?.[1] ?? room.depth / 2}
+              step={0.05}
+              min={0}
+              max={room.depth}
+              unit=" m"
+              onChange={(y) => put(at?.[0] ?? room.width / 2, y)}
+            />
+          </div>
           {mover ? (
-            <>
-              {where ? (
-                <Num
-                  label="How high is it? (floor to the middle of its head)"
-                  value={where[2]}
-                  step={0.1}
-                  min={0}
-                  max={30}
-                  unit=" m"
-                  onChange={(z) => putMover([where[0], where[1], z])}
-                />
-              ) : (
-                <p className="hint">Not placed yet.</p>
-              )}
-              {note && <p className="hint">{note}</p>}
-              {where && !f.aim?.pose && (
-                <button className="wide" onClick={() => setAiming(f.id)}>
-                  Now set up which way it faces (3 spots)
-                </button>
-              )}
-            </>
+            <Num
+              label="Height (floor to the middle of its head)"
+              value={height}
+              step={0.05}
+              min={0}
+              max={30}
+              unit=" m"
+              onChange={(z) => put(at?.[0] ?? room.width / 2, at?.[1] ?? room.depth / 2, { z })}
+            />
           ) : (
-            f.place && (
-              <Slider
-                label="Size of its patch of light"
-                value={(f.place.r - 0.3) / 3.7}
-                format={(v) => `${(0.3 + v * 3.7).toFixed(1)} m`}
-                onChange={(v) =>
-                  save((s) => {
-                    const g = s.fixtures.find((q) => q.id === f.id)
-                    if (g?.place) g.place.r = 0.3 + v * 3.7
-                  })
-                }
-              />
-            )
+            <Num
+              label="Size of its patch of light (across)"
+              value={size * 2}
+              step={0.1}
+              min={0.2}
+              max={10}
+              unit=" m"
+              onChange={(d) => put(at?.[0] ?? room.width / 2, at?.[1] ?? room.depth / 2, { r: d / 2 })}
+            />
+          )}
+          <p className="hint">
+            Room: {room.width.toFixed(1)} m across × {room.depth.toFixed(1)} m deep
+            {room.ceiling ? `, ${room.ceiling.toFixed(1)} m high` : ''}. Left and right as you face the stage from the
+            audience.
+          </p>
+          {note && <p className="warn">{note}</p>}
+          {mover && at && !f.aim?.pose && (
+            <button className="wide" onClick={() => setAiming(f.id)}>
+              Now set up which way it faces (3 spots)
+            </button>
           )}
           <div className="buttons">
             <FlashButton id={f.id} />
