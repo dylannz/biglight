@@ -118,6 +118,11 @@ pub struct Room {
     pub ceiling: f32,
     pub zones: Vec<Zone>,
     pub marks: Vec<Mark>,
+    /// Practising upside down: the lights stand on the floor shining up, and
+    /// the ceiling stands in for the stage floor (a hung rig, flipped). The
+    /// maths is the same; only the words in the app change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upside_down: bool,
 }
 
 fn default_ceiling() -> f32 {
@@ -178,6 +183,7 @@ impl Default for Room {
                 mark("m4", "Front left", 2.0, 3.2),
                 mark("m5", "Centre", 5.0, 2.0),
             ],
+            upside_down: false,
         }
     }
 }

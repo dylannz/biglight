@@ -129,7 +129,15 @@ export interface Room {
   ceiling?: number
   zones: Zone[]
   marks: Mark[]
+  /** Practising with lights on the floor shining up: the ceiling stands in for the floor. */
+  upside_down?: boolean
 }
+
+/** What a light's height is measured from: the floor, or the ceiling when practising upside down. */
+export const heightLabel = (room: Room) =>
+  room.upside_down
+    ? 'How far from the ceiling (your stand-in floor) to the middle of its head'
+    : 'How high is it? (floor to the middle of its head)'
 
 export interface Place {
   x: number

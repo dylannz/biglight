@@ -24,6 +24,7 @@ import {
   pad3,
   PARTS,
   setupSteps,
+  heightLabel,
   Place,
   Plan as PlanResult,
   Pose,
@@ -339,7 +340,7 @@ function PlaceLights({ onClose }: { onClose: () => void }) {
           </div>
           {mover ? (
             <Num
-              label="Height (floor to the middle of its head)"
+              label={heightLabel(room)}
               value={height}
               step={0.05}
               min={0}
@@ -1191,15 +1192,7 @@ function WrongPlace({ id }: { id: string }) {
           <circle cx={px} cy={py} r={0.18} className="near-mark dim-mark" />
         )}
       </Plan>
-      <Num
-        label="How high is it? (floor to the middle of its head)"
-        value={high}
-        step={0.1}
-        min={0}
-        max={30}
-        unit=" m"
-        onChange={setHeight}
-      />
+      <Num label={heightLabel(room)} value={high} step={0.1} min={0} max={30} unit=" m" onChange={setHeight} />
       <p className="hint">From now on it's kept exactly there; its spots only show which way it faces.</p>
       <button className="wide primary" disabled={busy || !there} onClick={() => apply()}>
         {busy ? 'Saving…' : 'Put it here'}
@@ -1746,8 +1739,9 @@ function AimWizard({
           {progress(2)}
           <h3>Where can it reach?</h3>
           <p className="lead">
-            You'll point the light at 6 spots. Pick an area it can reach easily - usually the stage. If it stands on the
-            floor and can only point up, pick the ceiling.
+            {room.upside_down
+              ? "You'll point the light at 6 spots. Pick an area it can reach easily - usually the stage. You're practising upside down, so the ceiling stands in for the floor: the spots go up there."
+              : "You'll point the light at 6 spots. Pick an area it can reach easily - usually the stage. If it stands on the floor and can only point up, pick the ceiling."}
           </p>
           <div className="chips">
             {zones.map((z) => (
@@ -1763,9 +1757,11 @@ function AimWizard({
                 {z.name}
               </button>
             ))}
-            <button className={onCeiling ? 'chip on' : 'chip'} onClick={() => setZoneId(CEILING)}>
-              The ceiling
-            </button>
+            {!room.upside_down && (
+              <button className={onCeiling ? 'chip on' : 'chip'} onClick={() => setZoneId(CEILING)}>
+                The ceiling
+              </button>
+            )}
           </div>
           {onCeiling ? (
             <>
@@ -1881,7 +1877,7 @@ function AimWizard({
           </Plan>
           {near && (
             <Num
-              label="How high is it? (floor to the middle of its head)"
+              label={heightLabel(room)}
               value={height ?? guessHeight}
               step={0.1}
               min={0}
@@ -1913,7 +1909,13 @@ function AimWizard({
       {step === 'tape' && (
         <>
           {progress(4)}
-          <h3>{onCeiling ? 'Find these spots on the ceiling' : 'Put tape on the floor'}</h3>
+          <h3>
+            {onCeiling
+              ? 'Find these spots on the ceiling'
+              : room.upside_down
+                ? 'Put tape on the ceiling (your stand-in floor)'
+                : 'Put tape on the floor'}
+          </h3>
           <p className="lead">
             {onCeiling
               ? "No tape needed - they're where the ceiling meets the walls:"
@@ -2279,6 +2281,17 @@ function RoomTab() {
             unit="m"
             onChange={(ceiling) => saveRoom({ ...room, ceiling })}
           />
+          <h3>Practising upside down?</h3>
+          <button
+            className={`choice ${room.upside_down ? 'on' : ''}`}
+            onClick={() => saveRoom({ ...room, upside_down: !room.upside_down })}
+          >
+            <b>{room.upside_down ? '✓ ' : ''}Lights on the floor, shining at the ceiling</b>
+            <span>
+              For trying out a hung rig at home: the ceiling stands in for the floor. Put tape on the ceiling, and say
+              how far each light is from the ceiling. Everything then works as it will at the show.
+            </span>
+          </button>
           <p className="hint">To put a light on the plan, tap it in the Lights tab.</p>
         </>
       )}
