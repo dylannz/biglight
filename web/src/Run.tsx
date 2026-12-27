@@ -8,6 +8,7 @@ import {
   Height,
   HEIGHTS,
   Look,
+  Layer,
   lookBackground,
   newId,
   newLayer,
@@ -31,6 +32,15 @@ const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', '
 
 type Layout = 'phone' | 'tablet' | 'desktop'
 type Tab = 'colour' | 'looks' | 'spot' | 'groups'
+/** Which lights the colours and effects go to. */
+type Who = Layer['lights']
+const WHO: { id: Who; name: string }[] = [
+  { id: 'all', name: 'All lights' },
+  { id: 'fixed', name: 'Pars & fixed' },
+  { id: 'movers', name: 'Movers' },
+]
+/** The layer that keeps the moving heads where they were pointed. */
+const isPointed = (l: Layer) => l.lights === 'movers' && !!l.area.rect
 
 /** Phone, tablet or desktop, from the window's size. */
 function useLayout(): Layout {
@@ -74,7 +84,9 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const [zones, setZones] = useState<string[]>([])
   const [part, setPart] = useState<Part | null>(null)
   const [box, setBox] = useState<Rect | null>(null)
-  const [effect, setEffect] = useState<Effect>('solid')
+  const [effects, setEffects] = useState<Record<Who, Effect>>({ all: 'solid', fixed: 'solid', movers: 'solid' })
+  // Colours start on everything, but on just the movers while pointing them.
+  const [whoIn, setWhoIn] = useState<{ colour: Who; spot: Who }>({ colour: 'all', spot: 'movers' })
   const [height, setHeight] = useState<Height>('people')
   const [picking, setPicking] = useState(false)
   const [plan, setPlan] = useState<PlanResult | null>(null)
@@ -107,6 +119,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const panelTab: Tab =
     layout !== 'phone' && tab === 'looks' ? 'colour' : layout === 'desktop' && tab === 'groups' ? 'colour' : tab
   const spot = panelTab === 'spot'
+  const who = whoIn[spot ? 'spot' : 'colour']
+  const effect = effects[who]
 
   if (!state) return null
   const { room, fixtures, looks } = state.show
@@ -130,7 +144,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   }
 
   const base = (): Look => {
-    if (scratch) return scratch
+    if (scratch) return structuredClone(scratch)
     const active = looks.find((l) => l.id === frame?.look_id)
     return { id: '', name: 'Painted', layers: active ? structuredClone(active.layers) : [] }
   }
@@ -147,36 +161,62 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     api.go(id).catch((e) => say(e.message))
   }
 
+  const everywhere = !area.zones.length && !area.part && !area.rect
+  /** Colours for the movers go to the pointed beams, if they're being pointed. */
+  const toPointed = who === 'movers' && (spot || everywhere)
+
   const paint = (color: string, fx = effect) => {
     const look = base()
-    const layer = {
-      ...newLayer([color], area),
-      effect: fx,
-      motion: fx === 'solid' ? ('still' as const) : ('sweep' as const),
-      height,
+    const pointed = look.layers.find(isPointed)
+    if (pointed && (toPointed || (who === 'all' && everywhere))) {
+      pointed.colors = [color]
+      pointed.effect = fx
+      if (toPointed) return show(look)
     }
-    if (!area.zones.length && !area.part && !area.rect) look.layers = [layer]
-    else look.layers = [...look.layers.filter((l) => !sameArea(l.area, area)), layer]
+    const layer: Layer = {
+      ...newLayer([color], toPointed ? undefined : area),
+      effect: fx,
+      motion: fx === 'solid' ? 'still' : 'sweep',
+      height,
+      lights: who,
+    }
+    const kept = look.layers.filter((l) => {
+      if (isPointed(l)) return false
+      if (everywhere || toPointed) return who !== 'all' && l.lights !== who
+      return !(sameArea(l.area, area) && (who === 'all' || l.lights === who))
+    })
+    // The pointed beams stay put, unless the movers were just sent somewhere else.
+    look.layers = [...kept, layer, ...(pointed && who !== 'movers' ? [pointed] : [])]
     show(look)
   }
 
   const changeEffect = (fx: Effect) => {
-    setEffect(fx)
+    setEffects((e) => ({ ...e, [who]: fx }))
     const look = base()
-    const layer = look.layers.find((l) => sameArea(l.area, area))
-    if (layer) {
+    const pointed = look.layers.find(isPointed)
+    const layer = toPointed && pointed ? pointed : look.layers.find((l) => l.lights === who && sameArea(l.area, area))
+    if (pointed && (layer === pointed || (who === 'all' && everywhere))) pointed.effect = fx
+    if (layer && layer !== pointed) {
       layer.effect = fx
       layer.motion = fx === 'solid' ? 'still' : 'sweep'
-      show(look)
     }
+    if (layer) show(look)
+  }
+
+  /** The movers go back to whatever the rest of the look has them do. */
+  const stopPointing = () => {
+    const look = base()
+    look.layers = look.layers.filter((l) => !isPointed(l))
+    lastSpot.current = null
+    show(look)
   }
 
   const changeHeight = (h: Height) => {
     setHeight(h)
     const look = base()
     const layer = spot
-      ? look.layers.find((l) => l.lights === 'movers' && l.area.rect)
-      : look.layers.find((l) => sameArea(l.area, area))
+      ? look.layers.find(isPointed)
+      : look.layers.find((l) => l.lights === who && sameArea(l.area, area))
     if (layer) {
       layer.height = h
       if (spot) layer.z = null
@@ -189,32 +229,26 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     lastSpot.current = p
     const look = base()
     const s = spreadOut === 'fan' ? 0.9 : 0.04
-    const held = look.layers.find((l) => l.lights === 'movers' && l.area.rect)
+    const held = look.layers.find(isPointed)
     const i = fixtures.findIndex((f) => f.aim?.pose)
     const now = i >= 0 ? frame?.lights?.[i]?.c : undefined
     const colors = held?.colors ?? (now && now !== '#000000' ? [now] : ['#ffffff'])
     const layer = {
       ...newLayer(colors, { zones: [], rect: { x0: p.x - s, y0: p.y - s, x1: p.x + s, y1: p.y + s } }),
+      effect: held?.effect ?? ('solid' as const),
+      speed: held?.speed ?? 0.5,
+      brightness: held?.brightness ?? 1,
       lights: 'movers' as const,
       height: h,
       z: p.z ?? null,
     }
-    look.layers = [...look.layers.filter((l) => l.lights !== 'movers' || !l.area.rect), layer]
+    look.layers = [...look.layers.filter((l) => !isPointed(l)), layer]
     if (kind === 'down') remember()
     setScratch(look)
     if (kind === 'up') {
       api.tryLook(look, 0).catch((e) => say(e.message))
       api.plan(look).then(setPlan, () => null)
     } else sendSpot(look)
-  }
-
-  /** Recolour the follow spot where it is (or the movers, before a touch). */
-  const spotColor = (hex: string) => {
-    const look = base()
-    const held = look.layers.find((l) => l.lights === 'movers' && l.area.rect)
-    if (held) held.colors = [hex]
-    else look.layers = [...look.layers, { ...newLayer([hex]), lights: 'movers' as const, height }]
-    show(look, 300)
   }
 
   const goPosition = (p: Position) => {
@@ -270,7 +304,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   const layerPlan = (() => {
     if (!scratch || !plan) return null
-    const i = scratch.layers.findIndex((l) => sameArea(l.area, area))
+    const i = scratch.layers.findIndex((l) => l.lights === who && sameArea(l.area, area))
     return i >= 0 ? plan.layers[i] : null
   })()
 
@@ -359,8 +393,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           room={room}
           fixtures={fixtures}
           lights={frame?.lights}
-          selectedZones={box || spot ? [] : zones}
-          highlight={spot || (!zones.length && !part && !box) ? [] : zoneRects(area, room)}
+          selectedZones={box || toPointed ? [] : zones}
+          highlight={toPointed || (!zones.length && !part && !box) ? [] : zoneRects(area, room)}
           spot={spot}
           height={height}
           onPointer={onPlan}
@@ -460,19 +494,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     </div>
   )
 
-  const swatches = (onPick: (hex: string) => void, more = true) => (
+  const swatches = (onPick: (hex: string) => void) => (
     <div className="pf-swatches">
       {SWATCHES.map(([name, hex]) => (
         <button key={hex} style={{ background: hex }} onClick={() => onPick(hex)} aria-label={name} title={name} />
       ))}
-      {more && (
-        <>
-          <button className="more" onClick={() => setPicking(true)} aria-label="More colours" title="More colours" />
-          <button className="off" onClick={() => paint('#000000', 'solid')}>
-            Off
-          </button>
-        </>
-      )}
+      <button className="more" onClick={() => setPicking(true)} aria-label="More colours" title="More colours" />
+      <button className="off" onClick={() => paint('#000000', 'solid')}>
+        Off
+      </button>
     </div>
   )
 
@@ -489,9 +519,25 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           </div>
         )
 
-  const colourPanel = (
+  const pointing = (scratch ?? looks.find((l) => l.id === frame?.look_id))?.layers.some(isPointed) ?? false
+
+  /** Which lights, their colours and their effects: on both tabs. */
+  const colourControls = (
     <>
-      {layout !== 'phone' && areaChips}
+      {movers > 0 && movers < fixtures.length && (
+        <div className="pf-seg" role="group" aria-label="Which lights to colour">
+          {WHO.map((w) => (
+            <button
+              key={w.id}
+              className={who === w.id ? 'on' : ''}
+              onClick={() => setWhoIn((v) => ({ ...v, [spot ? 'spot' : 'colour']: w.id }))}
+            >
+              {w.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {(spot ? !toPointed : layout !== 'phone') && areaChips}
       {swatches((hex) => paint(hex))}
       <div className="pf-fx">
         {PAINT_EFFECTS.map((fx) => (
@@ -500,6 +546,18 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           </button>
         ))}
       </div>
+      {pointing && (
+        <div className="pf-pointed">
+          <span>The movers are staying where you pointed them.</span>
+          <button onClick={stopPointing}>Let them go</button>
+        </div>
+      )}
+    </>
+  )
+
+  const colourPanel = (
+    <>
+      {colourControls}
       {heightButtons(changeHeight)}
       {layerPlan && <PlanNote used={layerPlan.used} skipped={layerPlan.skipped} />}
       {painted && !locked && (
@@ -517,22 +575,6 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         <p className="hint">Set up a moving head's aim (Setup → Lights) to use the follow spot.</p>
       ) : (
         <>
-          <div className="pf-positions">
-            {positions.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => goPosition(p)}
-                onContextMenu={(e) => (e.preventDefault(), !locked && forgetPosition(p))}
-              >
-                {p.name}
-              </button>
-            ))}
-            {!locked && (
-              <button className="add" onClick={savePosition}>
-                + Save here
-              </button>
-            )}
-          </div>
           <PointButton
             label="Hold and point the phone to steer"
             onStart={() => {
@@ -561,6 +603,23 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               aimed.current = null
             }}
           />
+          {colourControls}
+          <div className="pf-positions">
+            {positions.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => goPosition(p)}
+                onContextMenu={(e) => (e.preventDefault(), !locked && forgetPosition(p))}
+              >
+                {p.name}
+              </button>
+            ))}
+            {!locked && (
+              <button className="add" onClick={savePosition}>
+                + Save here
+              </button>
+            )}
+          </div>
           <div className="pf-seg">
             <button className={spread === 'same' ? 'on' : ''} onClick={() => setSpread('same')}>
               Same spot
@@ -570,7 +629,6 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             </button>
           </div>
           {heightButtons(changeHeight)}
-          {swatches(spotColor, false)}
           {positions.length > 0 && !locked && <p className="hint">Press and hold a position to forget it.</p>}
         </>
       )}
@@ -732,7 +790,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       {body}
       {picking && (
         <Sheet title="Pick a colour" onClose={() => setPicking(false)}>
-          <PickAndPaint onPick={(hex) => (spot ? spotColor(hex) : paint(hex))} />
+          <PickAndPaint onPick={(hex) => paint(hex)} />
         </Sheet>
       )}
       {setlistOpen && list && (

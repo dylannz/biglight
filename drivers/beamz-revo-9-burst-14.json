@@ -3,7 +3,7 @@
   "name": "BeamZ Revo 9 Burst Pro, 14 ch",
   "short": "Revo",
   "manufacturer": "BeamZ",
-  "hint": "Burst effect light: red, green, blue or white, one at a time; no dimming. Address set with DIP switches.",
+  "hint": "Burst effect light: red, green, blue or white, one at a time. Dims in 9 steps, by lighting fewer of its LED groups. Address set with DIP switches.",
   "channels": [
     {
       "cap": "fixed",
@@ -22,55 +22,55 @@
       "label": "Flash (0 = none)"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 1"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 2"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 3"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 4"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 5"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 6"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 7"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 8"
     },
     {
-      "cap": "shutter",
+      "cap": "step",
       "open": 255,
       "closed": 0,
       "label": "LED group 9"
@@ -82,6 +82,7 @@
     },
     {
       "cap": "color_wheel",
+      "closed": 0,
       "label": "Colour",
       "slots": [
         {

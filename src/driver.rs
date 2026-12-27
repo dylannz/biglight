@@ -46,6 +46,9 @@ pub enum Cap {
     Speed,
     /// Shutter: `open` while the light is on, `closed` while it is off.
     Shutter,
+    /// One of several groups of LEDs that only switch on and off: they light
+    /// one after another as the level rises, for a light with no dimmer.
+    Step,
     /// A colour wheel: the nearest of `slots` is chosen.
     ColorWheel,
     /// A gobo wheel: held at the first slot (open).
@@ -389,6 +392,18 @@ impl Driver for ChannelDriver {
         let tilt16 = to16(tilt, self.caps.tilt_range);
         let wheel_value = self.nearest_slot(color).map(|(s, _)| s.value);
 
+        let steps = self
+            .def
+            .channels
+            .iter()
+            .filter(|c| c.cap == Cap::Step)
+            .count();
+        // At least one group for as long as the light is on at all.
+        let mut steps_on = (curve(level) * steps as f32 - 1e-3).ceil().max(0.0) as usize;
+        if level > 0.0 {
+            steps_on = steps_on.max(1);
+        }
+
         for (ch, slot) in self.def.channels.iter().zip(out.iter_mut()) {
             if ch.cap == Cap::Skip {
                 continue;
@@ -413,6 +428,17 @@ impl Driver for ChannelDriver {
                         ch.closed.unwrap_or(0)
                     }
                 }
+                Cap::Step => {
+                    if steps_on > 0 {
+                        steps_on -= 1;
+                        ch.open.unwrap_or(255)
+                    } else {
+                        ch.closed.unwrap_or(0)
+                    }
+                }
+                // Some lights glow from their colour channel alone, so theirs
+                // has a `closed` value for when they should be dark.
+                Cap::ColorWheel if level <= 0.0 && ch.closed.is_some() => ch.closed.unwrap_or(0),
                 Cap::ColorWheel => wheel_value.or(ch.value).unwrap_or(0),
                 Cap::Gobo => ch.slots.first().map(|s| s.value).or(ch.value).unwrap_or(0),
                 Cap::Zoom => state.zoom.map(byte).or(ch.value).unwrap_or(128),
@@ -528,6 +554,19 @@ mod tests {
     }
 
     #[test]
+    fn a_light_without_a_dimmer_dims_by_lighting_fewer_groups() {
+        let groups = |hex: &str| {
+            let out = render("beamz-revo-9-burst-14", lit(hex));
+            assert_eq!(out[13], 70, "still red");
+            out[3..12].iter().filter(|v| **v == 255).count()
+        };
+        assert_eq!(groups("#ff0000"), 9);
+        assert_eq!(groups("#b40000"), 5);
+        assert_eq!(groups("#800000"), 3);
+        assert_eq!(groups("#100000"), 1);
+    }
+
+    #[test]
     fn every_builtin_driver_loads_with_unique_ids() {
         let reg = Registry::new(&[]);
         assert!(reg.all().len() >= 11);
@@ -558,8 +597,9 @@ mod tests {
         assert_eq!(&revo[..4], &[0, 0, 0, 255]);
         assert_eq!(revo[13], 70, "red picked on the colour channel");
         assert_eq!(
-            render("beamz-revo-9-burst-14", lit("#000000"))[3..12],
-            [0; 9]
+            render("beamz-revo-9-burst-14", lit("#000000")),
+            [0; 14],
+            "nothing at all while dark: it glows from the colour channel alone"
         );
         let orange = render("chauvet-4bar-lt-quadbt-4", lit("#ff8000"));
         assert!(

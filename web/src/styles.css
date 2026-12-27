@@ -2508,3 +2508,29 @@ a.button.primary {
   stroke-width: 1.2;
   stroke-dasharray: 6 5;
 }
+
+/* One light showing another where to point. */
+.beam-blue {
+  color: #7d9bff;
+}
+.beam-red {
+  color: #ff6b6b;
+}
+
+/* The movers held where they were pointed, while other things change. */
+.pf-pointed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.pf-pointed span {
+  flex: 1;
+}
+.pf-pointed button {
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}

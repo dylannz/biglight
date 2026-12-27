@@ -1717,6 +1717,59 @@ function steering(samples: Sample[]): ((dx: number, dy: number) => [number, numb
   return (dx, dy) => [px * dx + py * dy, tx * dx + ty * dy]
 }
 
+/** Colours while one light shows another where to point: as unlike as can be. */
+const GUIDE_COLOR = '#0000ff'
+const GUIDED_COLOR = '#ff0000'
+
+/** The spot as the guide was itself steered onto it, if it was. */
+const guideSample = (guide: Fixture, spot: { x: number; y: number; z?: number }) =>
+  guide.aim?.samples?.find(
+    (s) => Math.hypot(s.x - spot.x, s.y - spot.y) < 0.02 && Math.abs((s.z ?? 0) - (spot.z ?? 0)) < 0.02,
+  )
+
+/**
+ * Holds an already calibrated light on a spot, for steering another onto it.
+ * If it was set up on this very spot it goes back exactly as it was steered
+ * then, so nothing is lost to its worked-out aim. Draws nothing.
+ */
+function GuideBeam({
+  guide,
+  spot,
+  onReach,
+}: {
+  guide: Fixture
+  spot: { x: number; y: number; z?: number }
+  onReach: (ok: boolean) => void
+}) {
+  // One at a time, so letting go always comes after the last move.
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const { x, y, z } = spot
+  useEffect(() => {
+    let current = true
+    const own = guideSample(guide, { x, y, z })
+    queue.current = queue.current
+      .then((): Promise<unknown> =>
+        own
+          ? api.manual(guide.id, { color: GUIDE_COLOR, pan: own.pan, tilt: own.tilt, zoom: 0 })
+          : api.point(guide.id, x, y, z, GUIDE_COLOR),
+      )
+      .then(
+        () => current && onReach(true),
+        () => {
+          if (current) onReach(false)
+          return api.manual(guide.id, null).catch(() => null)
+        },
+      )
+    return () => void (current = false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guide.id, x, y, z])
+  useEffect(
+    () => () => void (queue.current = queue.current.then(() => api.manual(guide.id, null).catch(() => null))),
+    [guide.id],
+  )
+  return null
+}
+
 function AimWizard({
   id,
   onClose,
@@ -1774,9 +1827,18 @@ function AimWizard({
   const [busy, setBusy] = useState(false)
   // Spots kept from a setup that wasn't finished (a reload, a closed sheet).
   const [resume, setResume] = useState(() => (fixture?.aim?.draft?.length ?? 0) > 0)
+  /** Which calibrated light shows the spots: null for none, undefined to choose the best. */
+  const [guideId, setGuideId] = useState<string | null | undefined>(undefined)
+  const [reached, setReached] = useState(true)
+  const guides = (state?.show.fixtures ?? [])
+    .filter((f) => f.id !== id && f.aim?.pose && driver(f.driver)?.caps.moves)
+    .sort((a, b) => a.aim!.pose!.error_deg - b.aim!.pose!.error_deg)
+  const guide =
+    guideId === undefined ? guides.find((g) => g.aim!.pose!.error_deg <= 8) : guides.find((g) => g.id === guideId)
+  const beam = step === 'spot' && guide && reached ? GUIDED_COLOR : '#ffffff'
   const send = useMemo(
-    () => throttle((p: number, t: number) => api.manual(id, { color: '#ffffff', pan: p, tilt: t, zoom: 0 }), 40),
-    [id],
+    () => throttle((p: number, t: number) => api.manual(id, { color: beam, pan: p, tilt: t, zoom: 0 }), 40),
+    [id, beam],
   )
   useEffect(() => () => void api.manual(id, null), [id])
   useEffect(() => {
@@ -1984,69 +2046,104 @@ function AimWizard({
 
   const progress = (n: number) => <div className="progress">Step {n} of 5</div>
 
+  const guidePicker = guides.length > 0 && (
+    <>
+      <p>Which light shows the spots?</p>
+      <div className="chips">
+        {guides.map((g) => (
+          <button key={g.id} className={guide?.id === g.id ? 'chip on' : 'chip'} onClick={() => setGuideId(g.id)}>
+            {g.name} (within {Math.max(1, Math.ceil(g.aim!.pose!.error_deg))}°)
+          </button>
+        ))}
+        <button className={guide ? 'chip' : 'chip on'} onClick={() => setGuideId(null)}>
+          None - use tape
+        </button>
+      </div>
+    </>
+  )
+  const guiding = !!guide && reached
+
   if (!resume && step === 'spot' && spot)
     return (
-      <SteerScreen
-        title={`Spot ${si + 1} of ${spots.length}`}
-        subtitle={spot.name}
-        onClose={onClose}
-        plan={
-          <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="100%">
-            <SpotMarks spots={spots} current={si} done={doneSpots} r={markR} />
-          </Plan>
-        }
-        prompt={
-          guessed
-            ? `I've pointed it where I think this spot is. Nudge it until the middle of the beam is on ${mark}.`
-            : `Steer the beam until its middle is on ${mark}.`
-        }
-        onMove={move}
-        primary={{ label: busy ? 'Working it out…' : `✓ It's on ${mark}`, onClick: onSpot, disabled: busy }}
-        secondary={[
-          ...(si > 0 ? [{ label: '‹ Back', onClick: () => goTo(si - 1, samples), disabled: busy }] : []),
-          { label: 'Skip', onClick: () => goTo(si + 1, samples), disabled: busy },
-          ...(samples.length >= need
-            ? [{ label: `Finish (${samples.length})`, onClick: () => solve(samples), disabled: busy }]
-            : []),
-        ]}
-        extra={
-          <PointButton
-            surface={pointSurface(room)}
-            from={() => (phoneAt.current = { x: 0, y: 0 })}
-            onPoint={phonePoint}
-            label="Hold and point the phone"
-          />
-        }
-        help={
-          <>
-            <ul className="howto">
-              <li>
-                {onCeiling
-                  ? "Can't see it? It may be on a wall or the floor - keep moving up or down until it lands on the ceiling."
-                  : room.upside_down
-                    ? "Can't see it? It may be on a wall - keep moving until it lands on the ceiling (your stand-in floor)."
-                    : "Can't see it? It may be on the ceiling or a wall - keep moving until it lands on the floor."}
-              </li>
-              <li>
-                Until a few spots are done, the arrows swing and tip the head, so they may go the "wrong" way. After
-                that they move the beam the way they point on the plan.
-              </li>
-              <li>Big moves to get close, then tiny moves to land it. If it can't reach a spot, skip it.</li>
-            </ul>
-            {canPoint() && (
-              <div className="chips">
-                <span className="hint">Phone goes the wrong way?</span>
-                <button className={flip[0] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([-flip[0], flip[1]])}>
-                  Flip left-right
-                </button>
-                <button className={flip[1] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([flip[0], -flip[1]])}>
-                  Flip up-down
-                </button>
-              </div>
-            )}
-          </>
-        }
-      />
+      <>
+        {guide && <GuideBeam key={guide.id} guide={guide} spot={spot} onReach={setReached} />}
+        <SteerScreen
+          title={`Spot ${si + 1} of ${spots.length}`}
+          subtitle={spot.name}
+          onClose={onClose}
+          plan={
+            <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="100%">
+              <SpotMarks spots={spots} current={si} done={doneSpots} r={markR} />
+            </Plan>
+          }
+          prompt={
+            guiding ? (
+              <>
+                <b className="beam-blue">{guide.name} (blue)</b> is on the spot
+                {!guideSample(guide, spot) && ', as near as it can work out'}. Steer the{' '}
+                <b className="beam-red">red beam</b> until it sits right on top.
+              </>
+            ) : guide ? (
+              `${guide.name} can't reach this one. Steer the beam onto ${mark}, or skip it.`
+            ) : guessed ? (
+              `I've pointed it where I think this spot is. Nudge it until the middle of the beam is on ${mark}.`
+            ) : (
+              `Steer the beam until its middle is on ${mark}.`
+            )
+          }
+          onMove={move}
+          primary={{
+            label: busy ? 'Working it out…' : guiding ? '✓ Right on top' : `✓ It's on ${mark}`,
+            onClick: onSpot,
+            disabled: busy,
+          }}
+          secondary={[
+            ...(si > 0 ? [{ label: '‹ Back', onClick: () => goTo(si - 1, samples), disabled: busy }] : []),
+            { label: 'Skip', onClick: () => goTo(si + 1, samples), disabled: busy },
+            ...(samples.length >= need
+              ? [{ label: `Finish (${samples.length})`, onClick: () => solve(samples), disabled: busy }]
+              : []),
+          ]}
+          extra={
+            <PointButton
+              surface={pointSurface(room)}
+              from={() => (phoneAt.current = { x: 0, y: 0 })}
+              onPoint={phonePoint}
+              label="Hold and point the phone"
+            />
+          }
+          help={
+            <>
+              {guidePicker}
+              <ul className="howto">
+                <li>
+                  {onCeiling
+                    ? "Can't see it? It may be on a wall or the floor - keep moving up or down until it lands on the ceiling."
+                    : room.upside_down
+                      ? "Can't see it? It may be on a wall - keep moving until it lands on the ceiling (your stand-in floor)."
+                      : "Can't see it? It may be on the ceiling or a wall - keep moving until it lands on the floor."}
+                </li>
+                <li>
+                  Until a few spots are done, the arrows swing and tip the head, so they may go the "wrong" way. After
+                  that they move the beam the way they point on the plan.
+                </li>
+                <li>Big moves to get close, then tiny moves to land it. If it can't reach a spot, skip it.</li>
+              </ul>
+              {canPoint() && (
+                <div className="chips">
+                  <span className="hint">Phone goes the wrong way?</span>
+                  <button className={flip[0] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([-flip[0], flip[1]])}>
+                    Flip left-right
+                  </button>
+                  <button className={flip[1] < 0 ? 'chip on' : 'chip'} onClick={() => setFlip([flip[0], -flip[1]])}>
+                    Flip up-down
+                  </button>
+                </div>
+              )}
+            </>
+          }
+        />
+      </>
     )
 
   return (
@@ -2281,26 +2378,35 @@ function AimWizard({
         <>
           {progress(4)}
           <h3>
-            {onCeiling
-              ? 'Find these spots on the ceiling'
-              : room.upside_down
-                ? 'Put tape on the ceiling (your stand-in floor)'
-                : 'Put tape on the floor'}
+            {guide
+              ? `${guide.name} will show you the spots`
+              : onCeiling
+                ? 'Find these spots on the ceiling'
+                : room.upside_down
+                  ? 'Put tape on the ceiling (your stand-in floor)'
+                  : 'Put tape on the floor'}
           </h3>
           <p className="lead">
-            {onCeiling
-              ? "No tape needed - they're where the ceiling meets the walls:"
-              : 'Stick a small piece of tape at each of these 6 spots:'}
+            {guide
+              ? `No tape needed. ${guide.name} lights each spot in blue, and you steer ${fixture.name}'s red beam on top of it:`
+              : onCeiling
+                ? "No tape needed - they're where the ceiling meets the walls:"
+                : 'Stick a small piece of tape at each of these 6 spots:'}
           </p>
           <Plan room={room} selectedZones={onCeiling ? [] : [zone.id]} maxHeight="30vh">
             <SpotMarks spots={spots} r={markR} />
           </Plan>
-          <ol className="howto">
-            {spots.map((s, i) => (
-              <li key={i}>{s.name}</li>
-            ))}
-          </ol>
-          <p className="hint">Left and right are as you look at the stage from the audience.</p>
+          {!guide && (
+            <>
+              <ol className="howto">
+                {spots.map((s, i) => (
+                  <li key={i}>{s.name}</li>
+                ))}
+              </ol>
+              <p className="hint">Left and right are as you look at the stage from the audience.</p>
+            </>
+          )}
+          {guidePicker}
           <button
             className="wide primary"
             onClick={() => {
@@ -2308,7 +2414,7 @@ function AimWizard({
               goTo(0, samples)
             }}
           >
-            {onCeiling ? 'Got it' : "The tape's down"}
+            {guide ? 'Start' : onCeiling ? 'Got it' : "The tape's down"}
           </button>
         </>
       )}
@@ -2350,7 +2456,7 @@ function AimWizard({
           <p className="hint">
             {onCeiling
               ? 'Set up the other moving heads the same way, on the same spots.'
-              : 'The other moving heads can use the same tape - set up each one the same way.'}
+              : 'This light can now show the others where the spots are, so they need no tape.'}
           </p>
           <div className="buttons">
             <button

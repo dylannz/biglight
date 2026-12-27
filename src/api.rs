@@ -498,6 +498,9 @@ struct PointBody {
     /// Height to point at; the floor there if left out.
     #[serde(default)]
     z: Option<f32>,
+    /// White if left out.
+    #[serde(default)]
+    color: Option<String>,
 }
 
 /// Point a calibrated moving head at a spot on the floor, to check it.
@@ -537,7 +540,7 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
     live.manual.insert(
         body.id,
         LightState {
-            color: Rgb::WHITE,
+            color: body.color.as_deref().map_or(Rgb::WHITE, Rgb::parse),
             aim,
             zoom: Some(0.0),
         },

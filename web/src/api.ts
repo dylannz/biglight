@@ -404,8 +404,8 @@ export const api = {
     call<{ rev: number }>('POST', '/api/calibrate', { id, calibration }),
   manual: (id: string, state: { color: string; pan?: number; tilt?: number; zoom?: number } | null) =>
     call<void>('POST', '/api/manual', { id, ...(state ?? {}) }),
-  point: (id: string, x: number, y: number, z?: number) =>
-    call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y, z }),
+  point: (id: string, x: number, y: number, z?: number, color?: string) =>
+    call<{ pan: number; tilt: number }>('POST', '/api/point', { id, x, y, z, color }),
   guessAim: (id: string, samples: Sample[], x: number, y: number, z?: number, at?: [number, number, number]) =>
     call<{ pan: number; tilt: number }>('POST', '/api/aim/guess', { id, samples, x, y, z, at }),
   /** Keep a mover's spots and work out where it is and how it faces. `at`
