@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Fixture, Height, LightFrame, Rect, Room } from './api'
+import { Fixture, Height, landings, LightFrame, Rect, Room } from './api'
 import { Plan, PointerKind } from './Plan'
 
 export type View = 'plan' | '3d' | 'front'
@@ -150,6 +150,24 @@ function project(cam: Camera, p: Vec): [number, number, number] {
   const d = sub(p, cam.pos)
   const zc = dot(d, cam.f)
   return [cam.ox + (cam.s * dot(d, cam.r)) / zc, cam.oy - (cam.s * dot(d, cam.u)) / zc, zc]
+}
+
+/** The outline around some points on the screen. */
+function outline(pts: [number, number][]): string {
+  const sorted = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const half = (list: [number, number][]) => {
+    const h: [number, number][] = []
+    for (const p of list) {
+      while (h.length > 1) {
+        const [a, b] = [h[h.length - 2], h[h.length - 1]]
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break
+        h.pop()
+      }
+      h.push(p)
+    }
+    return h.slice(0, -1)
+  }
+  return [...half(sorted), ...half(sorted.reverse())].map((p) => `${p[0]},${p[1]}`).join(' ')
 }
 
 /** Where a line of sight from the screen meets the room's far surfaces. */
@@ -384,17 +402,38 @@ function View3D({
         className="s3-ceiling"
       />
 
-      {/* Lights that stay put glow where they land. */}
+      {/* Lights that stay put: the light, its beam, and the patch it makes. */}
       {fixtures.map((f, i) => {
         if (f.aim?.pose) return null
         const live = lights[i]
-        const spots = (f.heads?.length ? f.heads : [f.place]).map((p, h) => ({ p, c: live?.heads?.[h]?.c ?? live?.c }))
+        const mount = f.mount
+        const body = mount && project(cam, mount)
+        const size = body ? Math.max(6, (cam.s * 0.12) / body[2]) : 0
+        const spots = landings(f).map((p, h) => ({ p, c: live?.heads?.[h]?.c ?? live?.c }))
         return (
           <g
             key={f.id}
             onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}
             onPointerDown={(e) => e.stopPropagation()}
           >
+            {body &&
+              spots.map(({ p, c }, h) => {
+                if (!p) return null
+                if (!c || c === '#000000') {
+                  const [x, y] = project(cam, [p.x, p.y, 0.02])
+                  return <line key={`b${h}`} x1={body[0]} y1={body[1]} x2={x} y2={y} className="s3-throw" />
+                }
+                const ring = circlePts(p.x, p.y, 0.02, Math.max(0.15, p.r)).map((q) => project(cam, q))
+                return (
+                  <polygon
+                    key={`b${h}`}
+                    points={outline([body, ...ring].map((q) => [q[0], q[1]]))}
+                    fill={c}
+                    fillOpacity={0.16}
+                    pointerEvents="none"
+                  />
+                )
+              })}
             {spots.map(({ p, c }, h) =>
               p ? (
                 <polygon
@@ -405,6 +444,21 @@ function View3D({
                   stroke={c && c !== '#000000' ? c : '#555'}
                 />
               ) : null,
+            )}
+            {body && (
+              <>
+                <rect
+                  x={body[0] - size / 2}
+                  y={body[1] - size / 2}
+                  width={size}
+                  height={size}
+                  rx={2}
+                  className="s3-mover"
+                />
+                <text x={body[0] + size} y={body[1] + 4} fontSize={13} className="plan-label">
+                  {f.name}
+                </text>
+              </>
             )}
           </g>
         )
@@ -522,17 +576,32 @@ function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpo
         const lit = c !== '#000000'
         const pose = f.aim?.pose
         if (!pose) {
-          if (!f.place || !lit) return null
+          const m = f.mount
           return (
-            <circle
-              key={f.id}
-              cx={f.place.x}
-              cy={H}
-              r={Math.max(0.15, f.place.r * 0.6)}
-              fill={c}
-              fillOpacity={0.5}
-              onClick={() => onLight?.(f.id)}
-            />
+            <g key={f.id} onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}>
+              {landings(f).map((p, h) => {
+                if (!p) return null
+                const col = live?.heads?.[h]?.c ?? c
+                const on = col !== '#000000'
+                const r = Math.max(0.15, p.r)
+                if (!on) return m && <line key={h} x1={m[0]} y1={sy(m[2])} x2={p.x} y2={H} className="plan-throw" />
+                return (
+                  <g key={h} pointerEvents="none">
+                    {m && (
+                      <polygon
+                        points={`${m[0]},${sy(m[2])} ${p.x - r},${H} ${p.x + r},${H}`}
+                        fill={col}
+                        fillOpacity={0.2}
+                      />
+                    )}
+                    <ellipse cx={p.x} cy={H} rx={r} ry={0.08} fill={col} fillOpacity={0.6} />
+                  </g>
+                )
+              })}
+              {m && (
+                <rect x={m[0] - 0.08} y={sy(m[2]) - 0.08} width={0.16} height={0.16} rx={0.03} className="plan-mover" />
+              )}
+            </g>
           )
         }
         const [px, , pz] = pose.pos

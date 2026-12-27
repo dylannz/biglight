@@ -139,6 +139,10 @@ export const heightLabel = (room: Room) =>
     ? 'How far from the ceiling (your stand-in floor) to the middle of its head'
     : 'How high is it? (floor to the middle of its head)'
 
+/** Where each patch of a fixed light lands: one, or one per head. */
+export const landings = (f: Fixture): (Place | null)[] =>
+  f.heads?.length ? f.heads.map((p) => p ?? f.place ?? null) : [f.place ?? null]
+
 export interface Place {
   x: number
   y: number
@@ -167,7 +171,10 @@ export interface Fixture {
   driver: string
   address: number
   calibration: Calibration
+  /** Where its light lands, for a light that stays put. */
   place?: Place | null
+  /** Where a light that stays put sits: x, y and height. */
+  mount?: [number, number, number] | null
   aim?: {
     samples: Sample[]
     pose: Pose | null

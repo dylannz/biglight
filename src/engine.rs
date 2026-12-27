@@ -764,6 +764,7 @@ mod tests {
             address,
             calibration: Calibration::default(),
             place: place.map(|(x, y)| Place { x, y, r: 1.0 }),
+            mount: None,
             heads: vec![],
             aim: None,
         }

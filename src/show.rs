@@ -271,6 +271,10 @@ pub struct Fixture {
     /// For moving heads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aim: Option<AimCalibration>,
+    /// Where a light that stays put sits: x, y on the plan and its height,
+    /// measured as a moving head's is. Only for the plan and the views.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount: Option<[f32; 3]>,
     /// For a light with several heads: where each head's light lands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heads: Vec<Option<Place>>,
@@ -648,6 +652,7 @@ impl Show {
         show.room = Room::default();
         for f in &mut show.fixtures {
             f.place = None;
+            f.mount = None;
             f.aim = None;
             f.heads.clear();
         }
@@ -891,12 +896,14 @@ mod tests {
                 y: 1.0,
                 r: 1.0,
             }),
+            mount: Some([1.0, 0.5, 2.5]),
             aim: None,
             heads: vec![],
         });
         let festival = home.for_new_venue("Festival / main stage");
         assert_eq!(festival.fixtures[0].address, 1);
         assert!(festival.fixtures[0].place.is_none());
+        assert!(festival.fixtures[0].mount.is_none());
         store.save_venue(&home).unwrap();
         store.save_venue(&festival).unwrap();
         let names: Vec<String> = store
@@ -929,6 +936,7 @@ mod tests {
             address: 510,
             calibration: Calibration::default(),
             place: None,
+            mount: None,
             aim: None,
             heads: vec![],
         });

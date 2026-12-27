@@ -1,5 +1,5 @@
 import { ReactNode, useRef } from 'react'
-import { Fixture, LightFrame, Rect, Room } from './api'
+import { Fixture, LightFrame, Rect, Room, landings } from './api'
 
 export type PointerKind = 'down' | 'move' | 'up'
 
@@ -206,10 +206,28 @@ export function Plan({
             </g>
           )
         }
+        // Where a fixed light sits, with a line to each place it points.
+        const body = f.mount && (
+          <>
+            {landings(f).map(
+              (p, h) =>
+                p && <line key={h} x1={f.mount![0]} y1={f.mount![1]} x2={p.x} y2={p.y} className="plan-throw" />,
+            )}
+            <rect
+              x={f.mount[0] - ms * 0.35}
+              y={f.mount[1] - ms * 0.35}
+              width={ms * 0.7}
+              height={ms * 0.7}
+              rx={ms / 8}
+              className="plan-mover"
+            />
+          </>
+        )
         if (live?.heads || (f.heads?.length ?? 0) > 0) {
           const n = Math.max(live?.heads?.length ?? 0, f.heads?.length ?? 0)
           return (
             <g key={f.id} {...tap(f.id)}>
+              {body}
               {Array.from({ length: n }, (_, h) => {
                 const p = f.heads?.[h] ?? f.place
                 if (!p) return null
@@ -229,10 +247,16 @@ export function Plan({
             </g>
           )
         }
-        if (!f.place) return null
+        if (!f.place)
+          return body ? (
+            <g key={f.id} {...tap(f.id)}>
+              {body}
+            </g>
+          ) : null
         const { x, y, r } = f.place
         return (
           <g key={f.id} {...tap(f.id)}>
+            {body}
             {!dark && <circle cx={x} cy={y} r={r * 1.3} fill={color} mask="url(#glowmask)" />}
             <circle cx={x} cy={y} r={r} className="plan-spot" />
             <circle cx={x} cy={y} r={0.12} fill={dark ? '#444' : color} />

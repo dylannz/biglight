@@ -883,7 +883,10 @@ async fn trace(Json(body): Json<TraceBody>) -> Response {
         }
         "stop" => match crate::trace::stop(body.phone, body.about) {
             Ok(file) => Json(json!({ "file": file })).into_response(),
-            Err(e) => problem(StatusCode::INTERNAL_SERVER_ERROR, &format!("Couldn't save it: {e}")),
+            Err(e) => problem(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Couldn't save it: {e}"),
+            ),
         },
         _ => problem(StatusCode::BAD_REQUEST, "start or stop"),
     }

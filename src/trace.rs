@@ -29,7 +29,9 @@ pub fn start() {
 /// Add a row, stamped with milliseconds since the start.
 pub fn record(mut row: Value) {
     let mut rows = ROWS.lock();
-    let Some((t0, list)) = rows.as_mut() else { return };
+    let Some((t0, list)) = rows.as_mut() else {
+        return;
+    };
     let ms = t0.elapsed().as_millis() as u64;
     if t0.elapsed() > LONGEST || list.len() > 200_000 {
         ON.store(false, Ordering::Relaxed);

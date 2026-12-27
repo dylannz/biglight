@@ -25,7 +25,6 @@ import {
   PARTS,
   setupSteps,
   heightLabel,
-  Place,
   Plan as PlanResult,
   Pose,
   Room,
@@ -148,7 +147,9 @@ function LightsTab() {
               ? '⚠ placed - aim not set up'
               : '⚠ not placed, aim not set up'
           : f.place
-            ? '✓ on the plan'
+            ? f.mount
+              ? '✓ on the plan'
+              : '✓ where it points is set - add where it sits'
             : '⚠ not on the plan'
         return (
           <div key={f.id} className="row">
@@ -384,8 +385,9 @@ function AimCheck({ id, onClose, onRedo }: { id: string; onClose: () => void; on
 /**
  * Every light on one clean plan: a small numbered dot each, no glows. Pick a
  * light, then drag its dot, tap where it is, or type exactly where it is.
- * A moving head is placed where it hangs (with its height); a light that
- * stays put, where its light lands.
+ * A moving head is placed where it hangs (with its height). A light that
+ * stays put has two dots joined by a line: a square where it is, and a
+ * circle where it points (one for each head, if it has several).
  */
 function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }) {
   const { state, driver, save, say, reload } = useLights()
@@ -397,7 +399,12 @@ function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }
       : f.place
         ? [f.place.x, f.place.y]
         : null
-  const placed = (f: Fixture) => spotOf(f) !== null
+  const placed = (f: Fixture) => spotOf(f) !== null && (moves(f) || !!f.mount)
+  /** For a fixed light: which dot is being set - the light itself, or where
+   * it points (0 = the whole light, 1 and up = one head). */
+  const [picked, setPart] = useState<'light' | number | null>(null)
+  /** How far the finger was from the middle of the dot it grabbed. */
+  const grab = useRef<[number, number]>([0, 0])
   const [sel, setSel] = useState(() => start ?? (fixtures.find((f) => !placed(f)) ?? fixtures[0])?.id ?? null)
   const [aiming, setAiming] = useState<string | null>(null)
   const [checking, setChecking] = useState<string | null>(null)
@@ -427,9 +434,20 @@ function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }
   const i = fixtures.findIndex((x) => x.id === sel)
   const mover = f ? moves(f) : false
   const moverAt = f?.aim?.at ?? (f?.aim?.pose ? (f.aim.pose.pos as [number, number, number]) : null)
-  const at = f ? spotOf(f) : null
-  const height = moverAt?.[2] ?? ceiling - 0.4
-  const size = f?.place?.r ?? 1
+  const heads = f && !mover ? headCount(driver(f.driver)) : 0
+  const part = picked ?? (f?.place && !f.mount ? 'light' : f?.mount && !f.place ? 0 : 'light')
+  const landing = (h: number) => (h > 0 ? (f?.heads?.[h - 1] ?? f?.place) : f?.place) ?? null
+  /** Where one of the chosen light's dots is. */
+  const dotAt = (p: 'light' | number): [number, number] | null => {
+    if (!f) return null
+    if (mover) return spotOf(f)
+    if (p === 'light') return f.mount ? [f.mount[0], f.mount[1]] : null
+    const l = landing(p)
+    return l && [l.x, l.y]
+  }
+  const at = dotAt(part)
+  const height = (mover ? moverAt?.[2] : f?.mount?.[2]) ?? ceiling - 0.4
+  const size = (part === 'light' ? null : landing(part)?.r) ?? 1
 
   const putMover = async (x: number, y: number, z: number) => {
     if (!f) return
@@ -458,30 +476,80 @@ function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }
     const cx = Math.round(Math.min(room.width, Math.max(0, x)) * 100) / 100
     const cy = Math.round(Math.min(room.depth, Math.max(0, y)) * 100) / 100
     if (mover) return putMover(cx, cy, extra?.z ?? height)
+    setPart(part)
     await save((s) => {
       const g = s.fixtures.find((q) => q.id === f.id)
-      if (g) g.place = { x: cx, y: cy, r: extra?.r ?? size }
+      if (!g) return
+      if (part === 'light') {
+        g.mount = [cx, cy, extra?.z ?? height]
+        return
+      }
+      const next = { x: cx, y: cy, r: extra?.r ?? size }
+      if (part > 0) {
+        g.heads = Array.from({ length: heads }, (_, h) => (h === part - 1 ? next : (g.heads?.[h] ?? null)))
+        g.place = g.place ?? next
+        return
+      }
+      // The whole light: heads already placed move along with it.
+      const [dx, dy] = g.place ? [cx - g.place.x, cy - g.place.y] : [0, 0]
+      const inside = (v: number, max: number) => Math.round(Math.min(max, Math.max(0, v)) * 100) / 100
+      g.heads = g.heads?.map(
+        (p) => p && { x: inside(p.x + dx, room.width), y: inside(p.y + dy, room.depth), r: extra?.r ?? p.r },
+      )
+      g.place = next
     })
   }
   const onPlan = (kind: PointerKind, x: number, y: number) => {
     if (!f) return
-    if (kind === 'down' || kind === 'move') setDragAt([x, y])
+    if (kind === 'down') {
+      // A finger on one of its dots picks that dot up; anywhere else puts
+      // the chosen one there (as does the first tap for one not set yet).
+      const each = heads > 0 && f.heads?.length && part !== 0 ? Array.from({ length: heads }, (_, h) => h + 1) : [0]
+      const near = (mover || !dotAt(part) ? [part] : [part, 'light' as const, ...each])
+        .map((p) => ({ p, d: dotAt(p) }))
+        .find(({ d }) => d && Math.hypot(d[0] - x, d[1] - y) < r * 2.2)
+      grab.current = near?.d ? [near.d[0] - x, near.d[1] - y] : [0, 0]
+      setPart(near?.p ?? part)
+    }
+    const to: [number, number] = [x + grab.current[0], y + grab.current[1]]
+    if (kind === 'down' || kind === 'move') setDragAt(to)
     if (kind === 'up') {
       setDragAt(null)
-      put(x, y)
+      put(...to)
     }
   }
   const next = () => {
     const after = [...fixtures.slice(i + 1), ...fixtures.slice(0, i)]
     const n = after.find((x) => !placed(x)) ?? fixtures[i + 1] ?? fixtures[0]
     setNote(null)
+    setPart(null)
     if (n) setSel(n.id)
   }
 
   // The dots: small, numbered, and only the chosen one stands out.
   const scale = Math.max(room.width, room.depth)
   const r = scale / 32
-  const shown = (x: Fixture): [number, number] | null => (x.id === sel && dragAt ? dragAt : spotOf(x))
+  // A square is a light; a circle is where a light points.
+  const box = (p: [number, number]) => <rect x={p[0] - r} y={p[1] - r} width={r * 2} height={r * 2} rx={r * 0.3} />
+  const label = (p: [number, number], text: string | number) => (
+    <text x={p[0]} y={p[1] + r * 0.42} fontSize={r * 1.25} textAnchor="middle">
+      {text}
+    </text>
+  )
+  const crossAt = dragAt ?? at
+  const lightAt = part === 'light' && dragAt ? dragAt : dotAt('light')
+  const patches =
+    !f || mover
+      ? []
+      : heads > 0 && (f.heads?.length || (part !== 'light' && part > 0))
+        ? Array.from({ length: heads }, (_, h) => h + 1)
+        : [0]
+  const shift = part === 0 && dragAt && f?.place ? [dragAt[0] - f.place.x, dragAt[1] - f.place.y] : [0, 0]
+  const patchAt = (h: number): [number, number] | null => {
+    if (part === h && dragAt) return dragAt
+    const p = dotAt(h)
+    return p && [p[0] + shift[0], p[1] + shift[1]]
+  }
 
   return (
     <Sheet title="Where is each light?" onClose={onClose}>
@@ -492,6 +560,7 @@ function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }
             className={`chip ${x.id === sel ? 'on' : ''}`}
             onClick={() => {
               setSel(x.id)
+              setPart(null)
               setNote(null)
             }}
           >
@@ -502,34 +571,75 @@ function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }
       {f && (
         <>
           <p className="lead">
-            Drag <b>{f.name}</b>'s dot (or tap) to {mover ? 'where it hangs or stands' : 'where its light lands'}, or
-            type it in exactly below.
+            {mover ? (
+              <>
+                Drag <b>{f.name}</b>'s dot (or tap) to where it hangs or stands, or type it in exactly below.
+              </>
+            ) : (
+              <>
+                Drag the square to where <b>{f.name}</b> is, and the circle to where it points.
+              </>
+            )}
           </p>
+          {!mover && (
+            <div className="place-parts">
+              <button className={part === 'light' ? 'chip on' : 'chip'} onClick={() => setPart('light')}>
+                ■ Light{f.mount ? '' : ' (not set)'}
+              </button>
+              <button className={part === 0 ? 'chip on' : 'chip'} onClick={() => setPart(0)}>
+                ● {heads > 0 ? 'All heads' : 'Where it points'}
+                {f.place ? '' : ' (not set)'}
+              </button>
+              {Array.from({ length: heads }, (_, h) => (
+                <button key={h} className={part === h + 1 ? 'chip on' : 'chip'} onClick={() => setPart(h + 1)}>
+                  {h + 1}
+                </button>
+              ))}
+            </div>
+          )}
           <Plan room={room} onPointer={onPlan} maxHeight="40vh">
             {fixtures.map((x, n) => {
-              const p = shown(x)
+              if (x.id === sel) return null
+              const p: [number, number] | null = !moves(x) && x.mount ? [x.mount[0], x.mount[1]] : spotOf(x)
               if (!p) return null
-              const on = x.id === sel
               return (
-                <g key={x.id} pointerEvents="none" className={on ? 'place-dot on' : 'place-dot'}>
-                  {on && !moves(x) && <circle cx={p[0]} cy={p[1]} r={x.place?.r ?? 1} className="place-patch" />}
-                  {on && (
-                    <>
-                      <line x1={p[0]} y1={-0.4} x2={p[0]} y2={room.depth + 0.4} className="place-cross" />
-                      <line x1={-0.4} y1={p[1]} x2={room.width + 0.4} y2={p[1]} className="place-cross" />
-                    </>
-                  )}
-                  {moves(x) ? (
-                    <rect x={p[0] - r} y={p[1] - r} width={r * 2} height={r * 2} rx={r * 0.3} />
-                  ) : (
-                    <circle cx={p[0]} cy={p[1]} r={r} />
-                  )}
-                  <text x={p[0]} y={p[1] + r * 0.42} fontSize={r * 1.25} textAnchor="middle">
-                    {n + 1}
-                  </text>
+                <g key={x.id} pointerEvents="none" className="place-dot">
+                  {moves(x) || x.mount ? box(p) : <circle cx={p[0]} cy={p[1]} r={r} />}
+                  {label(p, n + 1)}
                 </g>
               )
             })}
+            {crossAt && (
+              <g pointerEvents="none">
+                <line x1={crossAt[0]} y1={-0.4} x2={crossAt[0]} y2={room.depth + 0.4} className="place-cross" />
+                <line x1={-0.4} y1={crossAt[1]} x2={room.width + 0.4} y2={crossAt[1]} className="place-cross" />
+              </g>
+            )}
+            {mover && crossAt && (
+              <g pointerEvents="none" className="place-dot on">
+                {box(crossAt)}
+                {label(crossAt, i + 1)}
+              </g>
+            )}
+            {patches.map((h) => {
+              const p = patchAt(h)
+              if (!p) return null
+              const on = part === h || part === 0
+              return (
+                <g key={h} pointerEvents="none" className={on ? 'place-dot on' : 'place-dot ours'}>
+                  <circle cx={p[0]} cy={p[1]} r={landing(h)?.r ?? 1} className="place-patch" />
+                  {lightAt && <line x1={lightAt[0]} y1={lightAt[1]} x2={p[0]} y2={p[1]} className="place-throw" />}
+                  <circle cx={p[0]} cy={p[1]} r={r} />
+                  {h > 0 && label(p, h)}
+                </g>
+              )
+            })}
+            {!mover && lightAt && (
+              <g pointerEvents="none" className={part === 'light' ? 'place-dot on' : 'place-dot ours'}>
+                {box(lightAt)}
+                {label(lightAt, i + 1)}
+              </g>
+            )}
           </Plan>
           <div className="grid2">
             <Num
@@ -551,7 +661,7 @@ function PlaceLights({ onClose, start }: { onClose: () => void; start?: string }
               onChange={(y) => put(at?.[0] ?? room.width / 2, y)}
             />
           </div>
-          {mover ? (
+          {mover || part === 'light' ? (
             <Num
               label={heightLabel(room)}
               value={height}
@@ -1176,7 +1286,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const { state, save, driver, frame } = useLights()
   const original = state?.show.fixtures.find((f) => f.id === id)
   const [f, setLocal] = useState<Fixture | undefined>(original)
-  const [sub, setSub] = useState<'colour' | 'aim' | 'check' | 'place' | 'details' | 'heads' | null>(null)
+  const [sub, setSub] = useState<'colour' | 'aim' | 'check' | 'place' | 'details' | null>(null)
   // Aiming one mover after another, on the same spots.
   const [aimId, setAimId] = useState(id)
   const [aimZone, setAimZone] = useState<string | null>(null)
@@ -1190,7 +1300,12 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
     pending.current = null
     if (!next) return Promise.resolve(true)
     return save((s) => {
-      s.fixtures = s.fixtures.map((x) => (x.id === id ? { ...next, aim: x.aim } : x))
+      s.fixtures = s.fixtures.map((x) =>
+        x.id === id
+          ? // Where it is and points is set on the plan, which saves it itself.
+            { ...next, aim: x.aim, place: x.place, mount: x.mount, heads: x.heads }
+          : x,
+      )
     })
   }
   const setF = (next: Fixture) => {
@@ -1202,20 +1317,8 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const flushRef = useRef(flush)
   flushRef.current = flush
   useEffect(() => () => void flushRef.current(), [])
-  /** For a light with heads: which one the next tap places (0 = all). */
-  const [head, setHead] = useState(0)
   if (!state || !f) return null
   const d = driver(f.driver)
-  const heads = headCount(d)
-  const spot = head > 0 ? (f.heads?.[head - 1] ?? f.place) : f.place
-  const setSpot = (p: Place) => {
-    if (head === 0) setF({ ...f, place: p, heads: [] })
-    else {
-      const list = Array.from({ length: heads }, (_, i) => f.heads?.[i] ?? null)
-      list[head - 1] = p
-      setF({ ...f, place: f.place ?? p, heads: list })
-    }
-  }
   const room = state.show.room
   const index = state.show.fixtures.findIndex((x) => x.id === id)
 
@@ -1229,11 +1332,7 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
     pending.current = null
     if (await save((s) => (s.fixtures = s.fixtures.filter((x) => x.id !== id)))) onClose()
   }
-  const place = (kind: PointerKind, x: number, y: number) => {
-    if (kind === 'up' || kind === 'down' || kind === 'move') setSpot({ x, y, r: spot?.r ?? 1 })
-  }
-
-  const open = async (which: 'colour' | 'aim' | 'check' | 'place' | 'details' | 'heads') => {
+  const open = async (which: 'colour' | 'aim' | 'check' | 'place' | 'details') => {
     await flush()
     setSub(which)
   }
@@ -1265,7 +1364,8 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
   const fromCeiling = room.upside_down
   const cal = original?.calibration
   const matched = cal && (cal.red !== 1 || cal.green !== 1 || cal.blue !== 1 || cal.white !== 1 || cal.level !== 1)
-  const placedHeads = (f.heads ?? []).filter(Boolean).length
+  const lands = original?.place
+  const mount = original?.mount
   const color = frame?.lights[index]?.c ?? '#222'
 
   if (sub === 'details')
@@ -1298,41 +1398,6 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
         </button>
         <button className="wide danger" onClick={remove}>
           Remove this light
-        </button>
-      </Sheet>
-    )
-
-  if (sub === 'heads')
-    return (
-      <Sheet title={`${f.name}: where each head lands`} onClose={() => flush().then(() => setSub(null))}>
-        <p className="hint">
-          Its {heads} heads can each light a different spot. Tap the plan where the whole light shines, or pick a head
-          and tap where that head shines.
-        </p>
-        <div className="chips">
-          {Array.from({ length: heads + 1 }, (_, h) => (
-            <button key={h} className={head === h ? 'chip on' : 'chip'} onClick={() => setHead(h)}>
-              {h === 0 ? 'All heads' : `Head ${h}`}
-            </button>
-          ))}
-        </div>
-        <Plan
-          room={room}
-          fixtures={[{ ...f }]}
-          lights={frame ? [frame.lights[index] ?? { c: '#ffffff', at: null }] : []}
-          onPointer={place}
-          maxHeight="40vh"
-        />
-        {spot && (
-          <Slider
-            label={head > 0 ? `Size of head ${head}'s patch of light` : 'Size of the patch of light'}
-            value={(spot.r - 0.3) / 3.7}
-            format={(v) => `${(0.3 + v * 3.7).toFixed(1)} m`}
-            onChange={(v) => setSpot({ ...spot, r: 0.3 + v * 3.7 })}
-          />
-        )}
-        <button className="wide primary" onClick={() => flush().then(() => setSub(null))}>
-          Done
         </button>
       </Sheet>
     )
@@ -1398,16 +1463,17 @@ function EditLight({ id, onClose }: { id: string; onClose: () => void }) {
             )}
           </>
         ) : (
-          <button className="task" onClick={() => open(heads > 0 ? 'heads' : 'place')}>
-            <span className={`task-state ${f.place ? 'ok' : 'todo'}`}>{f.place ? '✓' : '1'}</span>
+          <button className="task" onClick={() => open('place')}>
+            <span className={`task-state ${lands && mount ? 'ok' : 'todo'}`}>{lands && mount ? '✓' : '1'}</span>
             <span className="task-text">
-              <b>Where its light lands</b>
+              <b>Where it is and where it points</b>
               <span>
-                {!f.place
-                  ? 'Not on the plan - it only joins looks for the whole room'
-                  : heads > 0
-                    ? `On the plan${placedHeads ? ` · ${placedHeads} of ${heads} heads placed` : ''}`
-                    : `${m(f.place.x)} m from the left, ${m(f.place.y)} m from the stage end, ${(f.place.r * 2).toFixed(1)} m across`}
+                {mount
+                  ? `Sits ${m(mount[0])} m from the left, ${m(mount[1])} m from the stage end, ${m(mount[2])} m ${fromCeiling ? 'from the ceiling' : 'up'}. `
+                  : 'Where it sits is not set. '}
+                {lands
+                  ? `Points at ${m(lands.x)} m from the left, ${m(lands.y)} m from the stage end.`
+                  : 'Where it points is not set, so it only joins looks for the whole room.'}
               </span>
             </span>
             <span className="task-go">›</span>
