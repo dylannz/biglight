@@ -124,8 +124,10 @@ function camera(room: Room, yaw: number, pitch: number, zoom: number): Camera {
   const R = 2.2 * Math.max(room.width, room.depth, H) + 1
   const pos: Vec = add(c, mul([Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)], R))
   const f = norm(sub(c, pos))
-  const r = norm(cross(f, [0, 0, 1]))
-  const u = cross(r, f)
+  // Seen from the audience x runs right, y towards you and z up: left-handed,
+  // so the usual cross products the other way round, or it's a mirror image.
+  const r = norm(cross([0, 0, 1], f))
+  const u = cross(f, r)
   // Fit the room's corners in the frame.
   const corners: Vec[] = []
   for (const x of [0, room.width]) for (const y of [0, room.depth]) for (const z of [0, H]) corners.push([x, y, z])
