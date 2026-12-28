@@ -196,8 +196,8 @@ enum Size {
 pub struct Auto {
     pub on: bool,
     mood: Mood,
-    /// A mood just asked for, and the count since the last one.
-    asked: Option<Mood>,
+    /// Just told this is the 1, perhaps with a mood, and the count since.
+    asked: Option<Option<Mood>>,
     told: Option<Told>,
     /// Beats, as of the last moment.
     beats: f64,
@@ -266,8 +266,9 @@ impl Auto {
         }
     }
 
-    /// Go to this mood on the beat nearest now, and call that the 1.
-    pub fn ask(&mut self, mood: Mood) {
+    /// Call the beat nearest now the 1, and go to this mood, or with none back
+    /// to going by the music.
+    pub fn ask(&mut self, mood: Option<Mood>) {
         self.asked = Some(mood);
     }
 
@@ -490,7 +491,11 @@ impl Auto {
             self.run = 0;
         }
 
-        if let Some(mood) = self.asked.take() {
+        let asked = self.asked.take();
+        let silent = self.mood == Mood::Silent;
+        // With nothing playing there's nothing to count.
+        if let Some(mood) = asked.filter(|m| m.is_some() || !silent) {
+            let held = self.told.is_some_and(|c| c.holding);
             if self.mood == Mood::Silent {
                 self.awake = 0.0;
                 self.level = 0.0;
@@ -498,7 +503,7 @@ impl Auto {
             self.told = Some(Told {
                 per: ear.place.map_or(4, |p| p.per),
                 bpm: ear.bpm,
-                holding: true,
+                holding: mood.is_some(),
                 heard: false,
             });
             // Nobody presses exactly on it.
@@ -506,14 +511,21 @@ impl Auto {
             self.bar = 0;
             self.in_form = None;
             self.fresh = false;
-            self.mood = mood;
             self.mood_for = 0.0;
+            if let Some(mood) = mood {
+                self.mood = mood;
+            } else if held {
+                // The music has its say from the next bar.
+                self.mood = Mood::Groove;
+                self.mood_for = MOOD_BARS * bar_secs + 1.0;
+            }
             self.held = 0.0;
             self.new_scene();
             let (why, over) = match mood {
-                Mood::Big => ("You said go hard", 80),
-                Mood::Lull => ("You said go soft", 500),
-                _ => ("You said go mid", 150),
+                Some(Mood::Big) => ("You said go hard", 80),
+                Some(Mood::Lull) => ("You said go soft", 500),
+                Some(_) => ("You said go mid", 150),
+                None => ("You said this is the 1", 150),
             };
             self.note(t, why);
             return fade(over);
@@ -1234,7 +1246,7 @@ mod tests {
                 (changed, a.thinking(&sectioned(t, 2, [0.5; 3], loud), t))
             };
             go(&mut a, 30.1);
-            a.ask(mood);
+            a.ask(Some(mood));
             // Straight away, a little after the beat.
             let (changed, now) = go(&mut a, 30.15);
             assert!(changed.len() == 1 && now.asked, "{changed:?}");
@@ -1265,10 +1277,10 @@ mod tests {
             a.mood
         };
         assert_eq!(go(&mut a, 5.0, &quiet), Mood::Silent);
-        a.ask(Mood::Big);
+        a.ask(Some(Mood::Big));
         assert_eq!(go(&mut a, 15.0, &quiet), Mood::Big);
         assert_eq!(go(&mut a, 3.0, &quiet), Mood::Silent);
-        a.ask(Mood::Big);
+        a.ask(Some(Mood::Big));
         let loud = Ear {
             sound: 0.1,
             ..quiet.clone()
@@ -1276,5 +1288,44 @@ mod tests {
         assert_eq!(go(&mut a, 5.0, &loud), Mood::Big);
         assert_eq!(go(&mut a, 1.5, &quiet), Mood::Big);
         assert_eq!(go(&mut a, 1.0, &quiet), Mood::Silent);
+    }
+
+    #[test]
+    fn back_to_the_1_lets_the_music_choose_the_mood() {
+        let (mut a, mut t) = (Auto::start(9), 0.0f32);
+        let mut go = |a: &mut Auto, to: f32, loud: f32| {
+            while t < to {
+                t += 0.025;
+                a.listen(
+                    &sectioned(t, 2, [0.5; 3], loud),
+                    Some(t as f64 * 2.0),
+                    t,
+                    0.025,
+                );
+            }
+            a.thinking(&sectioned(t, 2, [0.5; 3], loud), t)
+        };
+        go(&mut a, 30.1, 0.0);
+        for (at, mood) in [(30.1, Mood::Big), (50.1, Mood::Lull)] {
+            go(&mut a, at, 0.0);
+            a.ask(Some(mood));
+            assert!(go(&mut a, at + 5.0, 0.0).asked);
+            a.ask(None);
+            let now = go(&mut a, at + 5.05, 0.0);
+            assert_eq!((now.beat, now.bar), (Some(1), Some(1)));
+            assert_eq!((now.mood, now.asked), (Mood::Groove, false));
+        }
+        // Quiet for a while, so once it's let go it's a quiet part at the next bar.
+        a.ask(Some(Mood::Big));
+        go(&mut a, 65.1, -8.0);
+        a.ask(None);
+        assert_eq!(go(&mut a, 67.6, -8.0).mood, Mood::Lull);
+        // With nothing asked for, only the count changes.
+        a.ask(None);
+        let now = go(&mut a, 67.7, -8.0);
+        assert_eq!(
+            (now.beat, now.bar, now.mood),
+            (Some(1), Some(1), Mood::Lull)
+        );
     }
 }

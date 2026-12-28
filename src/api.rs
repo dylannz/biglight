@@ -548,13 +548,14 @@ fn start_auto(live: &mut crate::engine::Live, now: f32) {
 
 #[derive(Deserialize)]
 struct AskBody {
-    mood: crate::auto::Mood,
+    mood: Option<crate::auto::Mood>,
 }
 
-/// Go hard, mid or soft from this beat, whatever Auto makes of the music.
+/// Go hard, mid or soft from this beat, whatever Auto makes of the music, or
+/// with no mood count from this beat and go by the music.
 async fn ask_auto(State(app): State<AppState>, Json(body): Json<AskBody>) -> StatusCode {
     use crate::auto::Mood;
-    if !matches!(body.mood, Mood::Big | Mood::Groove | Mood::Lull) {
+    if matches!(body.mood, Some(Mood::Silent | Mood::Breakdown)) {
         return StatusCode::BAD_REQUEST;
     }
     let now = app.now();

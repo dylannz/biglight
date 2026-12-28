@@ -985,7 +985,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               <div className="cs-ask">
                 {ASKS.map(([mood, name]) => (
                   <button
-                    key={mood}
+                    key={name}
                     className={frame?.auto?.asked && frame.auto.mood === mood ? 'on' : ''}
                     // As it's touched, not when it's let go: this is played in time.
                     onPointerDown={(e) => {
@@ -1553,11 +1553,12 @@ function Presets({
   )
 }
 
-/** Moods Auto can be put in by hand, for 8 bars from the beat it's touched on. */
+/** Moods Auto can be put in by hand, for 8 bars from the beat it's touched on, or none. */
 const ASKS = [
   ['big', 'Go hard'],
   ['groove', 'Go mid'],
   ['lull', 'Go soft'],
+  [null, 'Beat 1'],
 ] as const
 
 /** What Auto makes of the music, in a few words. */
