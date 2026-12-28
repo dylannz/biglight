@@ -112,6 +112,7 @@ export function Mind({ frame, log }: { frame: Frame; log?: { when: string; what:
         <span>
           {auto.beat ? `Beat ${auto.beat} of ${auto.per ?? 4}` : 'Finding the 1'}
           {auto.bar ? `, bar ${auto.bar} of ${phrase * 4}` : ''}
+          {ear.bpm ? <small>{ear.trained ? 'Beat from the model' : 'Beat from the kicks'}</small> : null}
         </span>
       </div>
       <div className="mind-bars" aria-hidden="true">

@@ -2012,6 +2012,10 @@ a.button.primary {
 .mind-where > span:last-child {
   color: var(--dim);
 }
+.mind-where small {
+  display: block;
+  color: var(--dim);
+}
 .mind-where {
   display: flex;
   flex-direction: column;

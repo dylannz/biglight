@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::beat::{Beat, BeatFinder, KickFinder};
 use crate::form::Form;
+use crate::trained::Trained;
 use crate::App;
 
 const RATE: u32 = 48_000;
@@ -62,6 +63,8 @@ pub struct Ear {
     /// Counts up with every kick, so a phone can blink on each.
     pub kicks: u32,
     pub bpm: Option<f64>,
+    /// The trained model has the lead, rather than the kicks.
+    pub trained: bool,
     /// Seconds since the last kick.
     pub quiet: Option<f64>,
     /// How the music feels, against how it usually does.
@@ -165,7 +168,10 @@ fn hear(app: &App) -> Result<(), String> {
     let mut block = [0u8; (RATE / 100) as usize * 4];
     let mut again = 0u32;
     let mut form = Form::new();
+    let model = crate::data_dir().join("beat.net");
+    let mut trained = Trained::start(&model, RATE);
     let mut hush = 0f32;
+    let mut same = 0f32;
     let mut sound = 0f32;
     let (mut low, mut nth) = ([0f32; 3], 0u32);
     while audio.read_exact(&mut block).is_ok() {
@@ -190,6 +196,12 @@ fn hear(app: &App) -> Result<(), String> {
                 drop(heard);
                 form.feed(x, ear.secs(), finder.beat());
             }
+            if let Some(t) = &mut trained {
+                // One side may be the other upside down: see `KickFinder`.
+                same += (v(0) * v(2) - same) * 0.000_01;
+                let other = if same < 0.0 { -v(2) } else { v(2) };
+                t.feed((v(0) + other) / 2.0);
+            }
             let kick = ear.feed(v(0), v(2));
             if let Some(o) = ear.onset() {
                 finder.hear(o);
@@ -205,7 +217,16 @@ fn hear(app: &App) -> Result<(), String> {
         hush = if sound < 0.002 { hush + 0.01 } else { 0.0 };
         if hush > 3.0 {
             form.forget();
+            if let Some(t) = &trained {
+                t.forget();
+            }
             hush = 0.0;
+        }
+        // Not if it's about something long gone.
+        let said = trained.as_ref().and_then(|t| t.heard());
+        if let Some(h) = said.filter(|h| ear.secs() - h.until < 3.0) {
+            finder.tell(h.beat, h.sure, ear.secs());
+            form.tell(&h.ones);
         }
         let now = app.started.elapsed().as_secs_f64();
         offset = (offset + 0.000_002).min(now - ear.secs());
@@ -234,6 +255,7 @@ fn hear(app: &App) -> Result<(), String> {
             harmony: form.harmony(),
             part: form.part(),
             place: form.place(),
+            trained: finder.led(ear.secs()),
             quiet: finder.last_kick().map(|k| ear.secs() - k),
             beat: finder.beat().map(|b| Beat {
                 at: b.at + offset - LAG,

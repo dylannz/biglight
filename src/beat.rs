@@ -62,6 +62,16 @@ const LATELY_FOR: f64 = 1.5;
 const HOP: f64 = 3.0;
 const HOP_NEW: f64 = 1.0;
 const NEW: f64 = 8.0;
+/// The trained model has to be this sure to be listened to, and leads for this
+/// long after, in seconds.
+const TOLD_SURE: f64 = 0.7;
+const TOLD_FOR: f64 = 8.0;
+/// How many times running it has to say the beat's elsewhere, or that it's
+/// half or twice as fast.
+const TOLD_MOVED: u32 = 2;
+const TOLD_OCTAVE: u32 = 5;
+/// This many kicks to each beat it says, and it's half what it should be.
+const FOUR_ON_THE_FLOOR: f64 = 1.5;
 /// With nothing else to go on.
 const USUAL: f64 = 112.0;
 
@@ -302,6 +312,10 @@ pub struct BeatFinder {
     hop: Option<f64>,
     /// When this tempo was settled on.
     since: f64,
+    /// When the trained model last had its say.
+    told: Option<f64>,
+    /// What it has been saying instead of this, and how many times running.
+    instead: Option<(Beat, u32)>,
 }
 
 /// How well the kicks fit a tempo (0 to 1), and where in its beat they fall.
@@ -443,6 +457,8 @@ impl BeatFinder {
             lost: 0.0,
             hop: None,
             since: 0.0,
+            told: None,
+            instead: None,
         }
     }
 
@@ -461,6 +477,97 @@ impl BeatFinder {
         self.maybe = None;
         self.lost = 0.0;
         self.hop = None;
+        self.told = None;
+        self.instead = None;
+    }
+
+    /// Whether the trained model has the lead, rather than the kicks.
+    pub fn led(&self, now: f64) -> bool {
+        self.told.is_some_and(|t| now - t < TOLD_FOR)
+    }
+
+    /// Where the trained model says the beat is, and how sure it is. The kicks
+    /// still say exactly when.
+    pub fn tell(&mut self, said: Beat, sure: f64, now: f64) {
+        if sure < TOLD_SURE {
+            return;
+        }
+        // Half or twice as fast, if that's what was tapped, or it's silly.
+        let near = |a: f64, b: f64| (a / b - 1.0).abs() < 0.04;
+        let times = [0.5, 2.0].into_iter().find(|times| {
+            let bpm = said.bpm * times;
+            let tapped = self.expect.is_some_and(|e| near(bpm, e));
+            tapped || !(55.0..=200.0).contains(&said.bpm) && (55.0..=200.0).contains(&bpm)
+        });
+        // A kick on every half beat is four on the floor, twice as fast.
+        let lately = self.kicks.iter().filter(|k| now - k.at < 8.0).count() as f64;
+        let four = said.bpm < 90.0 && lately / (8.0 * said.bpm / 60.0) > FOUR_ON_THE_FLOOR;
+        let times = times.unwrap_or(if four { 2.0 } else { 1.0 });
+        let mut said = Beat {
+            bpm: said.bpm * times,
+            beats: said.beats * times,
+            ..said
+        };
+        if let Some(b) = self.beat.filter(|_| times == 0.5) {
+            // Every other one: the ones there are already, if it's the same.
+            let off = said.beats_at(now) - b.beats_at(now);
+            if (off - off.round()).abs() > 0.25 {
+                said.beats += 0.5;
+            }
+        }
+        // The middle of the kicks that are there.
+        let (mut by, mut all) = (0.0, 0.0);
+        for k in &self.kicks {
+            let off = said.beats_at(k.at);
+            let off = off - off.round();
+            if off.abs() < 0.12 {
+                let w = k.strength * ((k.at - now) / FADES).exp();
+                by += w * off;
+                all += w;
+            }
+        }
+        if all > 1.0 {
+            said.beats -= by / all;
+        }
+        let off = |b: Beat| {
+            let off = said.beats_at(now) - b.beats_at(now);
+            off - off.round()
+        };
+        if let Some(b) = self.beat {
+            let same = near(said.bpm, b.bpm);
+            if same && off(b).abs() < 0.12 {
+                self.instead = None;
+                self.told = Some(now);
+                self.beat = Some(Beat {
+                    at: now,
+                    beats: b.beats_at(now) + off(b) * 0.5,
+                    bpm: b.bpm + (said.bpm - b.bpm) * 0.4,
+                });
+                return;
+            }
+            let times = match self.instead {
+                Some((was, n)) if near(was.bpm, said.bpm) && off(was).abs() < 0.15 => n + 1,
+                _ => 1,
+            };
+            self.instead = Some((said, times));
+            let octave = near(said.bpm, b.bpm * 2.0) || near(said.bpm, b.bpm / 2.0);
+            if times < if octave { TOLD_OCTAVE } else { TOLD_MOVED } {
+                return;
+            }
+        }
+        let count = self.beat.map_or(0.0, |b| b.beats_at(now));
+        let into = said.beats_at(now);
+        self.beat = Some(Beat {
+            at: now,
+            beats: (count - into).round() + into,
+            bpm: said.bpm,
+        });
+        self.since = now;
+        self.told = Some(now);
+        self.instead = None;
+        self.maybe = None;
+        self.lost = 0.0;
+        self.hop = None;
     }
 
     /// What `KickFinder::onset` gave.
@@ -475,6 +582,12 @@ impl BeatFinder {
         let now = k.at;
         self.kicks.push_back(k);
         self.kicks.retain(|k| now - k.at < MEMORY);
+        if self.led(now) {
+            self.maybe = None;
+            self.lost = 0.0;
+            self.hop = None;
+            return;
+        }
         let gap = self.kicks.iter().rev().nth(1).map_or(0.0, |k| now - k.at);
         if self.kicks.len() < 6 || now - self.kicks[0].at < 2.5 {
             return;

@@ -25,6 +25,8 @@ const WAS_WRONG: f64 = 0.2;
 /// No kick for this long (seconds) and the next one is the beat coming in.
 const NO_BEAT: f64 = 2.5;
 /// How much that says about where sections start, and which is the 1.
+/// How much the trained model saying it's a 1 counts.
+const TOLD_ONE: f32 = 6.0;
 const CAME_IN: f32 = 3.0;
 /// How long after it starts a snare is still rattling, in steps of 5 ms.
 const RATTLE: u32 = 12;
@@ -135,6 +137,8 @@ struct Past {
     notes: VecDeque<(f64, Notes)>,
     /// A time in seconds, and how many beats had gone by then.
     grid: VecDeque<(f64, f64)>,
+    /// When the trained model heard a beat, and how likely it was a 1.
+    ones: VecDeque<(f64, f32)>,
 }
 
 impl Past {
@@ -148,6 +152,7 @@ impl Past {
     fn drop_before(&mut self, t: f64) {
         self.steps.drain(..self.steps.partition_point(|s| s.at < t));
         self.notes.drain(..self.notes.partition_point(|n| n.0 < t));
+        self.ones.drain(..self.ones.partition_point(|o| o.0 < t));
         // One from before, to know where the first beats fall.
         let old = self.grid.partition_point(|g| g.0 < t);
         self.grid.drain(..old.saturating_sub(1));
@@ -494,6 +499,21 @@ impl Form {
         wrong
     }
 
+    /// When beats were, and how likely each was a 1, from the trained model.
+    pub fn tell(&mut self, ones: &[(f64, f32)]) {
+        for (at, one) in ones {
+            if let Some(b) = self.past.beats_at(*at) {
+                self.told_one(b, *one);
+            }
+            self.past.ones.push_back((*at, *one));
+        }
+    }
+
+    fn told_one(&mut self, beats: f64, one: f32) {
+        let p = (beats.round() as i64).rem_euclid(self.per as i64) as usize;
+        self.ones[p] += TOLD_ONE * one;
+    }
+
     /// Go over all that's remembered again, with the beats where they're now
     /// known to be, and the 1 too if `sure`.
     fn recount(&mut self, sure: bool) {
@@ -529,6 +549,7 @@ impl Form {
             }
             let past = std::mem::take(&mut self.past);
             let mut notes = past.notes.iter().peekable();
+            let mut ones = past.ones.iter().peekable();
             let first = past.grid.front().map_or(f64::MAX, |g| g.0);
             let mut came = self.came_in.filter(|at| *at > first);
             // Which stretch of the grid it's on, as looking it up each time is slow.
@@ -536,6 +557,11 @@ impl Form {
             for s in past.steps.iter().filter(|s| s.at >= first) {
                 while let Some((at, n)) = notes.next_if(|n| n.0 <= s.at) {
                     self.note(*at, n.clone());
+                }
+                while let Some((at, one)) = ones.next_if(|o| o.0 + 1.0 <= s.at) {
+                    if let Some(b) = past.beats_at(*at) {
+                        self.told_one(b, *one);
+                    }
                 }
                 if came.is_some_and(|at| s.at > at) {
                     came = None;

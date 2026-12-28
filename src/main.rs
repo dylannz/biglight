@@ -22,6 +22,7 @@ mod score;
 mod show;
 mod tls;
 mod trace;
+mod trained;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -105,6 +106,11 @@ impl App {
     }
 }
 
+/// Where the show, the trained model and so on are kept.
+fn data_dir() -> PathBuf {
+    std::env::var_os("BIGLIGHT_DATA").map_or("data".into(), PathBuf::from)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -113,9 +119,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let data_dir = std::env::var("BIGLIGHT_DATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("data"));
+    let data_dir = data_dir();
     let _ = trace::DIR.set(std::path::PathBuf::from(&data_dir).join("traces"));
     let web_dir = std::env::var("BIGLIGHT_WEB")
         .map(PathBuf::from)
