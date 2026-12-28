@@ -115,7 +115,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const latest = useRef<Look | null>(null)
   /** Tiles being slid, and where they set off from. */
   const [moving, setMoving] = useState<Record<string, number> | null>(null)
-  const slideFrom = useRef<Record<string, number> | null>(null)
+  /** By the tile under each finger: the levels it set off from. */
+  const slideFrom = useRef<Record<string, Record<string, number>>>({})
+  /** Everything the slides going on now have asked for. */
+  const slidTo = useRef<Record<string, number>>({})
   const settle = useRef<ReturnType<typeof setTimeout>>()
   const pushLevels = useMemo(
     () =>
@@ -510,20 +513,25 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   }
 
   // Sliding a chosen tile moves every chosen one, keeping the balance between
-  // them. The All tile is the whole rig's brightness.
+  // them; any other moves alone. The All tile is the whole rig's brightness.
   const levelOf = (kind: string) => groups.find((g) => g.key === `kind:${kind}`)?.level ?? 1
   const slideTiles = (tile: string, v: number) => {
-    const from = (slideFrom.current ??=
-      tile === 'all' ? { all: frame?.master ?? 1 } : Object.fromEntries(picked.map((k) => [k, levelOf(k)])))
+    const together = picked.includes(tile) ? picked : [tile]
+    const from = (slideFrom.current[tile] ??=
+      tile === 'all' ? { all: frame?.master ?? 1 } : Object.fromEntries(together.map((k) => [k, levelOf(k)])))
     const top = from[tile]
     const to = Object.fromEntries(
       Object.entries(from).map(([k, l]) => [k, k === tile || top <= 0 ? v : clamp((l / top) * v, 1)]),
     )
-    setMoving(to)
-    pushLevels(to)
+    clearTimeout(settle.current)
+    slidTo.current = { ...slidTo.current, ...to }
+    setMoving(slidTo.current)
+    pushLevels(slidTo.current)
   }
-  const slid = () => {
-    slideFrom.current = null
+  const slid = (tile: string) => {
+    delete slideFrom.current[tile]
+    if (Object.keys(slideFrom.current).length) return
+    slidTo.current = {}
     clearTimeout(settle.current)
     settle.current = setTimeout(() => setMoving(null), 400)
   }
@@ -848,9 +856,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               on={!picked.length}
               onPick={() => setChosen([])}
               moving={moving?.all}
-              slides
               onSlide={(v) => slideTiles('all', v)}
-              onDone={slid}
+              onDone={() => slid('all')}
             />
             {allKinds.length > 1 &&
               allKinds.map((k) => (
@@ -860,12 +867,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   color={showing(k)}
                   level={levelOf(k)}
                   moving={moving?.[k]}
-                  slides={picked.includes(k)}
                   on={picked.includes(k)}
                   onPick={() => pickKind(k)}
                   onSlide={(v) => slideTiles(k, v)}
-                  onDone={slid}
-                  onRefuse={() => say(`Tap ${called(k)} first, then slide`)}
+                  onDone={() => slid(k)}
                 />
               ))}
           </div>
@@ -1153,18 +1158,16 @@ function Swatch({
   )
 }
 
-/** A kind of light: tap to choose it, then slide up or down on it to dim it. */
+/** A kind of light: tap to choose it, slide up or down on it to dim it. */
 function Tile({
   name,
   color,
   level,
   moving,
   on,
-  slides,
   onPick,
   onSlide,
   onDone,
-  onRefuse,
 }: {
   name: string
   color: string
@@ -1172,18 +1175,15 @@ function Tile({
   /** Where a slide, here or on another chosen tile, has it right now. */
   moving?: number
   on: boolean
-  slides: boolean
   onPick: () => void
   onSlide: (v: number) => void
   onDone: () => void
-  /** Slid without being chosen. */
-  onRefuse?: () => void
 }) {
   const slide = useRef<{ y: number; from: number; h: number; moved: boolean } | null>(null)
   const v = moving ?? level
   const pct = `${Math.round(v * 100)}%`
   const end = () => {
-    if (slide.current?.moved && slides) onDone()
+    if (slide.current?.moved) onDone()
     slide.current = null
   }
   return (
@@ -1199,11 +1199,8 @@ function Tile({
         const s = slide.current
         if (!s) return
         const up = s.y - e.clientY
-        if (!s.moved && Math.abs(up) > 6) {
-          s.moved = true
-          if (!slides) onRefuse?.()
-        }
-        if (!s.moved || !slides) return
+        if (Math.abs(up) > 6) s.moved = true
+        if (!s.moved) return
         // A finger's travel of about one and a half tiles is the whole range.
         onSlide(clamp(s.from + up / (s.h * 1.5), 1))
       }}
@@ -1214,7 +1211,7 @@ function Tile({
       onPointerCancel={end}
       onKeyDown={(e) => {
         const step = e.key === 'ArrowUp' ? 0.05 : e.key === 'ArrowDown' ? -0.05 : 0
-        if (step && slides) {
+        if (step) {
           onSlide(clamp(v + step, 1))
           onDone()
         }
