@@ -20,7 +20,7 @@ use crate::aim::{self, Sample};
 use crate::color::Rgb;
 use crate::driver::{LightState, Match, Registry};
 use crate::engine::{self, RawBlock};
-use crate::show::{same_venue, AimCalibration, Calibration, Look, Show};
+use crate::show::{same_venue, AimCalibration, Calibration, Look, Motion, Show, Tune};
 use crate::App;
 
 type AppState = Arc<App>;
@@ -83,6 +83,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/live", get(live))
         .route("/api/flash", post(flash))
         .route("/api/level", post(level))
+        .route("/api/move", post(tune_move))
         .route("/api/tempo", post(tempo))
         .route("/api/auto", post(auto))
         .route("/api/heard.wav", get(heard))
@@ -274,6 +275,25 @@ async fn level(State(app): State<AppState>, Json(body): Json<LevelBody>) -> Stat
     } else {
         live.levels.insert(body.key, body.value.clamp(0.0, 1.0));
     }
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct MoveBody {
+    motion: Motion,
+    tune: Tune,
+}
+
+/// Make a movement suit this room: every look and Auto use it so.
+async fn tune_move(State(app): State<AppState>, Json(body): Json<MoveBody>) -> StatusCode {
+    let mut show = app.show.lock();
+    let tune = body.tune.sane();
+    if tune == Tune::default() {
+        show.room.moves.remove(&body.motion);
+    } else {
+        show.room.moves.insert(body.motion, tune);
+    }
+    app.changed(&mut show, "Adjust a movement");
     StatusCode::NO_CONTENT
 }
 

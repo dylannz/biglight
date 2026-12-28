@@ -920,6 +920,27 @@
   border-color: var(--accent);
 }
 
+.cs-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.cs-places button {
+  flex: 1 1 28%;
+  min-height: 48px;
+  border: 2px solid transparent;
+}
+.cs-places button.on {
+  border-color: var(--accent);
+}
+.cs-fx button small {
+  display: block;
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.75;
+}
+
 /* The mover picked up, waiting to be told where to point. */
 .held-ring {
   fill: var(--accent);

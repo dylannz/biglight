@@ -22,7 +22,7 @@ import {
   shapesOf,
   throttle,
 } from './api'
-import { ALL_AT_ONCE, Motion, MOTIONS } from './api'
+import { ALL_AT_ONCE, AS_IT_COMES, Motion, MOTIONS, Tune } from './api'
 import { Mind, MindStrip, MOODS } from './Mind'
 import { PointerKind } from './Plan'
 import { Stage, StagePoint, View, VIEWS, WALL_REACH, wallPoint } from './Stage'
@@ -42,7 +42,7 @@ const ONE: Effect[] = ['solid', 'strobe']
 const PAINTS = [...SWATCHES, ['All four colours', ALL_AT_ONCE]] as const
 const isSwatch = (hex: string) => PAINTS.some(([, h]) => h === hex)
 
-type Panel = 'looks' | 'spots' | 'mind' | 'colour' | 'setlist' | 'areas' | 'spread'
+type Panel = 'looks' | 'spots' | 'mind' | 'colour' | 'setlist' | 'areas' | 'where' | 'move'
 /** What people call them, where the drivers' own names are fussier. */
 const CALLED: Record<string, string> = { SlimPAR: 'Pars', Par: 'Pars', '4-bar': '4-bars' }
 const called = (kind: string) => CALLED[kind] ?? kind
@@ -66,6 +66,38 @@ const SPREADS: { id: Spread; name: string; about: string }[] = [
   { id: 'fan', name: 'Spread out', about: 'Side by side, centred on the spot.' },
   { id: 'each', name: 'Separate', about: 'Each has its own spot: drag them one at a time.' },
 ]
+/** What can be changed about each movement, in words that suit it. */
+const TUNES: Partial<Record<Motion, [keyof Omit<Tune, 'pace'>, string][]>> = {
+  sweep: [
+    ['size', 'How wide'],
+    ['apart', 'Out of step'],
+  ],
+  circle: [
+    ['size', 'How big'],
+    ['apart', 'Out of step'],
+  ],
+  eight: [
+    ['size', 'How wide'],
+    ['deep', 'How deep'],
+    ['apart', 'Out of step'],
+  ],
+  wave: [
+    ['deep', 'How far it swings'],
+    ['size', 'Space between beams'],
+    ['apart', 'One after another'],
+  ],
+  fan: [['size', 'How wide it opens']],
+  roam: [
+    ['size', 'How wide'],
+    ['deep', 'How deep'],
+  ],
+}
+const PACES: [number, string][] = [
+  [0.5, 'Half speed'],
+  [1, 'Usual speed'],
+  [2, 'Double speed'],
+]
+
 /** What pointed beams are doing, whichever phone pointed them. */
 const spreadOf = (pointed: Layer[]): Spread =>
   pointed.some((l) => l.only?.length)
@@ -602,6 +634,20 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     show(look)
   }
 
+  /** Send the movers to a whole area, spread out over it. */
+  const goArea = (rect: Rect) => {
+    setHeld(null)
+    setPanel(null)
+    const look = base()
+    const c = { x: (rect.x0 + rect.x1) / 2, y: (rect.y0 + rect.y1) / 2 }
+    const layer = pointLayer(look, c, height, 'fan')
+    layer.area = { zones: [], rect }
+    layer.z = null
+    look.layers = [...look.layers.filter((l) => !isPointed(l)), layer]
+    lastSpot.current = c
+    show(look)
+  }
+
   const goPosition = (p: Position) => {
     setHeight(p.height)
     setHeld(null)
@@ -766,6 +812,21 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const now = scratch ?? looks.find((l) => l.id === frame?.look_id) ?? { id: '', name: '', layers: [] }
   const pointedNow = now.layers.filter(isPointed)
   const spreadNow = pointedNow.length ? spreadOf(pointedNow) : spread
+  /** Where the movers are pointed, in a word or two. */
+  const places: [string, Rect][] = [
+    ...room.zones.map((z): [string, Rect] => [z.name, z.rect]),
+    ['Whole room', { x0: 0, y0: 0, x1: room.width, y1: room.depth }],
+  ]
+  const alike = (a: Rect, b: Rect) => (['x0', 'y0', 'x1', 'y1'] as const).every((k) => Math.abs(a[k] - b[k]) < 0.01)
+  const whereNow = (() => {
+    if (pointedNow.length === 1) return places.find(([, r]) => alike(r, pointedNow[0].area.rect!))?.[0] ?? 'A spot'
+    if (pointedNow.length) return 'Own spots'
+    const a = moversIn(now)?.area
+    if (a?.rect) return 'An area'
+    return a?.zones.length
+      ? a.zones.map((id) => room.zones.find((z) => z.id === id)?.name ?? '').join(' + ')
+      : 'Whole room'
+  })()
   /** The phone points them all, never one. */
   const byPhone: Spread = spreadNow === 'each' ? 'same' : spreadNow
   const theirs = who.map((k) => following(now, k))
@@ -945,10 +1006,11 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             )}
             {!autoOn && canSteer && (
               <button
-                aria-label={`How the movers point: ${SPREADS.find((x) => x.id === spreadNow)?.name}. Tap to change`}
-                onClick={() => setPanel('spread')}
+                className="cs-where"
+                aria-label={`The movers point at: ${whereNow}. Tap to change`}
+                onClick={() => setPanel('where')}
               >
-                {SPREADS.find((x) => x.id === spreadNow)?.name} ▾
+                Movers: {whereNow} ▾
               </button>
             )}
           </div>
@@ -1060,9 +1122,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   className={motionNow === m.id ? 'on' : ''}
                   aria-pressed={motionNow === m.id}
                   title={m.says}
-                  onClick={() => changeMovers({ motion: m.id })}
+                  aria-label={motionNow === m.id && TUNES[m.id] && !locked ? `${m.name}. Tap to adjust it` : m.name}
+                  onClick={() =>
+                    motionNow === m.id && TUNES[m.id] && !locked ? setPanel('move') : changeMovers({ motion: m.id })
+                  }
                 >
                   {m.name}
+                  {motionNow === m.id && TUNES[m.id] && !locked && <small aria-hidden="true">Adjust</small>}
                 </button>
               ))}
             </Group>
@@ -1232,8 +1298,31 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           <AnyColour onPick={(hex) => void paint(hex)} />
         </Sheet>
       )}
-      {panel === 'spread' && (
-        <Sheet title="How the movers point" onClose={() => setPanel(null)}>
+      {panel === 'move' && TUNES[motionNow] && (
+        <Sheet title={`Adjust ${MOTIONS.find((m) => m.id === motionNow)?.name}`} onClose={() => setPanel(null)}>
+          <TuneMove
+            key={motionNow}
+            motion={motionNow}
+            tune={{ ...AS_IT_COMES, ...room.moves?.[motionNow] }}
+            onError={(e) => say(e.message)}
+          />
+        </Sheet>
+      )}
+      {panel === 'where' && (
+        <Sheet title="Where the movers point" onClose={() => setPanel(null)}>
+          <div className="cs-places">
+            {places.map(([name, rect]) => (
+              <button
+                key={name}
+                className={whereNow === name ? 'on' : ''}
+                aria-pressed={whereNow === name}
+                onClick={() => goArea(rect)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          <p className="hint">Or close this and drag on the picture to point them at one spot:</p>
           {SPREADS.map((x) => (
             <button
               key={x.id}
@@ -1267,6 +1356,60 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         </Sheet>
       )}
     </div>
+  )
+}
+
+/** The few things worth changing about a movement, felt on the lights as they're slid, and kept with the room. */
+function TuneMove({ motion, tune, onError }: { motion: Motion; tune: Tune; onError: (e: Error) => void }) {
+  const [now, setNow] = useState(tune)
+  const send = useMemo(() => throttle((t: Tune) => api.tuneMove(motion, t).catch(onError), 200), [motion])
+  const change = (to: Partial<Tune>) => {
+    const next = { ...now, ...to }
+    setNow(next)
+    send(next)
+  }
+  // As it comes is in the middle, a third the size to three times either side.
+  const slid = (k: keyof Tune) => (k === 'apart' ? now.apart / apartMost : (Math.log(now[k]) / Math.log(3) + 1) / 2)
+  const apartMost = motion === 'wave' ? 2 : 1
+  const says = (k: keyof Tune) =>
+    k !== 'apart'
+      ? Math.abs(now[k] - 1) < 0.03
+        ? 'Usual'
+        : `${Math.round(now[k] * 100)}%`
+      : now.apart < 0.03
+        ? 'All together'
+        : `${Math.round((now.apart / apartMost) * 100)}%`
+  return (
+    <>
+      {TUNES[motion]!.map(([k, name]) => (
+        <Slider
+          key={k}
+          label={name}
+          value={clamp(slid(k), 1)}
+          format={() => says(k)}
+          onChange={(v) => {
+            const size = 3 ** (2 * v - 1)
+            change({ [k]: k === 'apart' ? (v < 0.03 ? 0 : v * apartMost) : Math.abs(size - 1) < 0.06 ? 1 : size })
+          }}
+        />
+      ))}
+      <div className="cs-places" role="group" aria-label="Speed">
+        {PACES.map(([pace, name]) => (
+          <button
+            key={pace}
+            className={now.pace === pace ? 'on' : ''}
+            aria-pressed={now.pace === pace}
+            onClick={() => change({ pace })}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <button className="wide" onClick={() => change(AS_IT_COMES)}>
+        Back to usual
+      </button>
+      <p className="hint">Kept for this room. Every look, and Auto, uses it.</p>
+    </>
   )
 }
 

@@ -441,39 +441,42 @@ fn target_point(
     // Pointed at one spot there's no area to fill: it moves about the spot.
     let least = 0.18 * room.width.min(room.depth);
     let reach = |size: f32, part: f32| if size < 0.3 { least } else { part * size };
-    let wide = reach(w, 0.42);
-    let deep = reach(h, 0.4);
+    let tune = room.moves.get(&layer.motion).copied().unwrap_or_default();
+    // As big as they like, so long as it fits in the room.
+    let wide = (reach(w, 0.42) * tune.size).min(room.width / 2.0);
+    let deep = (reach(h, 0.4) * tune.deep).min(room.depth / 2.0);
     // There and back in eight beats.
-    let swings = clock.rounds(layer.speed, 8.0, FASTEST_SWEEP);
+    let swings = clock.rounds(layer.speed, 8.0, FASTEST_SWEEP) * tune.pace;
+    let phase = place.phase * tune.apart;
     let wave = |rounds: f32| (TAU * rounds).sin();
-    let a = swings + place.phase;
+    let a = swings + phase;
     // Side by side, unless each has a spot to itself.
     let lane = if place.shared { wide * place.side } else { 0.0 };
     let (dx, dy) = match layer.motion {
         Motion::Still => (0.0, 0.0),
         Motion::Sweep => (wide * wave(a), 0.0),
         Motion::Circle => {
-            let rad = reach(w.min(h), 0.35);
+            let most = room.width.min(room.depth) / 2.0;
+            let rad = (reach(w.min(h), 0.35) * tune.size).min(most);
             (rad * (TAU * a).cos(), rad * wave(a))
         }
         // Half as often: it crosses the middle twice a round.
         Motion::Eight => {
-            let a = swings * 0.5 + place.phase;
+            let a = swings * 0.5 + phase;
             (wide * wave(a), 0.7 * deep * wave(2.0 * a))
         }
-        Motion::Wave => (lane, deep * wave(swings - 0.2 * place.side)),
+        Motion::Wave => (lane, deep * wave(swings - 0.2 * tune.apart * place.side)),
         Motion::Fan => (wide * place.side * (0.5 - 0.5 * (TAU * swings).cos()), 0.0),
         // Rates that never line up, so it never looks like a pattern.
         Motion::Roam => (
-            wide * (0.6 * wave(0.43 * swings + place.phase)
-                + 0.4 * wave(0.71 * swings + 2.3 * place.phase)),
-            deep * (0.6 * wave(0.37 * swings + 1.7 * place.phase)
-                + 0.4 * wave(0.83 * swings + 0.6 * place.phase)),
+            wide * (0.6 * wave(0.43 * swings + phase) + 0.4 * wave(0.71 * swings + 2.3 * phase)),
+            deep * (0.6 * wave(0.37 * swings + 1.7 * phase)
+                + 0.4 * wave(0.83 * swings + 0.6 * phase)),
         ),
     };
     // By a wall there's only room on one side, so the middle moves in.
     let fit = |c: f32, by: f32, most: f32| {
-        if (0.0..=most).contains(&c) && by * 2.0 < most {
+        if (0.0..=most).contains(&c) && by * 2.0 <= most {
             c.clamp(by, most - by)
         } else {
             c
@@ -1023,7 +1026,7 @@ pub fn explain(
 mod tests {
     use super::*;
     use crate::aim::{solve, Sample};
-    use crate::show::{AimCalibration, Area, Calibration, Height, Part, Place};
+    use crate::show::{AimCalibration, Area, Calibration, Height, Part, Place, Tune};
 
     fn fixture(id: &str, driver: &str, address: u16, place: Option<(f32, f32)>) -> Fixture {
         Fixture {
@@ -1203,6 +1206,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_movement_can_be_made_to_suit_the_room() {
+        let mut room = Room {
+            width: 6.0,
+            depth: 4.0,
+            ..Room::default()
+        };
+        let l = Layer {
+            motion: Motion::Circle,
+            ..layer("#ffffff", Area::default())
+        };
+        let target = Target {
+            rect: crate::show::Rect {
+                x0: 2.96,
+                y0: 1.96,
+                x1: 3.04,
+                y1: 2.04,
+            },
+            aim_z: 0.0,
+        };
+        let place = |phase: f32| Turn {
+            across: 0.5,
+            phase,
+            side: 0.0,
+            shared: true,
+        };
+        let radius = |room: &Room, at: f32| {
+            let (x, y, _) = target_point(&l, &target, place(0.0), clock(at, 120.0), room);
+            (x - 3.0).hypot(y - 2.0)
+        };
+        let usual = radius(&room, 1.0);
+        for (size, want) in [(2.0, 2.0 * usual), (0.5, 0.5 * usual), (4.0, 2.0)] {
+            let tune = Tune {
+                size,
+                apart: 0.0,
+                ..Tune::default()
+            };
+            room.moves.insert(Motion::Circle, tune);
+            // Still round, all the way: never squashed against a wall.
+            for i in 0..80 {
+                let r = radius(&room, i as f32 * 0.1);
+                assert!((r - want).abs() < 0.01, "{size}: {r} not {want}");
+            }
+            // All in step.
+            let at = |phase| target_point(&l, &target, place(phase), clock(3.0, 120.0), &room);
+            assert_eq!(at(0.0), at(0.6));
+        }
+        // It's kept with the room.
+        let kept: Room = serde_json::from_str(&serde_json::to_string(&room).unwrap()).unwrap();
+        assert_eq!(kept.moves, room.moves);
     }
 
     fn clock(beats: f32, bpm: f32) -> Clock {

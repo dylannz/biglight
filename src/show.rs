@@ -9,6 +9,7 @@
 //! and y down the screen, with the stage drawn at the top and the audience
 //! below it, so "left" means left as the audience sees it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,47 @@ pub struct Room {
     /// maths is the same; only the words in the app change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub upside_down: bool,
+    /// How each movement has been made to suit this room.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moves: BTreeMap<Motion, Tune>,
+}
+
+/// A movement made bigger, smaller, slower and so on: 1 is as it comes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tune {
+    /// How wide it goes, or how big a circle.
+    pub size: f32,
+    /// How far it goes towards the audience and back.
+    pub deep: f32,
+    /// How far each light runs behind the last: 0 is all in step.
+    pub apart: f32,
+    /// How fast, against the beat.
+    pub pace: f32,
+}
+
+impl Default for Tune {
+    fn default() -> Self {
+        Self {
+            size: 1.0,
+            deep: 1.0,
+            apart: 1.0,
+            pace: 1.0,
+        }
+    }
+}
+
+impl Tune {
+    /// Within what makes sense, whatever was asked for.
+    pub fn sane(self) -> Self {
+        let keep = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 1.0 };
+        Self {
+            size: keep(self.size, 0.1, 4.0),
+            deep: keep(self.deep, 0.1, 4.0),
+            apart: keep(self.apart, 0.0, 2.0),
+            pace: keep(self.pace, 0.25, 4.0),
+        }
+    }
 }
 
 fn default_ceiling() -> f32 {
@@ -214,6 +256,7 @@ impl Default for Room {
                 mark("m5", "Centre", 5.0, 2.0),
             ],
             upside_down: false,
+            moves: BTreeMap::new(),
         }
     }
 }
@@ -309,7 +352,7 @@ pub enum Effect {
 }
 
 /// How moving heads move within their area.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Motion {
     /// Spread out over the area and hold still.

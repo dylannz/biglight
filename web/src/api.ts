@@ -133,7 +133,19 @@ export interface Room {
   marks: Mark[]
   /** Practising with lights on the floor shining up: the ceiling stands in for the floor. */
   upside_down?: boolean
+  /** How each movement has been made to suit this room. */
+  moves?: Partial<Record<Motion, Tune>>
 }
+
+/** A movement made bigger, slower and so on: 1 is as it comes. */
+export interface Tune {
+  size: number
+  deep: number
+  /** How far each light runs behind the last: 0 is all in step. */
+  apart: number
+  pace: number
+}
+export const AS_IT_COMES: Tune = { size: 1, deep: 1, apart: 1, pace: 1 }
 
 /** What a light's height is measured from: the floor, or the ceiling when practising upside down. */
 export const heightLabel = (room: Room) =>
@@ -350,6 +362,8 @@ export interface Ear {
   /** Goes up by one with every kick. */
   kicks: number
   bpm: number | null
+  /** The trained model has the beat, rather than the kicks alone. */
+  trained?: boolean
   /** Seconds since the last kick. */
   quiet: number | null
 }
@@ -498,6 +512,7 @@ export const api = {
   master: (value: number) => call<void>('POST', '/api/master', { value }),
   /** Hold a look over the top at full; null lets go. */
   flash: (what: { id?: string; look?: Look } | null) => call<void>('POST', '/api/flash', what ?? {}),
+  tuneMove: (motion: Motion, tune: Tune) => call<void>('POST', '/api/move', { motion, tune }),
   level: (key: string, value: number) => call<void>('POST', '/api/level', { key, value }),
   tempo: (bpm: number | null) => call<void>('POST', '/api/tempo', { bpm }),
   follow: () => call<void>('POST', '/api/tempo', { follow: true }),
