@@ -527,6 +527,15 @@ struct ManualBody {
 
 /// Drive one light directly: steering a moving head onto a mark.
 async fn manual(State(app): State<AppState>, Json(body): Json<ManualBody>) -> StatusCode {
+    let driver = {
+        let show = app.show.lock();
+        let f = show.fixtures.iter().find(|f| f.id == body.id);
+        f.map(|f| f.driver.clone())
+    };
+    let registry = app.registry.lock().clone();
+    let gobo = driver
+        .and_then(|d| registry.get(&d))
+        .and_then(|d| d.def().target_gobo());
     let mut live = app.live.lock();
     match body.color {
         Some(color) => {
@@ -540,7 +549,7 @@ async fn manual(State(app): State<AppState>, Json(body): Json<ManualBody>) -> St
                     color: Rgb::parse(&color),
                     aim,
                     zoom: body.zoom,
-                    gobo: None,
+                    gobo,
                 },
             );
         }
@@ -604,7 +613,7 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
             color: body.color.as_deref().map_or(Rgb::WHITE, Rgb::parse),
             aim,
             zoom: Some(0.0),
-            gobo: None,
+            gobo: driver.def().target_gobo(),
         },
     );
     Json(json!({ "pan": pan, "tilt": tilt })).into_response()

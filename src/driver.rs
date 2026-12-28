@@ -126,6 +126,9 @@ pub struct DriverDef {
     /// For a light with no colour mixing: the colour it makes (white if unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The shape that makes the best target when lining its beam up on a spot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     pub channels: Vec<ChannelDef>,
     /// How to set the light up by hand, one step per line. `{address}`,
     /// `{address3}` (zero-padded) and `{channels}` are filled in per light.
@@ -241,6 +244,11 @@ impl DriverDef {
 }
 
 impl DriverDef {
+    /// The slot of its gobo wheel to line its beam up with, if one's good.
+    pub fn target_gobo(&self) -> Option<usize> {
+        self.target.as_deref().and_then(|name| self.gobo(name))
+    }
+
     /// The slot of its gobo wheel with this name.
     pub fn gobo(&self, name: &str) -> Option<usize> {
         let ch = self.channels.iter().find(|c| c.cap == Cap::Gobo)?;
@@ -547,6 +555,18 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panthers_line_up_with_their_target_shape() {
+        for json in [
+            include_str!("../drivers/beamz-panther-40-9.json"),
+            include_str!("../drivers/beamz-panther-40-11.json"),
+        ] {
+            let def: DriverDef = serde_json::from_str(json).unwrap();
+            assert!(def.target_gobo().is_some());
+            assert_eq!(def.target_gobo(), def.gobo("Shape 2"));
+        }
+    }
 
     fn driver(id: &str) -> Arc<dyn Driver> {
         Registry::new(&[])

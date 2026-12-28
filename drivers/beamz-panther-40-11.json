@@ -6,6 +6,7 @@
   "hint": "LED spot moving head. Set to 11CH mode.",
   "pan_range": 540,
   "tilt_range": 270,
+  "target": "Shape 2",
   "channels": [
     {
       "cap": "pan"
