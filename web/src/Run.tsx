@@ -1096,9 +1096,6 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               <span>{s.name}</span>
             </button>
           ))}
-          <button className="all" onClick={() => setPanel('looks')}>
-            Saved
-          </button>
         </div>
 
         <footer className="cs-bar">
@@ -1137,13 +1134,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               }}
             />
           )}
-          <button
-            className={`cs-auto ${autoOn ? 'on' : ''}`}
-            aria-pressed={autoOn}
-            onClick={() => api.auto(!autoOn).catch((e) => say(e.message))}
-          >
-            <b>{autoOn ? 'Auto is on' : 'Auto'}</b>
-            <span>{autoOn ? thinking(frame!) : 'Follows the music'}</span>
+          <button className="cs-saved" onClick={() => setPanel('looks')}>
+            Saved looks
           </button>
           {list && (
             <button className="cs-go" onClick={go} disabled={!nextLook}>
@@ -1151,6 +1143,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               {nextLook && <span>{nextLook.name}</span>}
             </button>
           )}
+          <button
+            className={`cs-auto ${autoOn ? 'on' : ''}`}
+            aria-pressed={autoOn}
+            aria-label={autoOn ? `Auto is on: ${thinking(frame!)}` : 'Auto: run the lights from the music'}
+            onClick={() => api.auto(!autoOn).catch((e) => say(e.message))}
+          >
+            <b>Auto</b>
+            {autoOn && <span>{thinking(frame!)}</span>}
+          </button>
           <button className={`cs-blackout ${blackout ? 'on' : ''}`} onClick={() => api.blackout(!blackout)}>
             {blackout ? 'Lights on' : 'Blackout'}
           </button>
@@ -1346,17 +1347,15 @@ function Swatch({
 
 /** What Auto makes of the music, in a few words. */
 function thinking({ auto, ear }: Frame) {
-  if (!ear?.on) return 'No music input'
-  if (!auto || auto.mood === 'silent') return 'Waiting for music'
-  const what = { breakdown: 'Breakdown', groove: 'Groove', big: 'Going big' }[auto.mood]
-  return `${what}, change in ${auto.next} ${auto.next === 1 ? 'bar' : 'bars'}`
+  if (!ear?.on) return 'No input'
+  return { silent: 'Waiting', breakdown: 'Breakdown', groove: 'Groove', big: 'Going big' }[auto?.mood ?? 'silent']
 }
 
 /** A saved spot: tap to point the movers there, hold to forget it. */
 function SpotButton({ spot, onGo, onForget }: { spot: Position; onGo: () => void; onForget?: () => void }) {
   return (
     <Swatch className="cs-spot" place={null} label={`Point the movers at ${spot.name}`} onTap={onGo} onHold={onForget}>
-      <span>{spot.name}</span>
+      <span className={spot.name.length > 18 ? 'long' : ''}>{spot.name}</span>
     </Swatch>
   )
 }
