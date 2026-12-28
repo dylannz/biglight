@@ -38,6 +38,8 @@ const LULL_OVER: f32 = -2.0;
 /// Everything at once is only exciting when it's rare.
 const BIG: f32 = 1.25;
 const BIG_OVER: f32 = 1.1;
+/// Bars it can last, except in a chorus, and at least between one and the next.
+const BIG_BARS: f32 = 15.0;
 /// Seconds before it knows what usual is.
 const SETTLED: f32 = 30.0;
 /// The mood goes by the last couple of bars, not the last beat (seconds).
@@ -190,6 +192,9 @@ pub struct Auto {
     in_form: Option<i64>,
     /// Seconds since something changed, and since the mood did.
     held: f32,
+    /// And since it went big, or stopped being.
+    big_for: f32,
+    was_big: bool,
     mood_for: f32,
     /// Loudness against usual, over a couple of bars.
     level: f32,
@@ -372,6 +377,11 @@ impl Auto {
         self.awake += dt;
         self.major = ear.feel.major;
         self.held += dt;
+        if (self.mood == Mood::Big) != self.was_big {
+            self.was_big = !self.was_big;
+            self.big_for = 0.0;
+        }
+        self.big_for += dt;
         self.mood_for += dt;
         self.level += (ear.feel.loud - self.level) * near(MOOD_OVER);
         let beat = ear.bpm.map_or(0.5, |b| 60.0 / b);
@@ -532,11 +542,12 @@ impl Auto {
         let calm = matches!(self.mood, Mood::Breakdown | Mood::Lull);
         if !calm {
             // Louder than it has been is going hard, with some give either way.
+            let long = self.big_for > BIG_BARS * bar_secs;
             let chorus = ear.part.as_ref().is_some_and(|p| p.kind == Some("chorus"));
             let louder = self.now / self.usual.max(1e-6);
             self.mood = match self.mood {
-                Mood::Big if louder < BIG_OVER && !chorus => Mood::Groove,
-                Mood::Groove if louder > BIG && self.awake > SETTLED => Mood::Big,
+                Mood::Big if (louder < BIG_OVER || long) && !chorus => Mood::Groove,
+                Mood::Groove if louder > BIG && self.awake > SETTLED && long => Mood::Big,
                 same => same,
             };
         }
@@ -993,5 +1004,20 @@ mod tests {
             a.new_scene();
             assert!(a.look(&rig[..1], &r).layers[0].brightness > 0.5);
         }
+    }
+
+    #[test]
+    fn going_big_does_not_last() {
+        let (mut a, mut t) = (Auto::start(7), 0.0f32);
+        let (mut big, mut run, mut longest) = (0, 0, 0);
+        // Ever louder, so it always seems a reason to.
+        for bar in 0..200 {
+            play(&mut a, &mut t, 2.0, 0.02 * 1.03f32.powi(bar), true);
+            run = if a.mood == Mood::Big { run + 1 } else { 0 };
+            big += run.min(1);
+            longest = longest.max(run);
+        }
+        assert!((8..=24).contains(&longest), "{longest}");
+        assert!((40..=110).contains(&big), "{big} of 200");
     }
 }
