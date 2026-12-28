@@ -14,6 +14,7 @@ mod driver;
 mod engine;
 mod form;
 mod listen;
+mod net;
 mod parts;
 mod pitch;
 #[cfg(test)]
