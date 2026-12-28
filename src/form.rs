@@ -1044,6 +1044,11 @@ impl Form {
         self.parts.print(at, like);
     }
 
+    /// How many times the song has turned to something new, and bars since.
+    pub fn turn(&self) -> Option<(u32, u32)> {
+        self.parts.turn()
+    }
+
     /// Which part of the song it is.
     pub fn part(&self) -> Option<Part> {
         self.parts.now()

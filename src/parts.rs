@@ -41,6 +41,14 @@ const LEAST: usize = 4;
 /// And before it can say it has moved on again.
 const HOLD: u32 = 8;
 
+/// Bars that are nothing like the ones before them, to call it a new part before
+/// knowing which, and how many before are looked through.
+const TURNED: usize = 3;
+const LOOK_BACK: usize = 8;
+/// How unlike all of those they must be, against how unlike each other bars
+/// have been, and at least.
+const STRANGER: f32 = 1.6;
+const STRANGE: f32 = 1.2;
 /// How far apart two prints are before it means anything, and then how much
 /// further is as much as a bar and its usual repeat. Prints wander within a
 /// part, and counting that hides what the notes say.
@@ -101,6 +109,9 @@ pub struct Parts {
     since: usize,
     held: u32,
     guess: Option<(usize, u32)>,
+    /// How many times it has turned to something new, and the bar it last did.
+    turns: u32,
+    turned: usize,
     /// When each print was heard: a little after its bar is over.
     prints: VecDeque<(f64, Vec<f32>)>,
 }
@@ -274,6 +285,7 @@ impl Parts {
         self.bars.push(Bar::new(at, chord, sound, self.now));
         // The last couple may have had some still to come.
         self.put_prints(self.bars.len().saturating_sub(3));
+        self.look_for_a_turn();
         self.next(at);
     }
 
@@ -313,10 +325,38 @@ impl Parts {
         }
     }
 
+    /// Reading the whole song takes a while to be sure of a new part. This only
+    /// asks if the last few bars are each unlike anything just before them, so
+    /// it's known a few bars in, though not which part it is.
+    fn look_for_a_turn(&mut self) {
+        let n = self.bars.len();
+        if n < TURNED + 2 * LOOK_BACK || self.turns > 0 && n - self.turned < TURNED + LOOK_BACK {
+            return;
+        }
+        let nearest = |i: usize, from: usize| {
+            let old = self.bars[from - LOOK_BACK..from].iter();
+            old.map(|b| unlike(&self.bars[i], b)).fold(9.0, f32::min)
+        };
+        let began = n - TURNED;
+        let usual = mean((began - LOOK_BACK..began).map(|i| nearest(i, i)));
+        let over = (usual * STRANGER).max(STRANGE);
+        if (began..n).all(|i| nearest(i, began) > over) {
+            self.turns += 1;
+            self.turned = began;
+        }
+    }
+
+    /// How many times it has turned to something new, and the bars since.
+    pub fn turn(&self) -> Option<(u32, u32)> {
+        let since = self.bars.len().saturating_sub(self.turned) as u32;
+        (self.turns > 0).then_some((self.turns, since))
+    }
+
     /// The bars all over again, having been counted wrong. Parts keep the names
     /// they had, going by when they were.
     pub fn recount(&mut self, bars: Vec<RawBar>) {
         let began = self.bars.get(self.since).map_or(0.0, |b| b.at);
+        let turned = self.bars.get(self.turned).map_or(0.0, |b| b.at);
         let old = std::mem::take(&mut self.bars);
         let was = |at: f64| {
             let near = old
@@ -334,6 +374,8 @@ impl Parts {
         };
         let after = self.bars.iter().take_while(|b| b.at < began - 0.5).count();
         self.since = after.min(self.bars.len() - 1);
+        let after = self.bars.iter().take_while(|b| b.at < turned - 0.5).count();
+        self.turned = after;
         self.next(at);
     }
 
@@ -341,6 +383,7 @@ impl Parts {
         let old = self.bars.iter().take_while(|b| at - b.at > SECS).count();
         let old = old.max(self.bars.len().saturating_sub(KEEP));
         self.bars.drain(..old);
+        self.turned = self.turned.saturating_sub(old);
         self.since = self.since.saturating_sub(old);
         if self.now.is_none() {
             self.now = Some(0);
@@ -538,6 +581,28 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_something_new_three_bars_in() {
+        let mut p = Parts::default();
+        let mut turned = vec![];
+        for bar in 0..60 {
+            let mut chord = [0.1; 12];
+            // New chords from bar 26, and one odd bar at 40.
+            let notes = match bar {
+                40 => [1, 1, 1, 1],
+                26.. => [3, 8, 10, 6],
+                _ => [0, 5, 7, 9],
+            };
+            chord[notes[bar % 4]] = 1.0;
+            let was = p.turn().map(|t| t.0);
+            p.bar((bar + 1) as f64 * 2.0, chord, vec![-20.0; 8]);
+            if p.turn().map(|t| t.0) != was {
+                turned.push((bar, p.turn().unwrap().1));
+            }
+        }
+        assert_eq!(turned, [(28, 3)]);
+    }
 
     #[test]
     fn the_ears_tell_parts_with_the_same_notes_apart() {

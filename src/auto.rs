@@ -68,6 +68,8 @@ const BUILD_STEP: f32 = 2.0;
 const BASS_BACK: f32 = 0.7;
 /// Bars the movers stay on whoever's singing, or off, at least.
 const VOICE_BARS: f32 = 4.0;
+/// Bars into a section it's still worth changing for it.
+const LATE_BARS: u32 = 6;
 /// How clear a section start must be to go by.
 const SURE: f32 = 0.15;
 
@@ -158,6 +160,8 @@ struct Told {
     holding: bool,
     /// There has been music since.
     heard: bool,
+    /// Nobody said so: it heard a section had begun.
+    by_ear: bool,
 }
 
 /// What makes one scene differ from another.
@@ -249,6 +253,8 @@ pub struct Auto {
     stopped: (Mood, usize),
     /// The low end over the last moment, and as it usually is.
     low: (f32, f32),
+    /// The last turn to something new it has seen to.
+    turn: Option<u32>,
     /// How far a build has got.
     step: usize,
     /// The movers are on whoever's singing, and bars since that changed.
@@ -455,6 +461,35 @@ impl Auto {
         format!("Into {name}: whole new scene")
     }
 
+    /// A section began `bars` before this one: count from there, unless that's
+    /// where one was expected anyway, or somebody has said where the 1 is.
+    fn count_from(&mut self, ear: &Ear, t: f32, bars: u32) {
+        if self.told.is_some_and(|c| !c.by_ear) {
+            return;
+        }
+        let Some((beat, place)) = ear.beat.zip(ear.place) else {
+            return;
+        };
+        let per = place.per as f64;
+        let into = beat.beats_at(t as f64) - place.top as f64 + 0.02;
+        let phrase = place.phrase as i64;
+        let off = ((into / per).floor() as i64 - bars as i64).rem_euclid(phrase);
+        if place.sure[0] > SURE && (off <= 1 || off == phrase - 1) {
+            self.told = None;
+            return;
+        }
+        self.told = Some(Told {
+            per: place.per,
+            bpm: ear.bpm,
+            holding: false,
+            heard: true,
+            by_ear: true,
+        });
+        self.start = (self.beats - into.rem_euclid(per)).round() - bars as f64 * per;
+        self.bar = self.own_bar();
+        self.in_form = None;
+    }
+
     fn new_scene(&mut self) {
         self.scene_for = 0;
         self.new_palette();
@@ -486,7 +521,7 @@ impl Auto {
             self.had_tempo = had;
             self.start = beats.round() - self.bar.max(0) as f64 * self.per();
         }
-        self.beats = beats;
+        let last = std::mem::replace(&mut self.beats, beats);
         self.awake += dt;
         self.major = ear.feel.major;
         self.held += dt;
@@ -532,6 +567,7 @@ impl Auto {
                 bpm: ear.bpm,
                 holding: mood.is_some(),
                 heard: false,
+                by_ear: false,
             });
             // Nobody presses exactly on it.
             self.start = if had { beats.round() } else { beats };
@@ -728,6 +764,26 @@ impl Auto {
             (Some(bar), Some((_, p))) => (bar, was.0 != Some(bar), p.sure),
             _ => (self.bar, self.bar > was.1, [1.0; 3]),
         };
+        // Something new began a few bars back, and nothing changed for it. Late
+        // is better than not at all, so on the very next beat.
+        let on_beat = (beats + 0.02).floor() > (last + 0.02).floor();
+        match ear.turn {
+            None => self.turn = None,
+            Some((n, _)) if self.turn == Some(n) || !on_beat => {}
+            Some((n, since)) => {
+                self.turn = Some(n);
+                let changed = self.scene_for <= since as i64 + 1;
+                let lively = matches!(self.mood, Mood::Groove | Mood::Big);
+                if lively && !changed && since <= LATE_BARS {
+                    self.new_scene();
+                    // As if it had been on time, so the next isn't missed too.
+                    self.held = since as f32 * bar_secs;
+                    self.count_from(ear, t, since);
+                    self.note(t, &format!("New section, {since} bars in: catching up"));
+                    return fade(300);
+                }
+            }
+        }
         if !moved {
             return None;
         }
@@ -796,8 +852,20 @@ impl Auto {
                     && matches!(self.mood, Mood::Groove | Mood::Big)
                     && self.held >= 2.0 * bar_secs =>
             {
+                let new = !self.scenes.iter().any(|s| s.0 == part.id);
+                if new && self.scene_for <= part.bars as i64 + 1 {
+                    // It changed for this one before it knew which it was.
+                    self.part = Some(part.id);
+                    self.scenes.push((part.id, self.scene()));
+                    return None;
+                }
                 let why = self.enter(part);
-                self.held = 0.0;
+                let why = match part.bars {
+                    0 | 1 => why,
+                    n => format!("{why}, {n} bars in"),
+                };
+                self.count_from(ear, t, part.bars);
+                self.held = part.bars.min(LATE_BARS) as f32 * bar_secs;
                 self.mood = match part.kind {
                     Some("chorus") => Mood::Big,
                     _ => Mood::Groove,
@@ -1506,5 +1574,43 @@ mod tests {
         // Not off again for a breath.
         assert_eq!(go(&mut a, 1.0, false), ["stage"]);
         assert!(go(&mut a, 12.0, false).is_empty());
+    }
+
+    #[test]
+    fn catches_up_with_a_section_it_noticed_late() {
+        let (mut a, mut t) = (Auto::start(9), 0.0f32);
+        let mut go = |a: &mut Auto, to: f32, turn: Option<(u32, u32)>| {
+            let mut changed = vec![];
+            while t < to {
+                t += 0.025;
+                // By its own count the sections start somewhere else.
+                let ear = Ear {
+                    turn,
+                    ..sectioned(t, 12, [0.5; 3], 0.0)
+                };
+                if a.listen(&ear, Some(t as f64 * 2.0), t, 0.025).is_some() {
+                    changed.push(t);
+                }
+            }
+            (changed, a.thinking(&sectioned(t, 12, [0.5; 3], 0.0), t))
+        };
+        go(&mut a, 40.0, None);
+        // Bar 21 has just begun: this began with bar 18, at 34 seconds... but
+        // it's told of a little after the beat.
+        go(&mut a, 40.3, None);
+        a.scene_for = 9;
+        let (changed, now) = go(&mut a, 40.6, Some((1, 3)));
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert!((changed[0] - 40.5).abs() < 0.04, "{changed:?}");
+        assert_eq!((now.bar, now.beat), (Some(4), Some(2)), "{now:?}");
+        // Then eight bars from where it began, not from when it was noticed.
+        let (changed, _) = go(&mut a, 49.9, Some((1, 7)));
+        assert!(changed.is_empty(), "{changed:?}");
+        let (changed, now) = go(&mut a, 50.2, Some((1, 8)));
+        assert_eq!((changed.len(), now.bar), (1, Some(9)));
+        // One it changed for on time needs nothing more.
+        a.scene_for = 2;
+        let (changed, _) = go(&mut a, 51.0, Some((2, 3)));
+        assert!(changed.is_empty(), "{changed:?}");
     }
 }

@@ -76,6 +76,9 @@ pub struct Ear {
     pub harmony: crate::form::Harmony,
     /// Which part of the song it is: the chorus, say.
     pub part: Option<crate::parts::Part>,
+    /// How many times it has turned to something new, and bars since.
+    #[serde(skip)]
+    pub turn: Option<(u32, u32)>,
     /// Which beat is the 1, and where the sections start.
     #[serde(skip)]
     pub place: Option<crate::form::Place>,
@@ -270,6 +273,7 @@ fn hear(app: &App) -> Result<(), String> {
             feel: form.feel(),
             harmony: form.harmony(),
             part: form.part(),
+            turn: form.turn(),
             place: form.place(),
             voice: ears.as_ref().is_some_and(|e| e.singing()),
             trained: finder.led(ear.secs()),

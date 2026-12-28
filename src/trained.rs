@@ -538,6 +538,7 @@ pub mod tests {
                         quiet: finder.last_kick().map(|k| now - k),
                         feel: form.feel(),
                         part: form.part(),
+                        turn: form.turn(),
                         place: form.place(),
                         beat: finder.beat(),
                         ..Default::default()
