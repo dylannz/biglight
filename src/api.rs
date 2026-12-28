@@ -480,6 +480,7 @@ async fn manual(State(app): State<AppState>, Json(body): Json<ManualBody>) -> St
                     color: Rgb::parse(&color),
                     aim,
                     zoom: body.zoom,
+                    gobo: None,
                 },
             );
         }
@@ -543,6 +544,7 @@ async fn point(State(app): State<AppState>, Json(body): Json<PointBody>) -> Resp
             color: body.color.as_deref().map_or(Rgb::WHITE, Rgb::parse),
             aim,
             zoom: Some(0.0),
+            gobo: None,
         },
     );
     Json(json!({ "pan": pan, "tilt": tilt })).into_response()

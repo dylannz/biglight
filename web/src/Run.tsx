@@ -19,6 +19,7 @@ import {
   Rect,
   sameArea,
   SetList,
+  shapesOf,
   throttle,
   zoneRects,
 } from './api'
@@ -32,13 +33,16 @@ const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', '
 
 type Layout = 'phone' | 'tablet' | 'desktop'
 type Tab = 'colour' | 'looks' | 'spot' | 'groups'
-/** Which lights the colours and effects go to. */
-type Who = Layer['lights']
-const WHO: { id: Who; name: string }[] = [
-  { id: 'all', name: 'All lights' },
-  { id: 'fixed', name: 'Pars & fixed' },
-  { id: 'movers', name: 'Movers' },
-]
+const MOVERS = 'Movers'
+/** The kinds of light a layer is for, of those there are. */
+const kindsOf = (l: Layer, all: string[]) =>
+  l.kinds?.length
+    ? l.kinds
+    : l.lights === 'movers'
+      ? [MOVERS]
+      : l.lights === 'fixed'
+        ? all.filter((k) => k !== MOVERS)
+        : all
 /** The layer that keeps the moving heads where they were pointed. */
 const isPointed = (l: Layer) => l.lights === 'movers' && !!l.area.rect
 
@@ -84,11 +88,11 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const [zones, setZones] = useState<string[]>([])
   const [part, setPart] = useState<Part | null>(null)
   const [box, setBox] = useState<Rect | null>(null)
-  const [effects, setEffects] = useState<Record<Who, Effect>>({ all: 'solid', fixed: 'solid', movers: 'solid' })
   // Colours start on everything, but on just the movers while pointing them.
-  const [whoIn, setWhoIn] = useState<{ colour: Who; spot: Who }>({ colour: 'all', spot: 'movers' })
+  const [whoIn, setWhoIn] = useState<{ colour: string[]; spot: string[] }>({ colour: [], spot: [MOVERS] })
   const [height, setHeight] = useState<Height>('people')
   const [picking, setPicking] = useState(false)
+  const [gobo, setGobo] = useState<string | null>(null)
   const [plan, setPlan] = useState<PlanResult | null>(null)
   const [view, setView] = useStored<View>('view', 'plan')
   const [tab, setTab] = useStored<Tab>('tab', 'colour')
@@ -119,8 +123,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const panelTab: Tab =
     layout !== 'phone' && tab === 'looks' ? 'colour' : layout === 'desktop' && tab === 'groups' ? 'colour' : tab
   const spot = panelTab === 'spot'
-  const who = whoIn[spot ? 'spot' : 'colour']
-  const effect = effects[who]
+  // Movers, 4-bars, pars...: each its own to colour, or several at once.
+  const allKinds = (frame?.groups ?? []).filter((g) => g.key.startsWith('kind:')).map((g) => g.name)
+  const picked = whoIn[spot ? 'spot' : 'colour'].filter((k) => allKinds.includes(k))
+  const who = picked.length ? picked : allKinds
 
   if (!state) return null
   const { room, fixtures, looks } = state.show
@@ -163,44 +169,66 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   const everywhere = !area.zones.length && !area.part && !area.rect
   /** Colours for the movers go to the pointed beams, if they're being pointed. */
-  const toPointed = who === 'movers' && (spot || everywhere)
+  const toPointed = who.length === 1 && who[0] === MOVERS && (spot || everywhere)
 
-  const paint = (color: string, fx = effect) => {
+  /** The part of the look these lights are following here, topmost first. */
+  const following = (look: Look) => {
+    const pointed = look.layers.find(isPointed)
+    if (toPointed && pointed) return pointed
+    return look.layers
+      .filter((l) => !isPointed(l) && sameArea(l.area, toPointed ? { zones: [] } : area))
+      .reverse()
+      .find((l) => who.every((k) => kindsOf(l, allKinds).includes(k)))
+  }
+  const effect = following(base())?.effect ?? 'solid'
+
+  const paint = (colors: string[], fx: Effect = effect) => {
     const look = base()
     const pointed = look.layers.find(isPointed)
-    if (pointed && (toPointed || (who === 'all' && everywhere))) {
-      pointed.colors = [color]
+    if (pointed && who.includes(MOVERS) && (spot || everywhere)) {
+      pointed.colors = colors
       pointed.effect = fx
       if (toPointed) return show(look)
     }
+    const justMovers = who.length === 1 && who[0] === MOVERS
     const layer: Layer = {
-      ...newLayer([color], toPointed ? undefined : area),
+      ...newLayer(colors, toPointed ? undefined : area),
       effect: fx,
       motion: fx === 'solid' ? 'still' : 'sweep',
       height,
-      lights: who,
+      lights: justMovers ? 'movers' : 'all',
+      kinds: justMovers || who.length === allKinds.length ? [] : who,
+      gobo: who.includes(MOVERS) ? gobo : null,
     }
-    const kept = look.layers.filter((l) => {
-      if (isPointed(l)) return false
-      if (everywhere || toPointed) return who !== 'all' && l.lights !== who
-      return !(sameArea(l.area, area) && (who === 'all' || l.lights === who))
-    })
+    // Take these lights out of whatever coloured them here before.
+    const kept = look.layers
+      .filter((l) => !isPointed(l))
+      .flatMap((l) => {
+        if (!(everywhere || toPointed || sameArea(l.area, area))) return [l]
+        const had = kindsOf(l, allKinds)
+        const left = had.filter((k) => !who.includes(k))
+        if (left.length === had.length) return [l]
+        return left.length ? [{ ...l, lights: 'all' as const, kinds: left }] : []
+      })
     // The pointed beams stay put, unless the movers were just sent somewhere else.
-    look.layers = [...kept, layer, ...(pointed && who !== 'movers' ? [pointed] : [])]
+    const movedAway = who.includes(MOVERS) && !spot && !everywhere
+    look.layers = [...kept, layer, ...(pointed && !movedAway ? [pointed] : [])]
     show(look)
   }
 
+  /** The same colours, doing something else. */
   const changeEffect = (fx: Effect) => {
-    setEffects((e) => ({ ...e, [who]: fx }))
+    const now = following(base())
+    paint(now?.colors ?? ['#ffffff'], fx)
+  }
+
+  /** Put a shape in the movers' beams, wherever the look has them. */
+  const changeGobo = (name: string | null) => {
+    setGobo(name)
     const look = base()
-    const pointed = look.layers.find(isPointed)
-    const layer = toPointed && pointed ? pointed : look.layers.find((l) => l.lights === who && sameArea(l.area, area))
-    if (pointed && (layer === pointed || (who === 'all' && everywhere))) pointed.effect = fx
-    if (layer && layer !== pointed) {
-      layer.effect = fx
-      layer.motion = fx === 'solid' ? 'still' : 'sweep'
-    }
-    if (layer) show(look)
+    const theirs = look.layers.filter((l) => kindsOf(l, allKinds).includes(MOVERS))
+    theirs.forEach((l) => (l.gobo = name))
+    if (theirs.length) show(look)
   }
 
   /** The movers go back to whatever the rest of the look has them do. */
@@ -214,9 +242,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const changeHeight = (h: Height) => {
     setHeight(h)
     const look = base()
-    const layer = spot
-      ? look.layers.find(isPointed)
-      : look.layers.find((l) => l.lights === who && sameArea(l.area, area))
+    const layer = spot ? look.layers.find(isPointed) : following(look)
     if (layer) {
       layer.height = h
       if (spot) layer.z = null
@@ -238,6 +264,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       effect: held?.effect ?? ('solid' as const),
       speed: held?.speed ?? 0.5,
       brightness: held?.brightness ?? 1,
+      gobo: held ? held.gobo : gobo,
       lights: 'movers' as const,
       height: h,
       z: p.z ?? null,
@@ -304,7 +331,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   const layerPlan = (() => {
     if (!scratch || !plan) return null
-    const i = scratch.layers.findIndex((l) => l.lights === who && sameArea(l.area, area))
+    const now = following(scratch)
+    const i = now ? scratch.layers.indexOf(now) : -1
     return i >= 0 ? plan.layers[i] : null
   })()
 
@@ -500,7 +528,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         <button key={hex} style={{ background: hex }} onClick={() => onPick(hex)} aria-label={name} title={name} />
       ))}
       <button className="more" onClick={() => setPicking(true)} aria-label="More colours" title="More colours" />
-      <button className="off" onClick={() => paint('#000000', 'solid')}>
+      <button className="off" onClick={() => paint(['#000000'], 'solid')}>
         Off
       </button>
     </div>
@@ -521,24 +549,31 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   const pointing = (scratch ?? looks.find((l) => l.id === frame?.look_id))?.layers.some(isPointed) ?? false
 
+  const setWho = (kinds: string[]) => setWhoIn((v) => ({ ...v, [spot ? 'spot' : 'colour']: kinds }))
+  const shapes = shapesOf(fixtures, state.drivers)
+  const shapeNow = base().layers.find((l) => kindsOf(l, allKinds).includes(MOVERS))?.gobo ?? null
+
   /** Which lights, their colours and their effects: on both tabs. */
   const colourControls = (
     <>
-      {movers > 0 && movers < fixtures.length && (
-        <div className="pf-seg" role="group" aria-label="Which lights to colour">
-          {WHO.map((w) => (
+      {allKinds.length > 1 && (
+        <div className="pf-seg" role="group" aria-label="Which lights to change">
+          <button className={picked.length ? '' : 'on'} onClick={() => setWho([])}>
+            All
+          </button>
+          {allKinds.map((k) => (
             <button
-              key={w.id}
-              className={who === w.id ? 'on' : ''}
-              onClick={() => setWhoIn((v) => ({ ...v, [spot ? 'spot' : 'colour']: w.id }))}
+              key={k}
+              className={picked.includes(k) ? 'on' : ''}
+              onClick={() => setWho(picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k])}
             >
-              {w.name}
+              {k}
             </button>
           ))}
         </div>
       )}
       {(spot ? !toPointed : layout !== 'phone') && areaChips}
-      {swatches((hex) => paint(hex))}
+      {swatches((hex) => paint([hex]))}
       <div className="pf-fx">
         {PAINT_EFFECTS.map((fx) => (
           <button key={fx} className={effect === fx ? 'on' : ''} onClick={() => changeEffect(fx)}>
@@ -546,6 +581,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           </button>
         ))}
       </div>
+      {who.includes(MOVERS) && shapes.length > 1 && (
+        <ShapeButtons shapes={shapes} value={shapeNow} onChange={changeGobo} />
+      )}
+      {layout === 'phone' && <TapTempo tempo={frame?.tempo ?? null} />}
       {pointing && (
         <div className="pf-pointed">
           <span>The movers are staying where you pointed them.</span>
@@ -790,7 +829,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       {body}
       {picking && (
         <Sheet title="Pick a colour" onClose={() => setPicking(false)}>
-          <PickAndPaint onPick={(hex) => paint(hex)} />
+          <PickAndPaint onPick={(hex) => paint([hex])} />
         </Sheet>
       )}
       {setlistOpen && list && (
@@ -865,38 +904,76 @@ function LookButton({ look, on, onGo }: { look: Look; on: boolean; onGo: () => v
   )
 }
 
-/** Tap along with the music; hold to go back to each effect's own speed. */
+/**
+ * Tap along with the music, or slide on it to nudge the tempo; Off puts each
+ * effect back on its own speed.
+ */
 function TapTempo({ tempo }: { tempo: number | null }) {
   const taps = useRef<number[]>([])
-  const hold = useRef<number | null>(null)
+  const slide = useRef<{ x: number; y: number; from: number; moved: boolean } | null>(null)
+  const [local, setLocal] = useState<number | null>(null)
+  const send = useMemo(() => throttle((bpm: number) => api.tempo(bpm), 80), [])
+  const now = local ?? tempo
   return (
-    <button
-      className="pf-tap"
-      onPointerDown={() => {
-        hold.current = window.setTimeout(() => {
-          hold.current = null
-          taps.current = []
-          api.tempo(null)
-        }, 700)
-      }}
-      onPointerUp={() => {
-        if (hold.current === null) return
-        clearTimeout(hold.current)
-        hold.current = null
-        const now = performance.now()
-        const t = taps.current.filter((x) => now - x < 2500)
-        t.push(now)
-        taps.current = t.slice(-6)
-        if (taps.current.length >= 2) {
-          const gaps = taps.current.slice(1).map((x, i) => x - taps.current[i])
-          const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length
-          api.tempo(Math.round(60000 / avg))
-        }
-      }}
-    >
-      <b>Tap</b>
-      <span>{tempo ? `${Math.round(tempo)} bpm` : 'tempo'}</span>
-    </button>
+    <div className="pf-tempo" role="group" aria-label="Tempo">
+      <button
+        className="pf-tap"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          slide.current = { x: e.clientX, y: e.clientY, from: now ?? 120, moved: false }
+        }}
+        onPointerMove={(e) => {
+          const s = slide.current
+          if (!s) return
+          // Right or up is faster: about 5 px a beat, fine enough to land one.
+          const by = e.clientX - s.x + (s.y - e.clientY)
+          if (Math.abs(by) > 10) s.moved = true
+          if (!s.moved) return
+          const bpm = Math.max(40, Math.min(220, Math.round(s.from + by / 5)))
+          setLocal(bpm)
+          send(bpm)
+        }}
+        onPointerCancel={() => {
+          slide.current = null
+          setLocal(null)
+        }}
+        onPointerUp={() => {
+          const s = slide.current
+          slide.current = null
+          if (!s) return
+          if (s.moved) {
+            taps.current = []
+            setTimeout(() => setLocal(null), 400)
+            return
+          }
+          const at = performance.now()
+          const t = taps.current.filter((x) => at - x < 2500)
+          t.push(at)
+          taps.current = t.slice(-6)
+          if (taps.current.length >= 2) {
+            const gaps = taps.current.slice(1).map((x, i) => x - taps.current[i])
+            const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length
+            api.tempo(Math.round(60000 / avg))
+          }
+        }}
+      >
+        <b>{now ? `${Math.round(now)} bpm` : 'Tap tempo'}</b>
+        <span>{now ? 'tap or slide' : 'or slide'}</span>
+      </button>
+      {now && (
+        <button
+          className="pf-tempo-off"
+          aria-label="Tempo off"
+          onClick={() => {
+            taps.current = []
+            setLocal(null)
+            api.tempo(null)
+          }}
+        >
+          Off
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -1036,6 +1113,37 @@ export function HeightButtons({ value, onChange }: { value: Height; onChange: (h
           {h.name}
         </button>
       ))}
+    </div>
+  )
+}
+
+/** The shapes (gobos) the moving heads can put in their beams. */
+export function ShapeButtons({
+  shapes,
+  value,
+  onChange,
+}: {
+  shapes: string[]
+  value: string | null
+  onChange: (name: string | null) => void
+}) {
+  const shaking = !!value?.endsWith(' shaking')
+  const plain = value?.replace(' shaking', '') ?? 'Open'
+  const canShake = shapes.includes(`${plain} shaking`)
+  const pick = (name: string, shake = shaking) =>
+    onChange(name === 'Open' ? null : shake && shapes.includes(`${name} shaking`) ? `${name} shaking` : name)
+  return (
+    <div className="pf-fx pf-shapes" role="group" aria-label="Shape in the beam">
+      {shapes
+        .filter((s) => !s.endsWith(' shaking'))
+        .map((s) => (
+          <button key={s} className={plain === s ? 'on' : ''} aria-label={s} onClick={() => pick(s)}>
+            {s === 'Open' ? 'No shape' : s.replace('Shape ', '')}
+          </button>
+        ))}
+      <button className={shaking ? 'on' : ''} disabled={!canShake} onClick={() => pick(plain, !shaking)}>
+        Shake
+      </button>
     </div>
   )
 }

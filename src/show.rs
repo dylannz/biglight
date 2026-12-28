@@ -467,6 +467,13 @@ pub struct Layer {
     /// Aim exactly this high instead (a follow spot up a wall).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<f32>,
+    /// The shape in the beam, by name, for lights that have it; open if not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gobo: Option<String>,
+    /// Only these kinds of light, by the group faders' names ("Movers",
+    /// "4-bar"); any kind if empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
 }
 
 fn half() -> f32 {
@@ -515,6 +522,8 @@ impl From<LookWire> for Look {
                     motion: Motion::Still,
                     height: Default::default(),
                     z: None,
+                    gobo: None,
+                    kinds: vec![],
                 });
             }
         }
@@ -682,6 +691,8 @@ fn look(name: &str, colors: &[&str], effect: Effect, speed: f32) -> Look {
             },
             height: Height::People,
             z: None,
+            gobo: None,
+            kinds: vec![],
         }],
     }
 }

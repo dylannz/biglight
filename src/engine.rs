@@ -29,6 +29,44 @@ fn hz(speed: f32) -> f32 {
     0.03 * 100f32.powf(speed.clamp(0.0, 1.0))
 }
 
+/// The time, for effects: seconds, and beats if a tempo has been tapped.
+/// Beats are counted up rather than worked out from the seconds, so changing
+/// the tempo never makes an effect jump.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clock {
+    pub secs: f32,
+    /// Beats so far, and beats a second.
+    pub beat: Option<(f32, f32)>,
+}
+
+impl Clock {
+    #[cfg(test)]
+    fn free(secs: f32) -> Self {
+        Self { secs, beat: None }
+    }
+
+    /// How many times something has gone round that takes `beats` beats, or
+    /// goes at the speed slider's own rate with no tempo. The slider's middle
+    /// is as given; each sixth either way halves or doubles it. Never faster
+    /// than `most` a second.
+    fn rounds(&self, speed: f32, beats: f32, most: f32) -> f32 {
+        match self.beat {
+            Some((count, per_sec)) => {
+                let mut per_beat = 2f32.powf(((speed - 0.5) * 6.0).round()) / beats;
+                while per_beat * per_sec > most {
+                    per_beat *= 0.5;
+                }
+                count * per_beat
+            }
+            None => self.secs * hz(speed).min(most),
+        }
+    }
+}
+
+/// A moving head sweeping any faster than this is a blur, and never gets to
+/// the ends of its sweep.
+const FASTEST_SWEEP: f32 = 0.5;
+
 fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
@@ -44,7 +82,7 @@ fn hash(a: u32, b: u32) -> f32 {
 
 /// The colour of light `i` of `n` in a layer at time `t` seconds, with its
 /// level folded in (black means off).
-pub fn layer_color(layer: &Layer, i: usize, n: usize, t: f32) -> Rgb {
+pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock) -> Rgb {
     let palette: Vec<Rgb> = if layer.colors.is_empty() {
         vec![Rgb::WHITE]
     } else {
@@ -52,18 +90,19 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, t: f32) -> Rgb {
     };
     let len = palette.len();
     let n = n.max(1);
-    let f = hz(layer.speed);
+    let rounds = |beats: f32| clock.rounds(layer.speed, beats, 6.0);
     let color = match layer.effect {
         Effect::Solid => palette[0],
         Effect::Split => palette[i % len],
         Effect::Fade => {
-            let x = (t * f * len as f32).rem_euclid(len as f32);
+            // Four beats on each colour.
+            let x = (rounds(4.0 * len as f32) * len as f32).rem_euclid(len as f32);
             let a = x.floor() as usize % len;
             palette[a].lerp(palette[(a + 1) % len], smooth(x.fract()))
         }
-        Effect::Rainbow => Rgb::hsv(t * f + i as f32 / n as f32, 1.0, 1.0),
+        Effect::Rainbow => Rgb::hsv(rounds(8.0) + i as f32 / n as f32, 1.0, 1.0),
         Effect::Chase => {
-            let lap = t * f;
+            let lap = rounds(4.0);
             let pos = lap.fract() * n as f32;
             let d = (i as f32 + 0.5 - pos).rem_euclid(n as f32);
             let d = d.min(n as f32 - d);
@@ -71,13 +110,14 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, t: f32) -> Rgb {
             palette[lap.floor() as usize % len].scale(smooth(level))
         }
         Effect::Pulse => {
-            let level = 0.12 + 0.88 * (0.5 - 0.5 * (TAU * t * f).cos());
+            let level = 0.12 + 0.88 * (0.5 - 0.5 * (TAU * rounds(4.0)).cos());
             palette[i % len].scale(level)
         }
         Effect::Sparkle => {
-            let rate = f * 6.0;
-            let slot = (t * rate).floor() as u32;
-            let phase = (t * rate).fract();
+            // Two twinkles a beat.
+            let twinkles = rounds(3.0) * 6.0;
+            let slot = twinkles.floor() as u32;
+            let phase = twinkles.fract();
             if hash(i as u32, slot) < 0.3 {
                 palette[(hash(slot, i as u32) * len as f32) as usize % len]
                     .scale(0.15 + 0.85 * (1.0 - phase))
@@ -88,8 +128,11 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, t: f32) -> Rgb {
         Effect::Strobe => {
             // 1-12 flashes a second. Fast strobe can trigger seizures in
             // photosensitive people; the app warns when this effect is picked.
-            let rate = 1.0 + layer.speed.clamp(0.0, 1.0) * 11.0;
-            if (t * rate).fract() < 0.25 {
+            let flashes = match clock.beat {
+                Some(_) => clock.rounds(layer.speed, 0.25, 12.0),
+                None => clock.secs * (1.0 + layer.speed.clamp(0.0, 1.0) * 11.0),
+            };
+            if flashes.fract() < 0.25 {
                 palette[0]
             } else {
                 Rgb::BLACK
@@ -197,6 +240,9 @@ pub fn can_serve(f: &Fixture, d: &dyn Driver, layer: &Layer, room: &Room) -> Res
         Uses::Fixed if mover => return Err(LeftOut::NotHere),
         Uses::Movers if !mover => return Err(LeftOut::NotHere),
         _ => {}
+    }
+    if !layer.kinds.is_empty() && !layer.kinds.contains(&kind_key(d).1) {
+        return Err(LeftOut::NotHere);
     }
     let in_area = mover
         || layer.area.everywhere()
@@ -319,20 +365,21 @@ fn target_point(
     target: &Target,
     across: f32,
     phase: f32,
-    t: f32,
+    clock: Clock,
 ) -> (f32, f32, f32) {
     let r = target.rect;
     let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
     let (y0, y1) = (r.y0.min(r.y1), r.y0.max(r.y1));
     let (cx, cy) = r.centre();
     let w = x1 - x0;
-    let f = hz(layer.speed);
+    // There and back in eight beats.
+    let swings = clock.rounds(layer.speed, 8.0, FASTEST_SWEEP);
     let (x, y) = match layer.motion {
         Motion::Still => (x0 + w * across, cy),
-        Motion::Sweep => (x0 + w * (0.5 + 0.42 * (TAU * (f * t + phase)).sin()), cy),
+        Motion::Sweep => (x0 + w * (0.5 + 0.42 * (TAU * (swings + phase)).sin()), cy),
         Motion::Circle => {
             let rad = 0.35 * w.min(y1 - y0);
-            let a = TAU * (f * t + phase);
+            let a = TAU * (swings + phase);
             (cx + rad * a.cos(), cy + rad * a.sin())
         }
     };
@@ -378,20 +425,6 @@ fn kind_key(d: &dyn Driver) -> (String, String) {
     (format!("kind:{name}"), name)
 }
 
-/// Each layer's speed set from the tapped tempo: the speed slider picks how
-/// many cycles per beat (1/8 to 8, middle = one a beat).
-fn in_time(look: &Look, bpm: Option<f32>) -> Look {
-    let mut look = look.clone();
-    if let Some(bpm) = bpm.filter(|b| *b > 0.0) {
-        for layer in &mut look.layers {
-            let per_beat = 2f32.powf(((layer.speed - 0.5) * 6.0).round());
-            let want = bpm / 60.0 * per_beat;
-            layer.speed = ((want / 0.03).ln() / 100f32.ln()).clamp(0.0, 1.0);
-        }
-    }
-    look
-}
-
 /// Everything the phones can change while the show runs.
 #[derive(Debug, Clone)]
 pub struct Live {
@@ -419,6 +452,8 @@ pub struct Live {
     pub groups: Vec<Group>,
     /// Tapped tempo, beats per minute: sets every effect's speed.
     pub tempo: Option<f32>,
+    /// Beats counted since it started, at whatever tempo it was then.
+    beats: f32,
     /// Only these lights (when any), these left dark, these kept one colour.
     pub solo: BTreeSet<String>,
     pub out: BTreeSet<String>,
@@ -451,6 +486,7 @@ impl Default for Live {
             levels: HashMap::new(),
             groups: vec![],
             tempo: None,
+            beats: 0.0,
             solo: BTreeSet::new(),
             out: BTreeSet::new(),
             hold: HashMap::new(),
@@ -508,9 +544,16 @@ impl Live {
         self.dark += (target_dark - self.dark).clamp(-step, step);
         let master = self.master.clamp(0.0, 1.0) * self.dark;
 
-        let look = in_time(&self.look, self.tempo);
+        let per_sec = self.tempo.filter(|b| *b > 0.0).map(|b| b / 60.0);
+        self.beats += per_sec.unwrap_or(0.0) * dt;
+        let clock = Clock {
+            secs: t,
+            beat: per_sec.map(|p| (self.beats, p)),
+        };
+
+        let look = self.look.clone();
         let slots = assign(&look, fixtures, registry, room);
-        let flash = self.flash.as_ref().map(|f| in_time(f, self.tempo));
+        let flash = self.flash.clone();
         let flash_slots = flash.as_ref().map(|f| assign(f, fixtures, registry, room));
         self.shown.clear();
         let mut last = HashMap::with_capacity(fixtures.len());
@@ -565,11 +608,12 @@ impl Live {
                 let mut aimed_at = None;
                 if let Some(slot) = slot {
                     let layer = &look.layers[slot.layer];
-                    want.color = layer_color(layer, slot.index, slot.count, t);
+                    want.color = layer_color(layer, slot.index, slot.count, clock);
+                    want.gobo = layer.gobo.as_deref().and_then(|g| driver.def().gobo(g));
                     if let (Some((ti, across)), Some(pose)) = (slot.target, fixture.pose()) {
                         if let Some(target) = layer.area.targets_at(room, layer.height).get(ti) {
                             let phase = slot.index as f32 / slot.count.max(1) as f32;
-                            let (x, y, z) = target_point(layer, target, across, phase, t);
+                            let (x, y, z) = target_point(layer, target, across, phase, clock);
                             let z = layer.z.unwrap_or(z);
                             floor_z = room.floor_at(x, y);
                             aimed_at = Some((x, y, z));
@@ -596,6 +640,7 @@ impl Live {
                 color: from.color.lerp(want.color, fade),
                 aim: lerp_aim(from.aim, want.aim, fade),
                 zoom: want.zoom,
+                gobo: want.gobo,
             };
             last.insert(fixture.id.clone(), state);
             let pid = parent_id(&fixture.id);
@@ -628,6 +673,7 @@ impl Live {
                         color: w.color.scale(self.dark),
                         aim: w.aim.or(state.aim),
                         zoom: w.zoom,
+                        gobo: w.gobo,
                     };
                     floor_z = fz;
                     aimed_at = at;
@@ -781,6 +827,8 @@ mod tests {
             motion: Motion::Still,
             height: Default::default(),
             z: None,
+            gobo: None,
+            kinds: vec![],
         }
     }
 
@@ -946,12 +994,83 @@ mod tests {
     }
 
     #[test]
-    fn tapped_tempo_sets_effect_speed() {
-        let l = look(vec![layer("#ff0000", Area::default())]);
-        let timed = in_time(&l, Some(120.0));
-        // The middle of the speed slider is one cycle a beat: 2 Hz at 120.
-        assert!((hz(timed.layers[0].speed) - 2.0).abs() < 0.01);
-        assert_eq!(in_time(&l, None).layers[0].speed, l.layers[0].speed);
+    fn a_tapped_tempo_breathes_every_four_beats_and_sweeps_every_eight() {
+        let clock = |beats: f32, bpm: f32| Clock {
+            secs: 0.0,
+            beat: Some((beats, bpm / 60.0)),
+        };
+        let l = Layer {
+            effect: Effect::Pulse,
+            motion: Motion::Sweep,
+            ..layer("#ffffff", Area::default())
+        };
+        let level = |beats| layer_color(&l, 0, 1, clock(beats, 95.0)).r;
+        assert!(level(0.0) < 0.13 && level(2.0) > 0.99 && level(4.0) < 0.13);
+        let target = Target {
+            rect: crate::show::Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 2.0,
+                y1: 2.0,
+            },
+            aim_z: 0.0,
+        };
+        let x = |beats| target_point(&l, &target, 0.5, 0.0, clock(beats, 95.0)).0;
+        assert!((x(2.0) - 1.84).abs() < 0.01, "far right after two beats");
+        assert!((x(6.0) - 0.16).abs() < 0.01, "far left after six");
+        // However fast the slider, the heads can keep up.
+        let fast = Clock {
+            secs: 0.0,
+            beat: Some((1.0, 3.0)),
+        };
+        assert!(fast.rounds(1.0, 8.0, FASTEST_SWEEP) * 3.0 <= FASTEST_SWEEP);
+    }
+
+    #[test]
+    fn a_layer_can_be_for_just_one_kind_of_light() {
+        let fixtures = vec![
+            fixture("par", "chauvet-slimpar-56-3", 1, None),
+            fixture("bar", "chauvet-4bar-lt-quadbt-4", 4, None),
+        ];
+        let mut live = Live::default();
+        let only = |hex: &str, kind: &str| Layer {
+            kinds: vec![kind.into()],
+            ..layer(hex, Area::default())
+        };
+        live.go(
+            look(vec![only("#ff0000", "SlimPAR"), only("#0000ff", "4-bar")]),
+            None,
+            0.0,
+            Duration::ZERO,
+        );
+        let out = frame(&mut live, &fixtures, 0.0);
+        assert_eq!(&out[0..3], &[255, 0, 0], "the par is red");
+        assert_eq!((out[3], out[5]), (0, 255), "the bar is blue");
+    }
+
+    #[test]
+    fn a_look_can_put_a_shape_in_the_beam() {
+        let fixtures = vec![Fixture {
+            driver: "beamz-panther-40-11".into(),
+            ..mover("m", 1)
+        }];
+        let gobo = |name: Option<&str>| {
+            let mut live = Live::default();
+            live.go(
+                look(vec![Layer {
+                    gobo: name.map(Into::into),
+                    ..layer("#ffffff", Area::default())
+                }]),
+                None,
+                0.0,
+                Duration::ZERO,
+            );
+            frame(&mut live, &fixtures, 0.0)[6]
+        };
+        assert_eq!(gobo(None), 0);
+        assert_eq!(gobo(Some("Shape 3")), 55);
+        assert_eq!(gobo(Some("Shape 3 shaking")), 164);
+        assert_eq!(gobo(Some("nothing it has")), 0);
     }
 
     #[test]
@@ -1160,7 +1279,7 @@ mod tests {
             };
             for i in 0..5 {
                 for k in 0..50 {
-                    let c = layer_color(&l, i, 5, k as f32 * 0.37);
+                    let c = layer_color(&l, i, 5, Clock::free(k as f32 * 0.37));
                     assert!(
                         c.max() <= 1.0001 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0,
                         "{effect:?}"

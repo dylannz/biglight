@@ -51,7 +51,7 @@ pub enum Cap {
     Step,
     /// A colour wheel: the nearest of `slots` is chosen.
     ColorWheel,
-    /// A gobo wheel: held at the first slot (open).
+    /// A gobo wheel: the shape a look asks for, else the first slot (open).
     Gobo,
     /// Beam width: 0 narrow, 255 wide unless `value` says otherwise.
     Zoom,
@@ -145,6 +145,8 @@ pub struct LightState {
     pub aim: Option<(f32, f32)>,
     /// 0 narrow - 1 wide.
     pub zoom: Option<f32>,
+    /// Which of the gobo channel's slots; its first (open) if none.
+    pub gobo: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -235,6 +237,14 @@ impl DriverDef {
             channels,
             ..self.clone()
         }
+    }
+}
+
+impl DriverDef {
+    /// The slot of its gobo wheel with this name.
+    pub fn gobo(&self, name: &str) -> Option<usize> {
+        let ch = self.channels.iter().find(|c| c.cap == Cap::Gobo)?;
+        ch.slots.iter().position(|s| s.name == name)
     }
 }
 
@@ -440,7 +450,13 @@ impl Driver for ChannelDriver {
                 // has a `closed` value for when they should be dark.
                 Cap::ColorWheel if level <= 0.0 && ch.closed.is_some() => ch.closed.unwrap_or(0),
                 Cap::ColorWheel => wheel_value.or(ch.value).unwrap_or(0),
-                Cap::Gobo => ch.slots.first().map(|s| s.value).or(ch.value).unwrap_or(0),
+                Cap::Gobo => state
+                    .gobo
+                    .and_then(|g| ch.slots.get(g))
+                    .or(ch.slots.first())
+                    .map(|s| s.value)
+                    .or(ch.value)
+                    .unwrap_or(0),
                 Cap::Zoom => state.zoom.map(byte).or(ch.value).unwrap_or(128),
                 Cap::Fixed => ch.value.unwrap_or(0),
                 Cap::Skip => *slot,

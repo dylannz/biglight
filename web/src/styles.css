@@ -2534,3 +2534,29 @@ a.button.primary {
   padding: 0 12px;
   font-size: 13px;
 }
+
+/* Tempo: tap it, slide on it, or turn it off. */
+.pf-tempo {
+  display: flex;
+  gap: 6px;
+}
+.pf-tempo .pf-tap {
+  flex: 1;
+  min-height: 40px;
+  touch-action: none;
+}
+.pf-tempo .pf-tempo-off {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.pf-rail .pf-tempo {
+  flex-direction: column;
+}
+.pf-head .pf-tempo > button {
+  min-height: 34px;
+  height: 34px;
+}
+.pf-shapes button:disabled {
+  opacity: 0.4;
+}

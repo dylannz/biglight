@@ -75,6 +75,66 @@
         {
           "value": 0,
           "name": "Open"
+        },
+        {
+          "value": 24,
+          "name": "Shape 1"
+        },
+        {
+          "value": 39,
+          "name": "Shape 2"
+        },
+        {
+          "value": 55,
+          "name": "Shape 3"
+        },
+        {
+          "value": 71,
+          "name": "Shape 4"
+        },
+        {
+          "value": 86,
+          "name": "Shape 5"
+        },
+        {
+          "value": 102,
+          "name": "Shape 6"
+        },
+        {
+          "value": 117,
+          "name": "Shape 7"
+        },
+        {
+          "value": 133,
+          "name": "Shape 1 shaking"
+        },
+        {
+          "value": 149,
+          "name": "Shape 2 shaking"
+        },
+        {
+          "value": 164,
+          "name": "Shape 3 shaking"
+        },
+        {
+          "value": 180,
+          "name": "Shape 4 shaking"
+        },
+        {
+          "value": 196,
+          "name": "Shape 5 shaking"
+        },
+        {
+          "value": 211,
+          "name": "Shape 6 shaking"
+        },
+        {
+          "value": 227,
+          "name": "Shape 7 shaking"
+        },
+        {
+          "value": 253,
+          "name": "Spinning"
         }
       ]
     },

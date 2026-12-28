@@ -48,7 +48,9 @@ export function Slider({
     >
       <div
         className="slider-fill"
-        style={vertical ? { height: `${value * 100}%`, background: color } : { width: `${value * 100}%`, background: color }}
+        style={
+          vertical ? { height: `${value * 100}%`, background: color } : { width: `${value * 100}%`, background: color }
+        }
       />
       <div className="slider-text">
         <span>{label}</span>
@@ -132,7 +134,10 @@ function hsvToHex(h: number, s: number, v: number) {
     const k = (n + h * 6) % 6
     return v - v * s * Math.max(0, Math.min(k, 4 - k, 1))
   }
-  const c = (x: number) => Math.round(x * 255).toString(16).padStart(2, '0')
+  const c = (x: number) =>
+    Math.round(x * 255)
+      .toString(16)
+      .padStart(2, '0')
   return `#${c(f(5))}${c(f(3))}${c(f(1))}`
 }
 

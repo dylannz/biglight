@@ -30,12 +30,13 @@ import {
   Room,
   Sample,
   SetList,
+  shapesOf,
   throttle,
   Zone,
   zoneRects,
 } from './api'
 import { Plan, PointerKind } from './Plan'
-import { HeightButtons, PlanNote } from './Run'
+import { HeightButtons, PlanNote, ShapeButtons } from './Run'
 import { useLights } from './store'
 import { ColorPicker, Num, Sheet, Slider, Stepper } from './ui'
 import { canPoint, PhonePointingSetup, PointButton, pointSurface } from './phone'
@@ -3078,6 +3079,8 @@ function LayerEditor({
   onChange: (change: Partial<Layer>) => void
   onRemove?: () => void
 }) {
+  const { state } = useLights()
+  const shapes = shapesOf(state?.show.fixtures ?? [], state?.drivers ?? [])
   const [which, setWhich] = useState(0)
   const area = layer.area
   const moving = !['solid', 'split'].includes(layer.effect)
@@ -3186,6 +3189,14 @@ function LayerEditor({
       {hasMovers && (
         <>
           <h3>Which lights</h3>
+          {(layer.kinds?.length ?? 0) > 0 && (
+            <div className="chips">
+              <span className="hint">Only the {layer.kinds!.join(', ')}</span>
+              <button className="chip" onClick={() => onChange({ kinds: [] })}>
+                Any kind
+              </button>
+            </div>
+          )}
           <div className="chips">
             {(
               [
@@ -3221,6 +3232,12 @@ function LayerEditor({
               </button>
             ))}
           </div>
+          {shapes.length > 1 && (
+            <>
+              <h3>Shape in the beam</h3>
+              <ShapeButtons shapes={shapes} value={layer.gobo ?? null} onChange={(gobo) => onChange({ gobo })} />
+            </>
+          )}
           <h3>Moving heads point at</h3>
           <HeightButtons value={layer.height ?? 'people'} onChange={(height) => onChange({ height })} />
         </>

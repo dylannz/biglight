@@ -23,6 +23,8 @@ export interface ChannelDef {
   cap: Cap
   value?: number
   label?: string
+  /** Settings a wheel can be put on. */
+  slots?: { value: number; name: string; color?: string }[]
   /** Which head, for a light with several (a 4-bar). */
   head?: number
 }
@@ -206,7 +208,24 @@ export interface Layer {
   height?: Height
   /** Aim exactly this high (a follow spot up a wall). */
   z?: number | null
+  /** The shape in the beam, by name; open if left out. */
+  gobo?: string | null
+  /** Only these kinds of light ("Movers", "4-bar"); any if empty. */
+  kinds?: string[]
 }
+
+/** The shapes any of these lights can put in its beam: Open first. */
+export const shapesOf = (fixtures: Fixture[], drivers: DriverDef[]) => [
+  ...new Set(
+    fixtures.flatMap(
+      (f) =>
+        drivers
+          .find((d) => d.id === f.driver)
+          ?.channels.find((c) => c.cap === 'gobo')
+          ?.slots?.map((s) => s.name) ?? [],
+    ),
+  ),
+]
 
 /** A step of a set list. */
 export interface Cue {
