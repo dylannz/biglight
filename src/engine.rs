@@ -571,11 +571,14 @@ pub struct Live {
     pub tempo: Option<f32>,
     /// Beats counted since it started, at whatever tempo it was then.
     beats: f64,
+    /// The beats movement has gone through, at so many times the beat. Kept
+    /// apart so a change of pace carries on from where the heads are.
+    moved: f64,
     /// What the audio input hears, and whether the lights keep time with it.
     pub ear: crate::listen::Ear,
     pub follow: bool,
     /// Effects go at this many times the beat: a quarter is once a bar.
-    /// Movement keeps its own pace.
+    /// Movement speeds up and slows down with them.
     pub times: f32,
     /// Flash on each kick that's heard instead.
     pub hits: bool,
@@ -621,6 +624,7 @@ impl Default for Live {
             groups: vec![],
             tempo: None,
             beats: 0.0,
+            moved: 0.0,
             ear: Default::default(),
             follow: false,
             times: 1.0,
@@ -706,6 +710,7 @@ impl Live {
         }
         let per_sec = self.tempo.filter(|b| *b > 0.0).map(|b| b / 60.0);
         let on = (per_sec.unwrap_or(0.0) * dt) as f64;
+        let before = self.beats;
         self.beats += on;
         if let Some(b) = heard {
             // Ease onto the beat that's heard, a little fast or slow, so
@@ -716,9 +721,12 @@ impl Live {
         if self.kicks.0 != self.ear.kicks {
             self.kicks = (self.ear.kicks, t);
         }
+        self.moved += (self.beats - before) * self.times as f64;
         let moves = Clock {
             secs: t,
-            beat: per_sec.map(|p| (self.beats as f32, p)),
+            // The beat's own rate, so what's too fast is judged before it's
+            // doubled: twice as fast is always twice as fast.
+            beat: per_sec.map(|p| (self.moved as f32, p)),
             kick: None,
         };
         let clock = Clock {
@@ -1356,6 +1364,36 @@ mod tests {
             layer_color(&strobe, 0, 1, c, true).r > 0.5
         };
         assert!(lit(0.0) && lit(0.08) && !lit(0.12) && !lit(5.0));
+    }
+
+    #[test]
+    fn movement_goes_at_the_chosen_pace_without_jumping() {
+        let mut live = Live {
+            tempo: Some(150.0),
+            ..Live::default()
+        };
+        let mut t = 0.0;
+        let mut go = |live: &mut Live, times: f32| {
+            let from = live.moved;
+            live.times = times;
+            for _ in 0..40 {
+                t += 0.025;
+                live.render(
+                    &[],
+                    &Registry::new(&[]),
+                    &Room::default(),
+                    t,
+                    0.025,
+                    &mut [0; UNIVERSE_SIZE],
+                );
+                assert!(live.moved - from < 5.1);
+            }
+            live.moved - from
+        };
+        // Two and a half beats in a second.
+        for (times, beats) in [(1.0, 2.5), (2.0, 5.0), (0.5, 1.25), (0.25, 0.625)] {
+            assert!((go(&mut live, times) - beats).abs() < 0.01, "{times}");
+        }
     }
 
     #[test]

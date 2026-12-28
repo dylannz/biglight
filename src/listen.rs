@@ -25,7 +25,7 @@ const LAG: f64 = 0.045;
 /// The last half minute of the low end, for working out why the beat went
 /// wrong: 2 kHz, which holds the kick and the bass but no words.
 static HEARD: Mutex<VecDeque<i16>> = Mutex::new(VecDeque::new());
-const HEARD_RATE: u32 = 2_000;
+const HEARD_RATE: u32 = 8000;
 
 /// That half minute as a WAV file.
 pub fn heard() -> Vec<u8> {
@@ -159,17 +159,17 @@ fn hear(app: &App) -> Result<(), String> {
         for s in block.as_chunks::<4>().0 {
             let v = |i: usize| i16::from_le_bytes([s[i], s[i + 1]]) as f32 / 32768.0;
             power += v(0) * v(0) + v(2) * v(2);
-            // Three gentle filters at 200 Hz, then every 24th sample.
+            // Three gentle filters at 3 kHz, then every 6th sample.
             let mut x = (v(0) + v(2)) / 2.0;
             for f in &mut low {
-                *f += (x - *f) * 0.026;
+                *f += (x - *f) * 0.33;
                 x = *f;
             }
             nth += 1;
             if nth == RATE / HEARD_RATE {
                 nth = 0;
                 let mut heard = HEARD.lock();
-                if heard.len() >= (HEARD_RATE * 30) as usize {
+                if heard.len() >= (HEARD_RATE * 240) as usize {
                     heard.pop_front();
                 }
                 heard.push_back((x * 32767.0) as i16);

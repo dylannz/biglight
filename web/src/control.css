@@ -507,7 +507,7 @@
 
 .cs-bar {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   height: var(--bar);
 }
 .cs-bar button {
@@ -535,7 +535,7 @@
   background: #ffd08a;
 }
 .cs-bar .point-btn.small {
-  flex: 0 0 64px;
+  flex: 0 0 52px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -545,8 +545,8 @@
   font-size: 12px;
 }
 .cs-bar .cs-auto {
-  flex: 0 0 76px;
-  padding: 0 4px;
+  flex: 0 0 62px;
+  padding: 0 2px;
   background: linear-gradient(100deg, #3b2bd6, #a01fc4);
   color: #fff;
   line-height: 1.15;
@@ -562,7 +562,7 @@
 }
 .cs-auto span {
   display: block;
-  font-size: 12px;
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -589,8 +589,9 @@
   white-space: nowrap;
 }
 .cs-blackout {
-  flex: 0 0 92px;
-  padding: 0 4px;
+  flex: 0 0 74px;
+  padding: 0 2px;
+  font-size: 13px;
   background: #1a1a24;
   color: #ff8a8a;
   font-weight: 700;
@@ -945,15 +946,30 @@ fieldset.cs-group {
 .cs-colours .every {
   background: conic-gradient(#fff 25%, #ff1a1a 0 50%, #14ff4a 0 75%, #1b3dff 0);
 }
-.cs-saved {
+.cs-presets {
   flex: 1;
-  padding: 0 6px;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+}
+.cs-presets .cs-look {
+  flex: 1 1 0;
+  padding: 0 2px;
+  font-size: 12px;
+}
+.cs-presets .cs-saved {
+  flex: 0 0 36px;
+  padding: 0;
   background: #1a1a24;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
-.cs-bar:has(.cs-go) .cs-saved {
-  flex: 0 1 84px;
+
+@media (max-width: 385px) {
+  .cs-presets .cs-look {
+    font-size: 11px;
+    padding: 0;
+  }
 }
 
 /* Just the stage, for steering with room to be precise. */

@@ -134,7 +134,7 @@ function BpmBox({ now, set }: { now: number | null; set: (bpm: number) => void }
 const SLOWEST = 20
 const FASTEST = 300
 
-/** How often effects flash or change. Movement keeps its own pace. */
+/** How often effects flash or change, and how fast the movers go with them. */
 const PACES: { name: string; times?: number; hits?: boolean }[] = [
   { name: 'Every kick', hits: true },
   { name: 'Twice a beat', times: 2 },

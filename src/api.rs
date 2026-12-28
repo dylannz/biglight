@@ -352,6 +352,8 @@ async fn tempo(State(app): State<AppState>, Json(body): Json<TempoBody>) -> Stat
     }
     if let Some(hits) = body.hits {
         live.hits = hits;
+        // Kicks are too uneven to move by, so the heads keep to the beat.
+        live.times = 1.0;
     }
     if body.shift {
         live.shift = (live.shift + 1) % 8;

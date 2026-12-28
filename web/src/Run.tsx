@@ -1134,9 +1134,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               }}
             />
           )}
-          <button className="cs-saved" onClick={() => setPanel('looks')}>
-            Saved looks
-          </button>
+          <Presets looks={looks} now={blackout ? null : frame?.look_id} onGo={goLook} onAll={() => setPanel('looks')} />
           {list && (
             <button className="cs-go" onClick={go} disabled={!nextLook}>
               <b>Go</b>
@@ -1342,6 +1340,46 @@ function Swatch({
       {!!place && <span className="cs-nth">{place}</span>}
       {children}
     </button>
+  )
+}
+
+/** Saved looks along the bottom: as many as fit, and a button for the rest. */
+function Presets({
+  looks,
+  now,
+  onGo,
+  onAll,
+}: {
+  looks: Look[]
+  now?: string | null
+  onGo: (id: string) => void
+  onAll: () => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState(0)
+  useEffect(() => {
+    const el = box.current!
+    const seen = new ResizeObserver(() => {
+      const gap = parseFloat(getComputedStyle(el).columnGap) || 0
+      const wide = el.clientWidth > 500 ? 84 : 50
+      setFit(Math.max(0, Math.floor((el.clientWidth - 36) / (wide + gap))))
+    })
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [])
+  // First those that do more than a colour button or a scene above does.
+  const same = (l: Look) =>
+    SCENES.some((s) => s.name === l.name) || l.layers.every((x) => x.effect === 'solid' && x.colors.length < 2)
+  const ranked = [...looks].sort((a, b) => Number(same(a)) - Number(same(b)))
+  return (
+    <div ref={box} className="cs-presets" role="group" aria-label="Saved looks">
+      {ranked.slice(0, fit).map((l) => (
+        <LookButton key={l.id} look={l} on={now === l.id} onGo={() => onGo(l.id)} />
+      ))}
+      <button className="cs-saved" aria-label="All saved looks" onClick={onAll}>
+        {fit ? 'All' : 'Saved'}
+      </button>
+    </div>
   )
 }
 
