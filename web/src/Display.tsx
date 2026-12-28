@@ -80,7 +80,6 @@ export function Display() {
           <Mind
             frame={frame}
             log={log.map((e) => ({
-              id: e.id,
               when: new Date(e.at).toLocaleTimeString([], { hour12: false }),
               what: e.text,
             }))}

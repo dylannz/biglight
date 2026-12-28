@@ -43,20 +43,19 @@ const Beats = ({ beat, per = 4 }: { beat?: number | null; per?: number }) => (
  * Everything Auto is going by, and what it means to do. `log` is what to list
  * while Auto is off and has nothing to say for itself.
  */
-export function Mind({ frame, log }: { frame: Frame; log?: { id: number; when: string; what: string }[] }) {
+export function Mind({ frame, log }: { frame: Frame; log?: { when: string; what: string }[] }) {
   const { auto, ear } = frame
   if (!auto || !ear) return null
   const why = auto.on
     ? auto.why?.map(([ago, what]) => ({
-        id: what + Math.round((frame.up ?? 0) - ago),
         when: ago < 60 ? `${Math.round(ago)} s` : `${Math.round(ago / 60)} min`,
         what,
       }))
     : log
   const list = !!why?.length && (
     <ul className="mind-why">
-      {why.slice(0, 4).map((w) => (
-        <li key={w.id}>
+      {why.slice(0, 4).map((w, i) => (
+        <li key={i}>
           <span>{w.when}</span>
           <span>{w.what}</span>
         </li>
@@ -71,6 +70,7 @@ export function Mind({ frame, log }: { frame: Frame; log?: { id: number; when: s
       </>
     )
   const major = ear.feel?.major ?? 0
+  const phrase = auto.phrase ?? 8
   const busy = ear.feel?.busy ?? 1
   return (
     <div className="mind">
@@ -82,14 +82,14 @@ export function Mind({ frame, log }: { frame: Frame; log?: { id: number; when: s
         <Beats beat={auto.beat} per={auto.per} />
         <span>
           {auto.beat ? `Beat ${auto.beat} of ${auto.per ?? 4}` : 'Finding the 1'}
-          {auto.bar ? `, bar ${auto.bar} of 32` : ''}
+          {auto.bar ? `, bar ${auto.bar} of ${phrase * 4}` : ''}
         </span>
       </div>
       <div className="mind-bars" aria-hidden="true">
-        {[0, 8, 16, 24].map((from) => (
-          <span key={from}>
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => {
-              const bar = from + n
+        {[0, 1, 2, 3].map((part) => (
+          <span key={part} style={{ gridTemplateColumns: `repeat(${phrase}, minmax(0, 1fr))` }}>
+            {Array.from({ length: phrase }, (_, n) => {
+              const bar = part * phrase + n + 1
               return <i key={n} className={!auto.bar ? '' : bar === auto.bar ? 'on' : bar < auto.bar ? 'done' : ''} />
             })}
           </span>
@@ -103,20 +103,19 @@ export function Mind({ frame, log }: { frame: Frame; log?: { id: number; when: s
           says={Math.abs(busy - 1) < 0.12 ? 'As usual' : `${Math.round(busy * 100)}%`}
           ends={['sparse', 'busy']}
         />
-        <Reading
-          name="Key"
-          at={major}
-          says={major > 0.2 ? 'Major, warm' : major < -0.2 ? 'Minor, cool' : 'Unclear'}
-          ends={['minor', 'major']}
-        />
+        <Reading name="Key" at={major} says={ear.harmony?.key ?? 'Listening'} ends={['minor', 'major']} />
       </div>
+      <p className="mind-chords">
+        <span>Chords</span>
+        {ear.harmony?.chords.length ? ear.harmony.chords.map((c, i) => <b key={i}>{c}</b>) : 'Listening'}
+      </p>
       <dl className="mind-sure">
         {(
           [
             ['The 1', auto.sure?.[0]],
-            ['8 bars', auto.sure?.[1]],
-            ['16 bars', auto.sure?.[2]],
-            ['32 bars', auto.sure?.[3]],
+            [`${phrase} bars`, auto.sure?.[1]],
+            [`${phrase * 2} bars`, auto.sure?.[2]],
+            [`${phrase * 4} bars`, auto.sure?.[3]],
           ] as const
         ).map(([name, v]) => (
           <div key={name} className={(v ?? 0) > 0.15 ? 'yes' : ''}>
@@ -138,7 +137,13 @@ export function MindStrip({ frame, onOpen }: { frame: Frame; onOpen: () => void 
     <button className="mind-strip" aria-label="What Auto is thinking" onClick={onOpen}>
       <span className="mind-top">
         <Beats beat={auto.beat} per={auto.per} />
-        <b>{auto.bar ? `Bar ${((auto.bar - 1) % 8) + 1} of 8` : ear.on ? 'Finding the 1' : 'No music input'}</b>
+        <b>
+          {auto.bar
+            ? `Bar ${((auto.bar - 1) % (auto.phrase ?? 8)) + 1} of ${auto.phrase ?? 8}`
+            : ear.on
+              ? 'Finding the 1'
+              : 'No music input'}
+        </b>
         <span>{ear.on ? loudness(ear) : ''}</span>
       </span>
       <span className="mind-plan">{auto.plan ?? 'Waiting for music'}</span>

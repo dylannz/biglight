@@ -330,6 +330,8 @@ export interface LightFrame {
 export interface Ear {
   /** Against how the song usually is: dB louder, times as busy, and -1 minor to 1 major. */
   feel?: { loud: number; busy: number; major: number }
+  /** The key, and the last eight bars' chords in it, like I, IV, vi. */
+  harmony?: { key: string | null; chords: string[] }
   on: boolean
   problem: string | null
   level: number
@@ -370,6 +372,8 @@ export interface Frame {
     bar?: number | null
     /** Beats in a bar. */
     per?: number
+    /** Bars in a phrase: 8, or 12 for a blues. */
+    phrase?: number
     /** How sure it is of the 1, and of where 8, 16 and 32 bars start. */
     sure?: [number, number, number, number] | null
     /** What it did lately: seconds ago, and why. */

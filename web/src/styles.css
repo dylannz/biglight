@@ -2111,3 +2111,12 @@ a.button.primary {
   min-width: 2.8em;
   color: var(--dim);
 }
+.mind-chords {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 5.2em repeat(8, minmax(0, 1fr));
+  margin: 0;
+}
+.mind-chords b:last-child {
+  color: var(--accent);
+}

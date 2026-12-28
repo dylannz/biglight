@@ -66,6 +66,8 @@ pub struct Ear {
     pub quiet: Option<f64>,
     /// How the music feels, against how it usually does.
     pub feel: crate::form::Feel,
+    /// The key, and each bar's chord in it.
+    pub harmony: crate::form::Harmony,
     /// Which beat is the 1, and where the sections start.
     #[serde(skip)]
     pub place: Option<crate::form::Place>,
@@ -224,6 +226,7 @@ fn hear(app: &App) -> Result<(), String> {
             kicks,
             bpm: finder.beat().map(|b| b.bpm),
             feel: form.feel(),
+            harmony: form.harmony(),
             place: form.place(),
             quiet: finder.last_kick().map(|k| ear.secs() - k),
             beat: finder.beat().map(|b| Beat {
