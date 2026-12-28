@@ -86,7 +86,10 @@ export function useKick(count: number | undefined) {
 /** A tempo to type, or nudge a beat at a time. */
 function BpmBox({ now, set }: { now: number | null; set: (bpm: number) => void }) {
   const [typed, setTyped] = useState<string | null>(null)
-  const nudge = (by: number) => set(Math.max(SLOWEST, Math.min(FASTEST, Math.round(now ?? 120) + by)))
+  const nudge = (by: number) => {
+    setTyped(null)
+    set(Math.max(SLOWEST, Math.min(FASTEST, Math.round(now ?? 120) + by)))
+  }
   const enter = () => {
     const bpm = parseFloat((typed ?? '').replace(',', '.'))
     setTyped(null)
@@ -107,9 +110,19 @@ function BpmBox({ now, set }: { now: number | null; set: (bpm: number) => void }
           onFocus={(e) => e.target.select()}
           onChange={(e) => setTyped(e.target.value.replace(/[^\d.,]/g, ''))}
           onBlur={enter}
-          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return
+            enter()
+            e.currentTarget.blur()
+          }}
         />
-        bpm
+        {typed != null ? (
+          <button className="set" onClick={enter}>
+            Set
+          </button>
+        ) : (
+          'bpm'
+        )}
       </label>
       <button aria-label="One faster" onClick={() => nudge(1)}>
         +
