@@ -84,6 +84,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/flash", post(flash))
         .route("/api/level", post(level))
         .route("/api/tempo", post(tempo))
+        .route("/api/heard.wav", get(heard))
         .route("/api/colours", post(colours))
         .route("/api/light", post(light_mode))
         .route("/api/cue", post(cue))
@@ -316,6 +317,11 @@ struct TempoBody {
     follow: bool,
     /// Go at this many times the beat it hears.
     times: Option<f32>,
+}
+
+/// The low end of what the input just heard, for debugging the beat.
+async fn heard() -> Response {
+    ([("content-type", "audio/wav")], crate::listen::heard()).into_response()
 }
 
 /// The tapped tempo, or following the input; neither puts effects back on

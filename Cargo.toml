@@ -25,5 +25,9 @@ if-addrs = "0.16.0"
 axum-server = { version = "0.7", default-features = false, features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
+# The beat tests chew through minutes of made-up music.
+[profile.test]
+opt-level = 2
+
 [profile.release]
 opt-level = 3

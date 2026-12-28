@@ -1,99 +1,66 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, throttle } from './api'
+import { useEffect, useRef, useState } from 'react'
+import { api } from './api'
 import { useLights } from './store'
 import { Sheet } from './ui'
 
+/** Tap along: gives the tempo after the second tap. */
+function useTaps() {
+  const taps = useRef<number[]>([])
+  return () => {
+    const at = performance.now()
+    taps.current = [...taps.current.filter((x) => at - x < 2500), at].slice(-6)
+    const n = taps.current.length
+    if (n >= 2) api.tempo(Math.round((60000 * (n - 1)) / (at - taps.current[0])))
+  }
+}
+
+const MIC = (
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+  </svg>
+)
+
 /**
- * The tempo: tap along, slide on it to nudge, × for each effect's own speed;
- * or the microphone, to keep time with the kick drum the box can hear.
+ * The tempo: tap along, or press the number to type one or follow the kick
+ * drum the box can hear. While it follows, nothing up here can stop it by
+ * accident: that takes a choice in the sheet.
  */
 export function TempoControl() {
   const { frame, say } = useLights()
   const [open, setOpen] = useState(false)
-  const taps = useRef<number[]>([])
-  const slide = useRef<{ x: number; y: number; from: number; moved: boolean } | null>(null)
-  const [local, setLocal] = useState<number | null>(null)
-  const send = useMemo(() => throttle((bpm: number) => api.tempo(bpm), 80), [])
-  const now = local ?? frame?.tempo ?? null
+  const tap = useTaps()
+  const now = frame?.tempo ?? null
   const following = !!frame?.follow
   const beat = useKick(frame?.ear?.kicks)
 
   return (
     <div className="cs-tempo" role="group" aria-label="Tempo">
-      <button
-        className={`cs-bpm ${now ? 'on' : ''}`}
-        aria-label={now ? `${Math.round(now)} beats a minute. Tap the beat, or slide to change it` : 'Tap the tempo'}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
-          slide.current = { x: e.clientX, y: e.clientY, from: now ?? 120, moved: false }
-        }}
-        onPointerMove={(e) => {
-          const s = slide.current
-          if (!s) return
-          // Right or up is faster: about 5 px a beat, fine enough to land one.
-          const by = e.clientX - s.x + (s.y - e.clientY)
-          if (Math.abs(by) > 10) s.moved = true
-          if (!s.moved) return
-          const bpm = Math.max(40, Math.min(220, Math.round(s.from + by / 5)))
-          setLocal(bpm)
-          send(bpm)
-        }}
-        onPointerCancel={() => {
-          slide.current = null
-          setLocal(null)
-        }}
-        onPointerUp={() => {
-          const s = slide.current
-          slide.current = null
-          if (!s) return
-          if (s.moved) {
-            taps.current = []
-            setTimeout(() => setLocal(null), 400)
-            return
-          }
-          const at = performance.now()
-          taps.current = [...taps.current.filter((x) => at - x < 2500), at].slice(-6)
-          const n = taps.current.length
-          if (n >= 2) api.tempo(Math.round((60000 * (n - 1)) / (at - taps.current[0])))
-        }}
-      >
-        {now ? `${Math.round(now)} bpm` : 'Tap tempo'}
-      </button>
-      {(now || following) && (
-        <button
-          className="cs-bare cs-x"
-          aria-label="Tempo off"
-          onClick={() => {
-            taps.current = []
-            setLocal(null)
-            api.tempo(null)
-          }}
-        >
-          ×
+      {!following && (
+        <button className="cs-tap" aria-label="Tap the beat" onPointerDown={tap}>
+          Tap
         </button>
       )}
       <button
-        className={`cs-bare cs-mic ${following ? 'on' : ''} ${following && beat ? 'beat' : ''}`}
-        aria-label={following ? 'Following the kick drum' : 'Follow the kick drum'}
+        className={`cs-bpm ${now ? 'on' : ''} ${following ? 'follow' : ''} ${following && beat ? 'beat' : ''}`}
+        aria-label={`${now ? `${Math.round(now)} beats a minute` : 'No tempo'}${following ? ', following the kick' : ''}. Change it`}
         onClick={() => setOpen(true)}
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <rect x="9" y="3" width="6" height="11" rx="3" />
-          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-        </svg>
+        {following && MIC}
+        {now ? `${Math.round(now)} bpm` : following ? 'Listening' : 'Tempo'}
       </button>
       {open && (
         <Sheet title="Tempo" onClose={() => setOpen(false)}>
-          <Listening say={say} />
+          <TempoSheet say={say} />
         </Sheet>
       )}
     </div>
@@ -116,7 +83,45 @@ export function useKick(count: number | undefined) {
   return on
 }
 
-function Listening({ say }: { say: (m: string) => void }) {
+/** A tempo to type, or nudge a beat at a time. */
+function BpmBox({ now, set }: { now: number | null; set: (bpm: number) => void }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  const nudge = (by: number) => set(Math.max(SLOWEST, Math.min(FASTEST, Math.round(now ?? 120) + by)))
+  const enter = () => {
+    const bpm = parseFloat((typed ?? '').replace(',', '.'))
+    setTyped(null)
+    if (typed && bpm) set(Math.max(SLOWEST, Math.min(FASTEST, bpm)))
+  }
+  return (
+    <div className="cs-bpmbox">
+      <button aria-label="One slower" onClick={() => nudge(-1)}>
+        −
+      </button>
+      <label>
+        <input
+          inputMode="decimal"
+          enterKeyHint="done"
+          aria-label="Beats a minute"
+          placeholder="120"
+          value={typed ?? (now ? String(Math.round(now * 10) / 10) : '')}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => setTyped(e.target.value.replace(/[^\d.,]/g, ''))}
+          onBlur={enter}
+          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        />
+        bpm
+      </label>
+      <button aria-label="One faster" onClick={() => nudge(1)}>
+        +
+      </button>
+    </div>
+  )
+}
+
+const SLOWEST = 20
+const FASTEST = 300
+
+function TempoSheet({ say }: { say: (m: string) => void }) {
   const { frame } = useLights()
   const ear = frame?.ear
   const following = !!frame?.follow
@@ -133,16 +138,22 @@ function Listening({ say }: { say: (m: string) => void }) {
       : ear.bpm
         ? `Hearing ${Math.round(ear.bpm)} bpm`
         : 'Hearing a kick: working out the tempo'
+  const now = frame?.tempo ?? null
+  const tap = useTaps()
+  const set = (bpm: number | null) => api.tempo(bpm).catch((e) => say(e.message))
   const follow = (t?: number) => api.follow(t).catch((e) => say(e.message))
   return (
     <div className="cs-listen">
       <div className="cs-seg" role="group" aria-label="Where the tempo comes from">
+        <button className={!following && !now ? 'on' : ''} aria-pressed={!following && !now} onClick={() => set(null)}>
+          Off
+        </button>
         <button
-          className={following ? '' : 'on'}
-          aria-pressed={!following}
-          onClick={() => api.tempo(frame?.tempo ?? null)}
+          className={!following && now ? 'on' : ''}
+          aria-pressed={!following && !!now}
+          onClick={() => set(Math.round(now ?? 120))}
         >
-          Tapped
+          Set by hand
         </button>
         <button
           className={following ? 'on' : ''}
@@ -153,6 +164,10 @@ function Listening({ say }: { say: (m: string) => void }) {
           Follow the kick
         </button>
       </div>
+      <BpmBox now={now} set={set} />
+      <button className="cs-bigtap" onPointerDown={tap}>
+        Tap the beat
+      </button>
       <div className="cs-heard">
         <span className={`cs-kick ${beat ? 'on' : ''}`} aria-hidden="true" />
         <span role="status">{heard}</span>
@@ -171,7 +186,7 @@ function Listening({ say }: { say: (m: string) => void }) {
       )}
       <p className="hint">
         {following
-          ? 'Tapping or sliding the tempo takes over from the music.'
+          ? 'It keeps following when you close this. Typing or tapping a tempo takes over from the music.'
           : 'Plug the music into the light box. Tapping the tempo first helps it start at the right speed.'}
       </p>
     </div>

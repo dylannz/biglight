@@ -132,7 +132,7 @@ const SCENES: Scene[] = [
     colors: [ALL_AT_ONCE, '#ffffff', '#ff00ff', '#1b3dff'],
     basic: ['#ffffff'],
     effect: 'sparkle',
-    speed: 0.67,
+    speed: 0.5,
     motion: 'fan',
     gobo: 'Shape 5 shaking',
   },
@@ -323,14 +323,17 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     const movers = kinds.includes(MOVERS)
     const were = moversIn(look)
     const only = movers && kinds.length === 1
+    // A new effect starts off in time with the beat; new colours keep the pace.
+    const before = following(look, kinds[0])
     if (pointed.length && movers && everywhere) {
-      pointed.forEach((l) => Object.assign(l, { colors, effect: fx }))
+      pointed.forEach((l) => Object.assign(l, { colors, effect: fx, speed: l.effect === fx ? l.speed : 0.5 }))
       // Unless some movers are still following the look.
       if (only && steerable.every((f) => pointed.some((l) => !l.only?.length || l.only.includes(f.id)))) return
     }
     const layer: Layer = {
       ...newLayer(colors, area),
       effect: fx,
+      speed: before?.effect === fx ? before.speed : 0.5,
       motion: movers ? (were?.motion ?? motion) : 'still',
       height,
       lights: only ? 'movers' : 'all',
@@ -419,6 +422,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   /** Change just the movers' shape or movement, whatever else is going on. */
   const changeMovers = (to: { gobo: string | null } | { motion: Motion }) => {
+    if (!who.includes(MOVERS)) return
     if ('gobo' in to) setGobo(to.gobo)
     else setMotion(to.motion)
     const look = base()
@@ -1063,7 +1067,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           </div>
 
           {steerable.length > 0 && (
-            <Group name="Move">
+            <Group name="Move" off={!who.includes(MOVERS)}>
               {MOTIONS.map((m) => (
                 <button
                   key={m.id}
@@ -1078,7 +1082,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             </Group>
           )}
           {shapes.length > 1 && (
-            <Group name="Shape">
+            <Group name="Shape" off={!who.includes(MOVERS)}>
               <ShapeKeys shapes={shapes} value={shapeNow} onChange={(gobo) => changeMovers({ gobo })} />
             </Group>
           )}
@@ -1111,7 +1115,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         </div>
 
         <footer className="cs-bar">
-          {fixtures.some((f) => f.aim?.pose) && (
+          {canSteer && (
             <PointButton
               key={recentred}
               recentre={false}
@@ -1566,13 +1570,13 @@ export function HeightButtons({ value, onChange }: { value: Height; onChange: (h
 }
 
 /** A row of buttons that change one thing and leave the rest alone. */
-const Group = ({ name, children }: { name: string; children: ReactNode }) => (
-  <div className="cs-group">
+const Group = ({ name, off = false, children }: { name: string; off?: boolean; children: ReactNode }) => (
+  <fieldset className="cs-group" disabled={off} title={off ? 'Only the movers can do this' : undefined}>
     <span aria-hidden="true">{name}</span>
     <div className="cs-fx" role="group" aria-label={name}>
       {children}
     </div>
-  </div>
+  </fieldset>
 )
 
 /** The shapes (gobos) the moving heads can put in their beams. */

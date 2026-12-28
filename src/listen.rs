@@ -5,11 +5,13 @@
 //! BIGLIGHT_LISTEN to a shell command that writes 48 kHz stereo 16-bit
 //! samples to use something else.
 
+use std::collections::VecDeque;
 use std::io::{ErrorKind, Read};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::beat::{Beat, BeatFinder, KickFinder};
@@ -19,6 +21,31 @@ const RATE: u32 = 48_000;
 /// What the kick finder, the sound card and the lights add up to, in seconds:
 /// the beat is called this much early so the lights land on it.
 const LAG: f64 = 0.045;
+
+/// The last half minute of the low end, for working out why the beat went
+/// wrong: 2 kHz, which holds the kick and the bass but no words.
+static HEARD: Mutex<VecDeque<i16>> = Mutex::new(VecDeque::new());
+const HEARD_RATE: u32 = 2_000;
+
+/// That half minute as a WAV file.
+pub fn heard() -> Vec<u8> {
+    let samples: Vec<u8> = HEARD.lock().iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut out = Vec::with_capacity(44 + samples.len());
+    out.extend(b"RIFF");
+    out.extend((36 + samples.len() as u32).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes()); // plain samples
+    out.extend(1u16.to_le_bytes()); // mono
+    out.extend(HEARD_RATE.to_le_bytes());
+    out.extend((HEARD_RATE * 2).to_le_bytes());
+    out.extend(2u16.to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend((samples.len() as u32).to_le_bytes());
+    out.extend(samples);
+    out
+}
 
 /// What the input is hearing, for the phones.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -123,9 +150,25 @@ fn hear(app: &App) -> Result<(), String> {
     let mut offset = f64::INFINITY;
     let mut block = [0u8; (RATE / 100) as usize * 4];
     let mut again = 0u32;
+    let (mut low, mut nth) = ([0f32; 3], 0u32);
     while audio.read_exact(&mut block).is_ok() {
         for s in block.as_chunks::<4>().0 {
             let v = |i: usize| i16::from_le_bytes([s[i], s[i + 1]]) as f32 / 32768.0;
+            // Three gentle filters at 200 Hz, then every 24th sample.
+            let mut x = (v(0) + v(2)) / 2.0;
+            for f in &mut low {
+                *f += (x - *f) * 0.026;
+                x = *f;
+            }
+            nth += 1;
+            if nth == RATE / HEARD_RATE {
+                nth = 0;
+                let mut heard = HEARD.lock();
+                if heard.len() >= (HEARD_RATE * 30) as usize {
+                    heard.pop_front();
+                }
+                heard.push_back((x * 32767.0) as i16);
+            }
             if let Some(k) = ear.feed(v(0), v(2)) {
                 kicks = kicks.wrapping_add(1);
                 finder.kick(k);

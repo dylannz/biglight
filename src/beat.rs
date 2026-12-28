@@ -28,6 +28,12 @@ const OCTAVE_PENALTY: f64 = 0.12;
 const BELIEVE: f64 = 0.47;
 /// How much better another tempo must fit to be considered over this one.
 const STICKS: f64 = 0.07;
+/// The last few seconds alone show a change of tempo soonest, before the
+/// kicks from the old one have faded: how many seconds, how much better
+/// another tempo must fit them, and for how long.
+const LATELY: f64 = 4.2;
+const LATELY_BETTER: f64 = 0.12;
+const LATELY_FOR: f64 = 1.5;
 /// With nothing else to go on.
 const USUAL: f64 = 112.0;
 
@@ -193,6 +199,8 @@ pub struct BeatFinder {
     /// A tempo that isn't believed yet, and how long it has looked right, in
     /// seconds. Moments when it doesn't only take some of that away.
     maybe: Option<(f64, f64)>,
+    /// How long the latest kicks have fitted some other tempo better.
+    lost: f64,
 }
 
 /// How well the kicks fit a tempo (0 to 1), and where in its beat they fall.
@@ -258,6 +266,7 @@ impl BeatFinder {
             expect: None,
             beat: None,
             maybe: None,
+            lost: 0.0,
         }
     }
 
@@ -274,6 +283,7 @@ impl BeatFinder {
     pub fn forget(&mut self) {
         self.beat = None;
         self.maybe = None;
+        self.lost = 0.0;
     }
 
     pub fn kick(&mut self, k: Kick) {
@@ -285,12 +295,12 @@ impl BeatFinder {
             return;
         }
 
-        let search = |lo: f64, hi: f64, towards: f64| {
+        let search = |kicks: &VecDeque<Kick>, lo: f64, hi: f64, towards: f64| {
             let steps = ((hi - lo) / 0.2) as usize;
             (0..=steps)
                 .map(|i| {
                     let bpm = lo + i as f64 * 0.2;
-                    let fits = explains(&self.kicks, now, bpm);
+                    let fits = explains(kicks, now, bpm);
                     (
                         bpm,
                         fits,
@@ -300,18 +310,45 @@ impl BeatFinder {
                 .max_by(|a, b| a.2.total_cmp(&b.2))
                 .unwrap()
         };
-        let towards = self
-            .beat
-            .map(|b| b.bpm)
-            .or(self.expect)
-            .unwrap_or(USUAL)
-            .clamp(SLOWEST, FASTEST);
-        let (best, fits, _) = search(SLOWEST, FASTEST, towards);
+        // A new song may well be slower or faster than this one, so lean
+        // halfway back to a usual tempo, or slow ones get read as double.
+        let towards = match self.beat {
+            Some(b) => (b.bpm * USUAL).sqrt(),
+            None => self.expect.unwrap_or(USUAL),
+        }
+        .clamp(SLOWEST, FASTEST);
+
+        if let Some(beat) = self.beat {
+            let lately: VecDeque<Kick> = self
+                .kicks
+                .iter()
+                .copied()
+                .filter(|k| now - k.at < LATELY)
+                .collect();
+            if lately.len() >= 5 && now - lately[0].at > LATELY * 0.7 {
+                let (other, fits, _) = search(&lately, SLOWEST, FASTEST, towards);
+                let (_, same, _) = search(&lately, beat.bpm * 0.97, beat.bpm * 1.03, beat.bpm);
+                if fits > 0.5 && fits > same + LATELY_BETTER {
+                    self.lost += gap;
+                    if self.lost >= LATELY_FOR {
+                        self.kicks = lately;
+                        self.lost = 0.0;
+                        self.maybe = None;
+                        self.place(now, other);
+                        return;
+                    }
+                } else {
+                    self.lost = 0.0;
+                }
+            }
+        }
+        let (best, fits, _) = search(&self.kicks, SLOWEST, FASTEST, towards);
 
         if let Some(beat) = self.beat {
             // Following: the same tempo, a touch faster or slower, unless
             // another has clearly fitted better for a while (a new song).
-            let (near, near_fits, _) = search(beat.bpm * 0.96, beat.bpm * 1.04, beat.bpm);
+            let (near, near_fits, _) =
+                search(&self.kicks, beat.bpm * 0.96, beat.bpm * 1.04, beat.bpm);
             if near_fits > fits - STICKS && near_fits > 0.4 {
                 self.doubt(gap);
                 let bpm = beat.bpm + (near - beat.bpm) * 0.4;
@@ -535,6 +572,110 @@ mod tests {
                 }
             }
             assert!(finder.beat().is_some());
+        }
+    }
+
+    /// Kick times (from 0) for a named kind of music at a tempo.
+    fn tune(kind: usize, bpm: f64, secs: f64) -> Vec<f64> {
+        if kind == 3 {
+            let mut at = 0.0;
+            return DODGING
+                .iter()
+                .cycle()
+                .map(|g| {
+                    at += *g as f64 / 1000.0 * 125.0 / bpm;
+                    at
+                })
+                .take_while(|t| *t < secs)
+                .collect();
+        }
+        let bar: &[f64] = [
+            &[0.0, 1.0, 2.0, 3.0][..],
+            &[0.0, 2.0, 2.5],
+            &[0.0, 0.75, 1.5, 2.0, 3.5],
+        ][kind];
+        pattern(bpm, bar, secs)
+    }
+
+    /// Seconds until the new tempo is taken up for good, and what it ends on.
+    fn takes_up(kind: usize, from: f64, to: f64) -> (Option<f64>, f64) {
+        let mut finder = BeatFinder::new();
+        let start = 30.0;
+        let mut at: Vec<f64> = tune(kind, from, start);
+        at.extend(tune(kind, to, 40.0).iter().map(|t| t + start));
+        let mut since = None;
+        for (i, t) in at.iter().enumerate() {
+            // A few ms of wobble, as heard from real audio.
+            let wobble = ((i * 7919) % 11) as f64 / 1000.0 - 0.005;
+            finder.kick(Kick {
+                at: t + wobble,
+                strength: 1.0,
+            });
+            if *t >= start {
+                let right = finder
+                    .beat()
+                    .is_some_and(|b| (b.bpm / to - 1.0).abs() < 0.012);
+                since = if right {
+                    since.or(Some(t - start))
+                } else {
+                    None
+                };
+            }
+        }
+        (since, finder.beat().map_or(0.0, |b| b.bpm))
+    }
+
+    /// Heard live at 123 bpm, fills, misses and all.
+    const BUSY: [u32; 89] = [
+        259, 237, 408, 327, 235, 875, 487, 465, 227, 264, 269, 229, 256, 224, 360, 620, 495, 189,
+        296, 486, 352, 246, 450, 121, 372, 494, 116, 287, 494, 480, 472, 299, 193, 285, 210, 241,
+        248, 355, 619, 500, 187, 296, 511, 168, 174, 220, 253, 251, 232, 309, 183, 626, 489, 208,
+        273, 201, 276, 361, 245, 264, 223, 372, 444, 164, 381, 494, 557, 125, 259, 370, 237, 258,
+        304, 176, 603, 507, 492, 493, 457, 237, 160, 220, 296, 199, 241, 269, 218, 666, 452,
+    ];
+
+    #[test]
+    fn takes_up_a_new_tempo_within_seconds() {
+        for kind in 0..3 {
+            for (from, to) in [
+                (125.0, 128.0),
+                (125.0, 132.0),
+                (125.0, 140.0),
+                (125.0, 110.0),
+                (125.0, 100.0),
+                (90.0, 125.0),
+                (100.0, 150.0),
+                (140.0, 93.0),
+            ] {
+                let (secs, end) = takes_up(kind, from, to);
+                assert!(
+                    secs.is_some_and(|s| s < 6.0),
+                    "music {kind}, {from} to {to}: {secs:?}, ending on {end}"
+                );
+            }
+        }
+        // A slower song isn't read as twice as fast.
+        for (from, to) in [(125.0, 90.0), (123.0, 82.0)] {
+            assert!(takes_up(0, from, to).0.is_some_and(|s| s < 6.0));
+        }
+    }
+
+    #[test]
+    fn holds_steady_through_fills_and_missed_kicks() {
+        for start in [5, 20, 25] {
+            let mut finder = BeatFinder::new();
+            let mut at = 0.0;
+            for gap in &BUSY[start..] {
+                at += *gap as f64 / 1000.0;
+                finder.kick(Kick { at, strength: 1.0 });
+                if at > 10.0 {
+                    let bpm = finder.beat().map_or(0.0, |b| b.bpm);
+                    assert!(
+                        (bpm - 123.0).abs() < 2.0,
+                        "{bpm} at {at:.1} s, from {start}"
+                    );
+                }
+            }
         }
     }
 }

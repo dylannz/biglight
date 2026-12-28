@@ -119,12 +119,13 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock, mixes: bool)
             palette[lap.floor() as usize % len].scale(smooth(level))
         }
         Effect::Pulse => {
-            let level = 0.12 + 0.88 * (0.5 - 0.5 * (TAU * rounds(4.0)).cos());
+            // Every four beats, brightest right on the first of them.
+            let level = 0.12 + 0.88 * (0.5 + 0.5 * (TAU * rounds(4.0)).cos());
             palette[i % len].scale(level)
         }
         Effect::Sparkle => {
-            // Two twinkles a beat.
-            let twinkles = rounds(3.0) * 6.0;
+            // New twinkles on every beat.
+            let twinkles = rounds(6.0) * 6.0;
             let slot = twinkles.floor() as u32;
             let phase = twinkles.fract();
             if hash(i as u32, slot) < 0.3 {
@@ -135,10 +136,10 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock, mixes: bool)
             }
         }
         Effect::Strobe => {
-            // 1-12 flashes a second. Fast strobe can trigger seizures in
+            // A flash on every beat; with no tempo, 1-12 a second. Fast strobe can trigger seizures in
             // photosensitive people; the app warns when this effect is picked.
             let flashes = match clock.beat {
-                Some(_) => clock.rounds(layer.speed, 0.25, 12.0),
+                Some(_) => clock.rounds(layer.speed, 1.0, 12.0),
                 None => clock.secs * (1.0 + layer.speed.clamp(0.0, 1.0) * 11.0),
             };
             if flashes.fract() < 0.25 {
@@ -1229,7 +1230,22 @@ mod tests {
             ..layer("#ffffff", Area::default())
         };
         let level = |beats| layer_color(&l, 0, 1, clock(beats, 95.0), true).r;
-        assert!(level(0.0) < 0.13 && level(2.0) > 0.99 && level(4.0) < 0.13);
+        assert!(level(0.0) > 0.99 && level(2.0) < 0.13 && level(4.0) > 0.99);
+        // Strobe: one flash a beat, on the beat, however fast the music.
+        let strobe = Layer {
+            effect: Effect::Strobe,
+            ..l.clone()
+        };
+        for bpm in [60.0, 95.0, 123.0, 174.0] {
+            let lit = |beats: f32| layer_color(&strobe, 0, 1, clock(beats, bpm), true).r > 0.5;
+            for beat in 0..8 {
+                assert!(lit(beat as f32 + 0.01), "dark on beat {beat}");
+            }
+            let flashes = (50..850)
+                .filter(|i| lit(*i as f32 / 100.0 + 0.005) && !lit(*i as f32 / 100.0 - 0.005))
+                .count();
+            assert_eq!(flashes, 8, "at {bpm} bpm");
+        }
         let target = Target {
             rect: crate::show::Rect {
                 x0: 0.0,
