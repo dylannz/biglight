@@ -50,3 +50,10 @@ On ace: `systemctl --user status biglight`, logs with `journalctl --user -u bigl
 Ubuntu, `192.168.0.52`, user `dylan`. One-time setup already done: build tools, Node, `dialout` group (for the USB
 interface), lingering (service runs without anyone logged in), unprivileged port 80, avahi for `ace.local`, ufw open
 on 80 and 5353/udp.
+
+## Following the music
+
+The box can keep the lights in time with a kick drum it hears on its audio
+input: press the microphone by the tempo. It listens with `arecord`, so the box
+needs `alsa-utils`, and its user must be in the `audio` group. `BIGLIGHT_MIC`
+picks another ALSA device (the default is `plughw:0,0`).

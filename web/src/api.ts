@@ -307,17 +307,38 @@ export interface LightFrame {
   heads?: { c: string; at: [number, number] | null }[]
 }
 
+/** What the box's audio input is hearing. */
+export interface Ear {
+  on: boolean
+  problem: string | null
+  level: number
+  /** Goes up by one with every kick. */
+  kicks: number
+  bpm: number | null
+  /** Seconds since the last kick. */
+  quiet: number | null
+}
+
+/** For each kind of light: whether it mixes any colour, and which of those asked about it has. */
+export type Colours = Record<string, { mix: boolean; colours: Record<string, 'exact' | 'close' | 'no'> }>
+
 export interface Frame {
   rev: number
   build?: string
   look_id: string | null
   look_name: string
+  /** What's playing, when it was made by hand rather than a saved look. */
+  mix?: Look | null
   master: number
   blackout: boolean
   lights: LightFrame[]
   output: OutputStatus
   groups?: Group[]
   tempo?: number | null
+  /** Keeping time with what the box hears, at this many times its beat. */
+  follow?: boolean
+  times?: number
+  ear?: Ear
   cue?: { list: string; index: number } | null
   flash?: boolean
   solo?: string[]
@@ -410,6 +431,8 @@ export const api = {
   flash: (what: { id?: string; look?: Look } | null) => call<void>('POST', '/api/flash', what ?? {}),
   level: (key: string, value: number) => call<void>('POST', '/api/level', { key, value }),
   tempo: (bpm: number | null) => call<void>('POST', '/api/tempo', { bpm }),
+  follow: (times?: number) => call<void>('POST', '/api/tempo', { follow: true, times }),
+  colours: (hexes: string[]) => call<Colours>('POST', '/api/colours', hexes),
   /** One light mid-show; no id with 'none' lets every light go. */
   lightMode: (id: string | null, mode: 'solo' | 'hold' | 'out' | 'none') =>
     call<void>('POST', '/api/light', { id, mode }),

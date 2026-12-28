@@ -142,7 +142,15 @@ function hsvToHex(h: number, s: number, v: number) {
 }
 
 /** Tap a swatch, or drag on the colour pad for anything in between. */
-export function ColorPicker({ value, onChange }: { value: string; onChange: (hex: string) => void }) {
+export function ColorPicker({
+  value,
+  onChange,
+  swatches = true,
+}: {
+  value: string
+  onChange: (hex: string) => void
+  swatches?: boolean
+}) {
   const pad = useRef<HTMLDivElement>(null)
   const pick = (e: React.PointerEvent) => {
     const r = pad.current!.getBoundingClientRect()
@@ -152,19 +160,21 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (hex
   }
   return (
     <div className="picker">
-      <div className="swatches">
-        {SWATCHES.map(([name, hex]) => (
-          <button
-            key={hex}
-            className={`swatch ${value.toLowerCase() === hex ? 'on' : ''}`}
-            style={{ background: hex }}
-            onClick={() => onChange(hex)}
-            title={name}
-          >
-            <span>{name}</span>
-          </button>
-        ))}
-      </div>
+      {swatches && (
+        <div className="swatches">
+          {SWATCHES.map(([name, hex]) => (
+            <button
+              key={hex}
+              className={`swatch ${value.toLowerCase() === hex ? 'on' : ''}`}
+              style={{ background: hex }}
+              onClick={() => onChange(hex)}
+              title={name}
+            >
+              <span>{name}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div
         ref={pad}
         className="pad"

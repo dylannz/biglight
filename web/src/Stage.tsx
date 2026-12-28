@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { ReactNode, useRef, useState } from 'react'
 import { Fixture, Height, landings, LightFrame, Rect, Room } from './api'
 import { Plan, PointerKind } from './Plan'
 
@@ -61,11 +61,13 @@ interface Props {
   onSpot?: (kind: PointerKind, p: StagePoint) => void
   onLight?: (id: string) => void
   maxHeight?: string
+  /** Drawn over the plan, in metres. */
+  children?: ReactNode
 }
 
 /** The room as a plan, in 3D or from the front, all driven the same way. */
 export function Stage(props: Props) {
-  const { view, room, spot, height = 'people', onPointer, onSpot } = props
+  const { view, room, spot, onPointer } = props
   if (view === '3d') return <View3D {...props} />
   if (view === 'front') return <FrontView {...props} />
   return (
@@ -76,34 +78,11 @@ export function Stage(props: Props) {
       selectedZones={props.selectedZones}
       highlight={props.highlight}
       maxHeight={props.maxHeight}
-      pad={spot ? WALL_REACH : undefined}
       free={spot}
-      onLight={props.onLight}
-      onPointer={(kind, x, y) => {
-        if (spot) onSpot?.(kind, wallPoint(x, y, room, height))
-        else onPointer?.(kind, x, y)
-      }}
+      onPointer={onPointer}
+      quiet
     >
-      {spot && (
-        <g className="walls" pointerEvents="none">
-          <rect
-            x={-WALL_REACH + 0.05}
-            y={-WALL_REACH + 0.05}
-            width={room.width + WALL_REACH * 2 - 0.1}
-            height={room.depth + WALL_REACH * 2 - 0.1}
-            rx={0.15}
-            className="plan-walls"
-          />
-          <text
-            x={room.width / 2}
-            y={-WALL_REACH / 2}
-            fontSize={Math.max(room.width, room.depth) / 30}
-            textAnchor="middle"
-          >
-            back wall ↑
-          </text>
-        </g>
-      )}
+      {props.children}
     </Plan>
   )
 }

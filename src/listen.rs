@@ -1,0 +1,152 @@
+//! Listening to the box's audio input for the beat.
+//!
+//! The audio comes from `arecord`, run as a child: nothing to build against,
+//! and if the sound card goes away it is simply started again. Set
+//! BIGLIGHT_LISTEN to a shell command that writes 48 kHz stereo 16-bit
+//! samples to use something else.
+
+use std::io::{ErrorKind, Read};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::beat::{Beat, BeatFinder, KickFinder};
+use crate::App;
+
+const RATE: u32 = 48_000;
+/// What the kick finder, the sound card and the lights add up to, in seconds:
+/// the beat is called this much early so the lights land on it.
+const LAG: f64 = 0.045;
+
+/// What the input is hearing, for the phones.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Ear {
+    /// Audio is coming in (it may be silent).
+    pub on: bool,
+    /// What's wrong, if it isn't.
+    pub problem: Option<String>,
+    /// How loud the low end is, 0 to 1.
+    pub level: f32,
+    /// Counts up with every kick, so a phone can blink on each.
+    pub kicks: u32,
+    pub bpm: Option<f64>,
+    /// Seconds since the last kick.
+    pub quiet: Option<f64>,
+    /// The beat, in the app's own seconds.
+    #[serde(skip)]
+    pub beat: Option<Beat>,
+}
+
+pub fn run(app: Arc<App>) {
+    let mut told = None;
+    loop {
+        let problem = match hear(&app) {
+            Ok(()) => "The audio input stopped".to_string(),
+            Err(why) => why,
+        };
+        if told.as_ref() != Some(&problem) {
+            tracing::warn!("not listening for the beat: {problem}");
+            told = Some(problem.clone());
+        }
+        app.live.lock().ear = Ear {
+            problem: Some(problem),
+            ..Ear::default()
+        };
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+
+fn hear(app: &App) -> Result<(), String> {
+    let mut command = match std::env::var("BIGLIGHT_LISTEN") {
+        Ok(c) => {
+            let mut sh = Command::new("sh");
+            sh.args(["-c", &c]);
+            sh
+        }
+        Err(_) if !cfg!(target_os = "linux") => {
+            return Err("This computer isn't set up to listen".into())
+        }
+        Err(_) => {
+            let device = std::env::var("BIGLIGHT_MIC").unwrap_or_else(|_| "plughw:0,0".into());
+            // The input is often muted until someone turns it up.
+            let _ = Command::new("amixer")
+                .args(["-q", "-c", "0", "sset", "Capture", "80%", "cap"])
+                .stderr(Stdio::null())
+                .status();
+            let mut c = Command::new("arecord");
+            c.args(["-q", "-D", &device, "-t", "raw", "-f", "S16_LE", "-c", "2"])
+                .args(["-r", &RATE.to_string(), "-F", "10000", "-B", "80000"]);
+            c
+        }
+    };
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| match e.kind() {
+            ErrorKind::NotFound => "The light box still needs its audio tools installed".into(),
+            _ => format!("Couldn't start listening: {e}"),
+        })?;
+    let mut audio = child.stdout.take().unwrap();
+
+    let mut ear = KickFinder::new(RATE);
+    let mut finder = BeatFinder::new();
+    let mut kicks = 0u32;
+    // The app's clock less the audio's: the smallest seen is the truest, as
+    // audio can only turn up late. It creeps so two clocks can drift apart.
+    let mut offset = f64::INFINITY;
+    let mut block = [0u8; (RATE / 100) as usize * 4];
+    let mut again = 0u32;
+    while audio.read_exact(&mut block).is_ok() {
+        for s in block.as_chunks::<4>().0 {
+            let v = |i: usize| i16::from_le_bytes([s[i], s[i + 1]]) as f32 / 32768.0;
+            if let Some(k) = ear.feed(v(0), v(2)) {
+                kicks = kicks.wrapping_add(1);
+                finder.kick(k);
+            }
+        }
+        let now = app.started.elapsed().as_secs_f64();
+        offset = (offset + 0.000_002).min(now - ear.secs());
+        let mut live = app.live.lock();
+        if live.listen_again != again {
+            // Just asked to follow: start from the tempo that was tapped.
+            again = live.listen_again;
+            finder.expect = live.tempo.map(f64::from);
+            finder.forget();
+        }
+        live.ear = Ear {
+            on: true,
+            problem: None,
+            level: ear.level().min(1.0),
+            kicks,
+            bpm: finder.beat().map(|b| b.bpm),
+            quiet: finder.last_kick().map(|k| ear.secs() - k),
+            beat: finder.beat().map(|b| Beat {
+                at: b.at + offset - LAG,
+                ..b
+            }),
+        };
+    }
+    let _ = child.kill();
+    let mut said = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut said);
+    }
+    let _ = child.wait();
+    if kicks == 0 && ear.secs() == 0.0 {
+        let refused = std::fs::File::open("/dev/snd/controlC0")
+            .is_err_and(|e| e.kind() == ErrorKind::PermissionDenied);
+        return Err(if refused {
+            "The light box isn't allowed to use its audio input yet".into()
+        } else {
+            match said.lines().last() {
+                Some(l) => format!("The audio input didn't start: {l}"),
+                None => "The audio input didn't start".into(),
+            }
+        });
+    }
+    Ok(())
+}

@@ -1,0 +1,732 @@
+/* The control screen: everything on one screen, nothing scrolls. The stage
+ * takes whatever height the rows of controls leave. */
+.cs {
+  --gap: 6px;
+  --pad: 8px;
+  --tile: 74px;
+  --swatch: 44px;
+  --fx: 44px;
+  --look: 46px;
+  --bar: 56px;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.cs button {
+  min-width: 0;
+}
+.cs .grow {
+  flex: 1;
+}
+
+/* Header: what's on, the tempo, and everything rarer in one menu. */
+.cs-head {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 var(--pad);
+}
+.cs-head h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cs-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.cs-status.warn {
+  color: var(--warn);
+}
+.cs-status.bad {
+  color: #ff8a8a;
+}
+.cs-status.warn .dot,
+.cs-status.bad .dot {
+  background: currentColor;
+}
+.cs-bare,
+.cs-bpm {
+  flex: none;
+  border: 0;
+  background: transparent;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+.cs-bare {
+  width: 40px;
+  display: grid;
+  place-items: center;
+}
+.cs-letgo {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--warn);
+  white-space: nowrap;
+}
+.cs-tempo {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.cs-bpm {
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #b4b4c4;
+  touch-action: none;
+}
+.cs-bpm.on {
+  color: var(--text);
+}
+.cs-x {
+  width: 28px;
+  font-size: 18px;
+  color: #b4b4c4;
+}
+.cs-mic {
+  color: #b4b4c4;
+  border-radius: 50%;
+}
+.cs-mic.on {
+  color: var(--accent);
+}
+.cs-mic.beat svg {
+  transform: scale(1.3);
+}
+
+/* One column on a phone or an upright tablet. */
+.cs-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: 0 var(--pad) var(--pad);
+}
+.cs-side {
+  display: contents;
+}
+.cs-tiles,
+.cs-colours,
+.cs-fx,
+.cs-looks,
+.cs-bar {
+  flex: none;
+}
+
+.cs-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #08080c;
+}
+.cs-stage > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+.cs-stage .empty {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+}
+.cs-spot {
+  cursor: pointer;
+}
+.cs-spot rect {
+  fill: #2b2b3a;
+  fill-opacity: 0.9;
+}
+.cs-spot text {
+  fill: #f2f2f7;
+  font-weight: 600;
+}
+.cs-pills,
+.cs-views {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  gap: 6px;
+  pointer-events: none;
+}
+.cs-pills {
+  bottom: 8px;
+}
+.cs-views {
+  top: 8px;
+}
+.cs-pills button,
+.cs-views button {
+  pointer-events: auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: #2b2b3af2;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cs-views button.on {
+  background: #f2f2f7;
+  color: #0b0b10;
+}
+.cs-light {
+  position: absolute;
+  inset: auto 8px 8px;
+  background: #262633;
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cs-light > div {
+  display: flex;
+  gap: 6px;
+}
+.cs-light button {
+  flex: 1;
+  border: 0;
+  padding: 0 4px;
+  min-height: 44px;
+  font-size: 13px;
+  background: #3a3a4a;
+}
+.cs-light button.on {
+  background: #f2f2f7;
+  color: #0b0b10;
+}
+
+/* Which lights, and how bright. The one(s) chosen wear an amber ring and a
+ * tick, so it can't be mistaken for the brightness behind the name. */
+.cs-tiles {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--gap);
+  height: var(--tile);
+}
+.cs-tile {
+  position: relative;
+  overflow: hidden;
+  height: 100%;
+  padding: 6px 2px 0;
+  border: 0;
+  border-radius: 8px;
+  background: #14141c;
+  color: #d5d5e0;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+.cs-tile:active {
+  transform: none;
+}
+.cs-tile > * {
+  position: relative;
+}
+.cs-tile b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.cs-tile .pct {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cs-tile .cs-fill,
+.cs-tile .cs-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.cs-tile .cs-fill {
+  bottom: 0;
+  background: #2b2b3a;
+}
+.cs-tile .cs-strip {
+  top: 0;
+  height: 6px;
+}
+.cs-tile .tick {
+  position: absolute;
+  top: 9px;
+  right: 6px;
+  width: 16px;
+  height: 16px;
+  fill: var(--accent);
+}
+.cs-tile .tick path {
+  fill: none;
+  stroke: #0b0b10;
+  stroke-width: 2;
+}
+.cs-tile.on {
+  color: #fff;
+}
+.cs-tile.on .cs-fill {
+  background: #55422a;
+}
+.cs-tile.on::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--accent);
+  border-radius: inherit;
+}
+
+.cs-colours {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-auto-rows: var(--swatch);
+  gap: var(--gap);
+}
+.cs-colours button {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cs-colours button.on {
+  box-shadow:
+    inset 0 0 0 3px #fff,
+    inset 0 0 0 5px #0b0b10;
+}
+.cs-colours .any {
+  background: conic-gradient(#f33, #fd0, #3f6, #3cf, #73f, #f3c, #f33);
+}
+.cs-colours .off {
+  background: #000;
+  box-shadow: inset 0 0 0 1px #3a3a4a;
+}
+.cs-cant {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #0b0b10d9;
+  color: #fff;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.cs-cant svg {
+  display: block;
+}
+.cs-cant span {
+  display: none;
+}
+
+.cs-fx {
+  display: grid;
+  grid-template-columns: repeat(7, auto);
+  gap: 2px;
+}
+.cs-fx button {
+  height: var(--fx);
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #c9c9d6;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cs-fx button.on {
+  background: #f2f2f7;
+  color: #0b0b10;
+}
+
+.cs-looks {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-rows: var(--look);
+  gap: var(--gap);
+}
+.cs-looks > :nth-child(n + 5):not(.all) {
+  display: none;
+}
+.cs-look,
+.cs-looks .all {
+  height: 100%;
+  min-height: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cs-look {
+  color: #fff;
+  text-shadow:
+    0 0 3px #000,
+    0 1px 3px #000;
+  touch-action: manipulation;
+}
+.cs-look span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-look.on {
+  box-shadow: inset 0 0 0 3px #fff;
+}
+.cs-look.held {
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+.cs-looks .all {
+  background: #1a1a24;
+}
+.cs-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-auto-rows: 72px;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cs-bar {
+  display: flex;
+  gap: 8px;
+  height: var(--bar);
+}
+.cs-bar button {
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 10px;
+}
+.cs-bar .point-btn {
+  flex: 1;
+  width: auto;
+  margin: 0;
+  padding: 0 8px;
+  background: var(--accent);
+  color: #0b0b10;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.cs-bar .point-btn.off {
+  background: #1a1a24;
+  color: var(--accent);
+}
+.cs-bar .point-btn.held {
+  background: #ffd08a;
+}
+.cs-go {
+  flex: 0 1 84px;
+  padding: 0 6px;
+  background: #1a1a24;
+  line-height: 1.15;
+}
+.cs-bar:not(:has(.point-btn)) .cs-go {
+  flex: 1;
+}
+.cs-go b {
+  display: block;
+  font-size: 16px;
+}
+.cs-go span {
+  display: block;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-blackout {
+  flex: 0 0 92px;
+  padding: 0 4px;
+  background: #1a1a24;
+  color: #ff8a8a;
+  font-weight: 700;
+}
+.cs-blackout.on {
+  background: #c62828;
+  color: #fff;
+}
+
+.cs-menu-back {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+}
+.cs-menu {
+  position: absolute;
+  right: calc(8px + env(safe-area-inset-right));
+  top: calc(44px + env(safe-area-inset-top));
+  width: 230px;
+  max-height: calc(100dvh - 60px);
+  overflow-y: auto;
+  background: #262633;
+  border-radius: 12px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 8px 30px #000a;
+}
+.cs-menu button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  min-height: 44px;
+}
+
+.cs-areas,
+.cs-listen {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+}
+.cs-seg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #0b0b10;
+}
+.cs-seg button {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+}
+.cs-seg button.on {
+  background: #f2f2f7;
+  color: #0b0b10;
+}
+.cs-heard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+}
+.cs-kick {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #3a3a4a;
+}
+.cs-kick.on {
+  background: var(--accent);
+}
+.cs-meter {
+  height: 8px;
+  border-radius: 4px;
+  background: #0b0b10;
+  overflow: hidden;
+}
+.cs-meter span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+
+/* A small phone, or Safari's bars taking their share. */
+@media (max-height: 620px) and (orientation: portrait) {
+  .cs {
+    --tile: 62px;
+    --swatch: 38px;
+    --fx: 38px;
+    --look: 40px;
+    --bar: 50px;
+  }
+}
+
+/* An upright tablet: the same column, bigger. */
+@media (min-width: 700px) and (min-height: 700px) {
+  .cs {
+    --gap: 10px;
+    --pad: 12px;
+    --tile: 116px;
+    --swatch: 56px;
+    --fx: 48px;
+    --look: 56px;
+    --bar: 64px;
+  }
+  .cs-head {
+    height: 52px;
+  }
+  .cs-head h1 {
+    font-size: 17px;
+  }
+  .cs-bpm {
+    font-size: 16px;
+  }
+  .cs-tile,
+  .cs-look,
+  .cs-looks .all {
+    font-size: 15px;
+  }
+  .cs-fx button {
+    font-size: 14px;
+  }
+  .cs-cant {
+    padding: 2px 7px 2px 3px;
+  }
+  .cs-cant span {
+    display: inline;
+  }
+  .cs-looks {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .cs-looks > :nth-child(n + 5):not(.all) {
+    display: block;
+  }
+  .cs-go,
+  .cs-blackout {
+    flex-basis: 150px;
+  }
+  .cs-bar .point-btn {
+    font-size: 17px;
+  }
+}
+
+/* On its side: the stage and looks, with the controls beside them. */
+@media (orientation: landscape) and (min-width: 600px) {
+  .cs-body {
+    display: grid;
+    grid-template: 'stage side' minmax(0, 1fr) 'looks side' auto 'bar bar' var(--bar) / minmax(0, 1fr) minmax(
+        300px,
+        34%
+      );
+  }
+  .cs-stage {
+    grid-area: stage;
+  }
+  .cs-looks {
+    grid-area: looks;
+  }
+  .cs-bar {
+    grid-area: bar;
+  }
+  .cs-side {
+    grid-area: side;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--gap);
+  }
+  .cs-tiles {
+    flex: 0 1 132px;
+  }
+  .cs-colours {
+    flex: 0 1 auto;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .cs-fx {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* A phone on its side: little height, so the thinnest rows that still fit a thumb. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .cs {
+    --gap: 5px;
+    --swatch: 36px;
+    --fx: 34px;
+    --look: 38px;
+    --bar: 44px;
+  }
+  .cs-head {
+    height: 38px;
+  }
+  .cs-body {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 46%);
+  }
+  .cs-tiles {
+    flex: 1 1 56px;
+  }
+  .cs-colours {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .cs-fx {
+    grid-template-columns: repeat(7, auto);
+  }
+  .cs-fx button {
+    font-size: 11px;
+  }
+}
+
+/* The plan during the show: thin lines whatever the room's size. */
+.plan.quiet .plan-zone,
+.plan.quiet .plan-room,
+.plan.quiet .plan-mover,
+.plan.quiet .plan-highlight {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.5px;
+}
+.plan.quiet .plan-zone.on {
+  stroke-width: 3px;
+}
+.plan.quiet .plan-room {
+  stroke: none;
+}
+.plan.quiet .plan-grid,
+.plan.quiet .plan-throw {
+  display: none;
+}
+/* Fixed lights' glows are big: thin them so the movers' beams show through. */
+.plan.quiet circle[mask] {
+  opacity: 0.6;
+}
+
+/* Messages go over the stage, not the tempo and menu. */
+.cs ~ .toast {
+  top: calc(54px + env(safe-area-inset-top));
+}

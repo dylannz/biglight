@@ -413,7 +413,7 @@ pub struct Group {
 }
 
 /// Groups a light belongs to by kind: "kind:Movers", "kind:SlimPAR".
-fn kind_key(d: &dyn Driver) -> (String, String) {
+pub fn kind_key(d: &dyn Driver) -> (String, String) {
     let name = if d.caps().moves {
         "Movers".to_string()
     } else {
@@ -453,7 +453,14 @@ pub struct Live {
     /// Tapped tempo, beats per minute: sets every effect's speed.
     pub tempo: Option<f32>,
     /// Beats counted since it started, at whatever tempo it was then.
-    beats: f32,
+    beats: f64,
+    /// What the audio input hears, and whether the lights keep time with it.
+    pub ear: crate::listen::Ear,
+    pub follow: bool,
+    /// Lights go at this many times the beat that's heard: a half, 1 or 2.
+    pub times: f32,
+    /// Bumped to have the listener work the tempo out afresh.
+    pub listen_again: u32,
     /// Only these lights (when any), these left dark, these kept one colour.
     pub solo: BTreeSet<String>,
     pub out: BTreeSet<String>,
@@ -487,6 +494,10 @@ impl Default for Live {
             groups: vec![],
             tempo: None,
             beats: 0.0,
+            ear: Default::default(),
+            follow: false,
+            times: 1.0,
+            listen_again: 0,
             solo: BTreeSet::new(),
             out: BTreeSet::new(),
             hold: HashMap::new(),
@@ -544,11 +555,22 @@ impl Live {
         self.dark += (target_dark - self.dark).clamp(-step, step);
         let master = self.master.clamp(0.0, 1.0) * self.dark;
 
+        let heard = self.ear.beat.filter(|_| self.follow);
+        if let Some(b) = heard {
+            self.tempo = Some(b.bpm as f32 * self.times);
+        }
         let per_sec = self.tempo.filter(|b| *b > 0.0).map(|b| b / 60.0);
-        self.beats += per_sec.unwrap_or(0.0) * dt;
+        let on = (per_sec.unwrap_or(0.0) * dt) as f64;
+        self.beats += on;
+        if let Some(b) = heard {
+            // Ease onto the beat that's heard, a little fast or slow, so
+            // nothing on stage ever jumps.
+            let off = b.beats_at(t as f64) * self.times as f64 - self.beats;
+            self.beats += (off - off.round()).clamp(-0.15 * on, 0.15 * on);
+        }
         let clock = Clock {
             secs: t,
-            beat: per_sec.map(|p| (self.beats, p)),
+            beat: per_sec.map(|p| (self.beats as f32, p)),
         };
 
         let look = self.look.clone();
@@ -1024,6 +1046,30 @@ mod tests {
             beat: Some((1.0, 3.0)),
         };
         assert!(fast.rounds(1.0, 8.0, FASTEST_SWEEP) * 3.0 <= FASTEST_SWEEP);
+    }
+
+    #[test]
+    fn following_the_input_eases_onto_its_beat() {
+        let mut live = Live {
+            follow: true,
+            ..Live::default()
+        };
+        // Heard: 120 a minute, a beat falling on every half second and a bit.
+        live.ear.beat = Some(crate::beat::Beat {
+            at: 0.2,
+            beats: 7.0,
+            bpm: 120.0,
+        });
+        let mut before = 0.0;
+        for i in 1..=200 {
+            frame(&mut live, &[], i as f32 * 0.025);
+            let step = live.beats - before;
+            assert!((0.04..0.06).contains(&step), "never jumps: {step}");
+            before = live.beats;
+        }
+        assert_eq!(live.tempo, Some(120.0));
+        // t = 5.0 s is 0.6 of a beat past one.
+        assert!((live.beats.fract() - 0.6).abs() < 0.02, "{}", live.beats);
     }
 
     #[test]

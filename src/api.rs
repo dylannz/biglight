@@ -18,7 +18,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::aim::{self, Sample};
 use crate::color::Rgb;
-use crate::driver::{LightState, Registry};
+use crate::driver::{LightState, Match, Registry};
 use crate::engine::{self, RawBlock};
 use crate::show::{same_venue, AimCalibration, Calibration, Look, Show};
 use crate::App;
@@ -84,6 +84,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/flash", post(flash))
         .route("/api/level", post(level))
         .route("/api/tempo", post(tempo))
+        .route("/api/colours", post(colours))
         .route("/api/light", post(light_mode))
         .route("/api/cue", post(cue))
         .fallback_service(ServeDir::new(web_dir).fallback(ServeFile::new(index)))
@@ -268,14 +269,73 @@ async fn level(State(app): State<AppState>, Json(body): Json<LevelBody>) -> Stat
     StatusCode::NO_CONTENT
 }
 
+/// Which of these colours each kind of light has: "exact", "close" (the
+/// nearest on its wheel) or "no"; and whether it can mix any colour at all.
+async fn colours(State(app): State<AppState>, Json(hexes): Json<Vec<String>>) -> Json<Value> {
+    let show = app.show.lock().clone();
+    let registry = app.registry.lock().clone();
+    let mut kinds: std::collections::BTreeMap<String, (bool, Vec<u8>)> = Default::default();
+    for f in &show.fixtures {
+        let Some(d) = registry.get(&f.driver) else {
+            continue;
+        };
+        let (mix, best) = kinds
+            .entry(crate::engine::kind_key(d.as_ref()).1)
+            .or_insert_with(|| (false, vec![0; hexes.len()]));
+        *mix |= d.caps().color == crate::driver::ColorKind::Mix;
+        for (b, hex) in best.iter_mut().zip(&hexes) {
+            *b = (*b).max(match d.color_match(Rgb::parse(hex)) {
+                Match::Exact => 2,
+                Match::Close { .. } => 1,
+                Match::No => 0,
+            });
+        }
+    }
+    let of = |best: &[u8]| -> Value {
+        hexes
+            .iter()
+            .zip(best)
+            .map(|(h, b)| (h.clone(), json!(["no", "close", "exact"][*b as usize])))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    Json(
+        kinds
+            .iter()
+            .map(|(k, (mix, best))| (k.clone(), json!({ "mix": mix, "colours": of(best) })))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+    )
+}
+
 #[derive(Deserialize)]
 struct TempoBody {
     bpm: Option<f32>,
+    /// Keep time with the audio input instead.
+    #[serde(default)]
+    follow: bool,
+    /// Go at this many times the beat it hears.
+    times: Option<f32>,
 }
 
-/// The tapped tempo; none puts effects back on their own speeds.
+/// The tapped tempo, or following the input; neither puts effects back on
+/// their own speeds.
 async fn tempo(State(app): State<AppState>, Json(body): Json<TempoBody>) -> StatusCode {
-    app.live.lock().tempo = body.bpm.filter(|b| (20.0..=300.0).contains(b));
+    let mut live = app.live.lock();
+    if body.follow {
+        if !live.follow {
+            live.listen_again = live.listen_again.wrapping_add(1);
+            live.times = 1.0;
+        }
+        if let Some(times) = body.times {
+            live.times = times.clamp(0.25, 4.0);
+        }
+    } else {
+        live.tempo = body.bpm.filter(|b| (20.0..=300.0).contains(b));
+    }
+    live.follow = body.follow;
+    drop(live);
+    app.remember_live();
     StatusCode::NO_CONTENT
 }
 

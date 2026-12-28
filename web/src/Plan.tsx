@@ -22,6 +22,7 @@ export function Plan({
   pad = 0.4,
   free = false,
   onLight,
+  quiet = false,
 }: {
   room: Room
   fixtures?: Fixture[]
@@ -41,10 +42,12 @@ export function Plan({
   free?: boolean
   /** A light was tapped. */
   onLight?: (id: string) => void
+  /** For during the show: bigger names, and nothing drawn for lights that are off. */
+  quiet?: boolean
 }) {
   const ref = useRef<SVGSVGElement>(null)
-  const fs = Math.max(room.width, room.depth) / 32
-  const ms = Math.min(0.36, fs * 2.6)
+  const fs = Math.max(room.width, room.depth) / (quiet ? 22 : 32)
+  const ms = quiet ? fs * 1.1 : Math.min(0.36, fs * 2.6)
 
   const toRoom = (e: React.MouseEvent) => {
     const svg = ref.current!
@@ -72,7 +75,7 @@ export function Plan({
   return (
     <svg
       ref={ref}
-      className="plan"
+      className={`plan ${quiet ? 'quiet' : ''}`}
       viewBox={`${-pad} ${-pad} ${room.width + pad * 2} ${room.depth + pad * 2}`}
       style={{ maxHeight, touchAction: onPointer ? 'none' : undefined }}
       onPointerDown={
@@ -121,6 +124,7 @@ export function Plan({
               width={Math.abs(z.rect.x1 - z.rect.x0)}
               height={Math.abs(z.rect.y1 - z.rect.y0)}
               rx={0.15}
+              className={`plan-zone ${on ? 'on' : ''}`}
               fill={color}
               fillOpacity={on ? 0.22 : 0.08}
               stroke={color}
@@ -200,9 +204,11 @@ export function Plan({
                 rx={ms / 6}
                 className={pose ? 'plan-mover' : 'plan-mover unaimed'}
               />
-              <text x={hx + 0.3} y={hy + fs * 0.35} fontSize={fs * 0.75} className="plan-label">
-                {f.name}
-              </text>
+              {!quiet && (
+                <text x={hx + 0.3} y={hy + fs * 0.35} fontSize={fs * 0.75} className="plan-label">
+                  {f.name}
+                </text>
+              )}
             </g>
           )
         }
@@ -236,11 +242,13 @@ export function Plan({
                 return (
                   <g key={h}>
                     {!off && <circle cx={p.x} cy={p.y} r={p.r * 1.3} fill={c} mask="url(#glowmask)" />}
-                    <circle cx={p.x} cy={p.y} r={p.r} className="plan-spot" />
-                    <circle cx={p.x} cy={p.y} r={0.12} fill={off ? '#444' : c} />
-                    <text x={p.x + 0.18} y={p.y - 0.15} fontSize={fs * 0.6} className="plan-label">
-                      {h + 1}
-                    </text>
+                    {!quiet && <circle cx={p.x} cy={p.y} r={p.r} className="plan-spot" />}
+                    {!(quiet && off) && <circle cx={p.x} cy={p.y} r={quiet ? ms / 4 : 0.12} fill={off ? '#444' : c} />}
+                    {!quiet && (
+                      <text x={p.x + 0.18} y={p.y - 0.15} fontSize={fs * 0.6} className="plan-label">
+                        {h + 1}
+                      </text>
+                    )}
                   </g>
                 )
               })}
@@ -258,8 +266,10 @@ export function Plan({
           <g key={f.id} {...tap(f.id)}>
             {body}
             {!dark && <circle cx={x} cy={y} r={r * 1.3} fill={color} mask="url(#glowmask)" />}
-            <circle cx={x} cy={y} r={r} className="plan-spot" />
-            <circle cx={x} cy={y} r={0.12} fill={dark ? '#444' : color} />
+            {!quiet && <circle cx={x} cy={y} r={r} className="plan-spot" />}
+            {!(quiet && dark && f.mount) && (
+              <circle cx={x} cy={y} r={quiet ? ms / 4 : 0.12} fill={dark ? '#444' : color} />
+            )}
           </g>
         )
       })}

@@ -91,6 +91,11 @@ function castFrom(me: { x: number; y: number }, yaw0: number, s: Surface) {
  */
 let fixed: { yaw0: number; me: { x: number; y: number } } | null = null
 
+/** Learn the room again: whoever holds the phone has moved. */
+export const forgetRoom = () => {
+  fixed = null
+}
+
 /** Fix the room from pointing at `centre` with the phone at (yaw, pitch), standing straight back from it. */
 export function fixRoom(centre: { x: number; y: number }, yaw: number, pitch: number, s: Surface) {
   fixed = { yaw0: yaw, me: { x: centre.x, y: centre.y + reach(pitch, s) } }
@@ -149,6 +154,7 @@ export function PointButton({
   label = 'Hold and point the phone',
   onStart,
   onEnd,
+  recentre = true,
 }: {
   /** Small turns, in degrees (right, up): for steering a head directly. */
   onMove?: (right: number, up: number) => void
@@ -165,6 +171,8 @@ export function PointButton({
   label?: string
   onStart?: () => void
   onEnd?: () => void
+  /** Offer to learn the room again under the button (else see forgetRoom). */
+  recentre?: boolean
 }) {
   const [ok, setOk] = useState(allowed)
   const [held, setHeld] = useState(false)
@@ -339,7 +347,7 @@ export function PointButton({
             ? 'Pointing… let go to stop'
             : `📱 ${label}`}
       </button>
-      {marks && isFixed && !held && (
+      {recentre && marks && isFixed && !held && (
         <button
           className="ghost point-recentre"
           onClick={() => {

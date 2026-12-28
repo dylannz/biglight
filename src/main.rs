@@ -6,10 +6,12 @@
 
 mod aim;
 mod api;
+mod beat;
 mod color;
 mod dmx;
 mod driver;
 mod engine;
+mod listen;
 mod show;
 mod tls;
 mod trace;
@@ -49,6 +51,9 @@ static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 struct Resume {
     look_id: Option<String>,
     master: Option<f32>,
+    /// Keeping time with the audio input.
+    #[serde(default)]
+    follow: bool,
 }
 
 impl App {
@@ -73,6 +78,7 @@ impl App {
         let resume = Resume {
             look_id: live.look_id.clone(),
             master: Some(live.master),
+            follow: live.follow,
         };
         drop(live);
         if let Ok(text) = serde_json::to_string(&resume) {
@@ -135,6 +141,10 @@ async fn main() -> anyhow::Result<()> {
     std::thread::Builder::new()
         .name("dmx".into())
         .spawn(move || render_loop(render_app))?;
+    let ear_app = app.clone();
+    std::thread::Builder::new()
+        .name("listen".into())
+        .spawn(move || listen::run(ear_app))?;
 
     let router = api::router(app.clone(), &web_dir);
     let https_port: u16 = std::env::var("BIGLIGHT_HTTPS_PORT")
@@ -225,6 +235,7 @@ fn resume(app: &App) {
     if let Some(master) = resume.master {
         live.master = master;
     }
+    live.follow = resume.follow;
     if let Some(look) = resume
         .look_id
         .and_then(|id| show.looks.iter().find(|l| l.id == id).cloned())
@@ -305,11 +316,16 @@ fn render_loop(app: Arc<App>) {
                     "build": BUILD.get().map(String::as_str).unwrap_or(""),
                     "look_id": live.look_id,
                     "look_name": live.look.name,
+                    // A mix made by hand, so any phone can carry on with it.
+                    "mix": live.look_id.is_none().then_some(&live.look),
                     "master": live.master,
                     "blackout": live.blackout,
                     "lights": engine::frame_lights(&fixtures, &units, &live.shown),
                     "groups": live.groups,
                     "tempo": live.tempo,
+                    "follow": live.follow,
+                    "times": live.times,
+                    "ear": live.ear,
                     "cue": live.cue.as_ref().map(|(list, i)| serde_json::json!({ "list": list, "index": i })),
                     "flash": live.flash.is_some(),
                     "solo": live.solo,
