@@ -16,6 +16,8 @@ mod form;
 mod listen;
 mod parts;
 mod pitch;
+#[cfg(test)]
+mod score;
 mod show;
 mod tls;
 mod trace;
