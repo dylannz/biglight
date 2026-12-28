@@ -23,6 +23,7 @@ import {
   throttle,
 } from './api'
 import { ALL_AT_ONCE, Motion, MOTIONS } from './api'
+import { Mind, MindStrip, MOODS } from './Mind'
 import { PointerKind } from './Plan'
 import { Stage, StagePoint, View, VIEWS, WALL_REACH, wallPoint } from './Stage'
 import { useLights } from './store'
@@ -41,7 +42,7 @@ const ONE: Effect[] = ['solid', 'strobe']
 const PAINTS = [...SWATCHES, ['All four colours', ALL_AT_ONCE]] as const
 const isSwatch = (hex: string) => PAINTS.some(([, h]) => h === hex)
 
-type Panel = 'looks' | 'spots' | 'colour' | 'setlist' | 'areas' | 'spread'
+type Panel = 'looks' | 'spots' | 'mind' | 'colour' | 'setlist' | 'areas' | 'spread'
 /** What people call them, where the drivers' own names are fussier. */
 const CALLED: Record<string, string> = { SlimPAR: 'Pars', Par: 'Pars', '4-bar': '4-bars' }
 const called = (kind: string) => CALLED[kind] ?? kind
@@ -918,14 +919,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             />
           )}
           <div className="cs-pills">
-            {pointing && canSteer && (
+            {autoOn && <MindStrip frame={frame!} onOpen={() => setPanel('mind')} />}
+            {!autoOn && pointing && canSteer && (
               <>
                 <button onClick={stopPointing}>Reset</button>
                 {!locked && !positions.length && <button onClick={savePosition}>Save spot</button>}
               </>
             )}
-            <span className="grow" />
-            {canSteer && !room.upside_down && (
+            {!autoOn && <span className="grow" />}
+            {!autoOn && canSteer && !room.upside_down && (
               <button
                 aria-label={`The movers aim at: ${HEIGHTS.find((h) => h.id === height)?.name}. Tap to change`}
                 onClick={() => {
@@ -941,7 +943,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                 {height === 'floor' ? 'At floor' : height === 'people' ? 'At people' : 'Up'}
               </button>
             )}
-            {canSteer && (
+            {!autoOn && canSteer && (
               <button
                 aria-label={`How the movers point: ${SPREADS.find((x) => x.id === spreadNow)?.name}. Tap to change`}
                 onClick={() => setPanel('spread')}
@@ -1205,6 +1207,11 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           </p>
         </Sheet>
       )}
+      {panel === 'mind' && frame && (
+        <Sheet title="What Auto is thinking" onClose={() => setPanel(null)}>
+          <Mind frame={frame} />
+        </Sheet>
+      )}
       {panel === 'spots' && (
         <Sheet title="Saved spots" onClose={() => setPanel(null)}>
           <div className="cs-all">
@@ -1386,7 +1393,7 @@ function Presets({
 /** What Auto makes of the music, in a few words. */
 function thinking({ auto, ear }: Frame) {
   if (!ear?.on) return 'No input'
-  return { silent: 'Waiting', breakdown: 'Breakdown', groove: 'Groove', big: 'Going big' }[auto?.mood ?? 'silent']
+  return MOODS[auto?.mood ?? 'silent']
 }
 
 /** A saved spot: tap to point the movers there, hold to forget it. */

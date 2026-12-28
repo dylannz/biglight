@@ -1992,3 +1992,122 @@ a.button.primary {
 .pf-shapes button:disabled {
   opacity: 0.4;
 }
+
+/* What Auto is thinking: on the status display, and in a sheet on a phone. */
+.mind {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7em 1.6em;
+  font-variant-numeric: tabular-nums;
+}
+.mind-dim {
+  color: var(--dim);
+}
+.mind-now b {
+  display: block;
+  font-size: 1.7em;
+  line-height: 1.15;
+}
+.mind-now span,
+.mind-where > span:last-child {
+  color: var(--dim);
+}
+.mind-where {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.4em;
+}
+.mind-beats {
+  display: flex;
+  gap: 0.35em;
+}
+.mind-beats i {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: #3a3a4a;
+}
+.mind-beats .on {
+  background: #f2f2f7;
+}
+.mind-beats .one {
+  background: var(--accent);
+}
+.mind-bars {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6em;
+}
+.mind-bars span {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+}
+.mind-bars i {
+  height: 0.8em;
+  border-radius: 2px;
+  background: #2b2b3a;
+}
+.mind-bars .done {
+  background: #5c5c70;
+}
+.mind-bars .on {
+  background: var(--accent);
+}
+.mind-readings {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 0.35em;
+}
+.mind-reading {
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr) 6.4em;
+  align-items: center;
+  gap: 0.6em;
+}
+.mind-reading i {
+  position: relative;
+  height: 0.6em;
+  border-radius: 0.3em;
+  background: linear-gradient(90deg, #2b2b3a calc(50% - 1px), #77778a 0 calc(50% + 1px), #2b2b3a 0);
+  overflow: hidden;
+}
+.mind-reading b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+}
+.mind-sure {
+  grid-column: 1 / -1;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6em;
+}
+.mind-sure div {
+  color: var(--dim);
+}
+.mind-sure .yes {
+  color: var(--text);
+}
+.mind-sure dd {
+  margin: 0;
+}
+.mind-why {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mind-why li {
+  display: flex;
+  gap: 0.8em;
+}
+.mind-why span:first-child {
+  flex: none;
+  min-width: 2.8em;
+  color: var(--dim);
+}

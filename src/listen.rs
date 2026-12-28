@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::beat::{Beat, BeatFinder, KickFinder};
+use crate::form::Form;
 use crate::App;
 
 const RATE: u32 = 48_000;
@@ -25,7 +26,7 @@ const LAG: f64 = 0.045;
 /// The last half minute of the low end, for working out why the beat went
 /// wrong: 2 kHz, which holds the kick and the bass but no words.
 static HEARD: Mutex<VecDeque<i16>> = Mutex::new(VecDeque::new());
-const HEARD_RATE: u32 = 8000;
+const HEARD_RATE: u32 = crate::form::RATE;
 
 /// That half minute as a WAV file.
 pub fn heard() -> Vec<u8> {
@@ -63,6 +64,11 @@ pub struct Ear {
     pub bpm: Option<f64>,
     /// Seconds since the last kick.
     pub quiet: Option<f64>,
+    /// How the music feels, against how it usually does.
+    pub feel: crate::form::Feel,
+    /// Which beat is the 1, and where the sections start.
+    #[serde(skip)]
+    pub place: Option<crate::form::Place>,
     /// The beat, in the app's own seconds.
     #[serde(skip)]
     pub beat: Option<Beat>,
@@ -152,6 +158,8 @@ fn hear(app: &App) -> Result<(), String> {
     let mut offset = f64::INFINITY;
     let mut block = [0u8; (RATE / 100) as usize * 4];
     let mut again = 0u32;
+    let mut form = Form::new();
+    let mut hush = 0f32;
     let mut sound = 0f32;
     let (mut low, mut nth) = ([0f32; 3], 0u32);
     while audio.read_exact(&mut block).is_ok() {
@@ -173,6 +181,8 @@ fn hear(app: &App) -> Result<(), String> {
                     heard.pop_front();
                 }
                 heard.push_back((x * 32767.0) as i16);
+                drop(heard);
+                form.feed(x, ear.secs(), finder.beat());
             }
             let kick = ear.feed(v(0), v(2));
             if let Some(o) = ear.onset() {
@@ -184,6 +194,12 @@ fn hear(app: &App) -> Result<(), String> {
             }
         }
         sound += ((power / (block.len() / 2) as f32).sqrt() - sound) * 0.2;
+        // The next song may be nothing like it.
+        hush = if sound < 0.002 { hush + 0.01 } else { 0.0 };
+        if hush > 3.0 {
+            form.forget();
+            hush = 0.0;
+        }
         let now = app.started.elapsed().as_secs_f64();
         offset = (offset + 0.000_002).min(now - ear.secs());
         let mut live = app.live.lock();
@@ -207,6 +223,8 @@ fn hear(app: &App) -> Result<(), String> {
             sound,
             kicks,
             bpm: finder.beat().map(|b| b.bpm),
+            feel: form.feel(),
+            place: form.place(),
             quiet: finder.last_kick().map(|k| ear.secs() - k),
             beat: finder.beat().map(|b| Beat {
                 at: b.at + offset - LAG,

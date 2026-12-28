@@ -1,11 +1,14 @@
 //! Auto: runs the lights by itself, from what the music is doing.
 //!
 //! It keeps track of where the song is (silence, a breakdown with no kick, a
-//! groove, or going hard) and counts bars, so changes land where a person
-//! would put them: something small every 8 bars, more at 16, a whole new
-//! scene at 32. A kick coming back after a breakdown is a drop: that starts
-//! the count again. No strobe: that stays a person's choice.
+//! quiet part, a groove, or going hard) and which bar of the section it's on,
+//! so changes land where a person would put them: something small every 8
+//! bars, more at 16, a whole new scene at 32. Unsure where the long sections
+//! start, it sticks to small ones. A kick coming back after a breakdown is a
+//! drop. Major keys get the warm colours, minor the cool ones. No strobe:
+//! that stays a person's choice.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -22,7 +25,20 @@ const SILENT: f32 = 0.002;
 const SILENT_PART: f32 = 0.05;
 /// How long before it counts: longer than the gap between two staccato beats.
 const SILENT_FOR: f32 = 0.4;
+/// Longer when it has only just started: intros have gaps in them.
+const STARTING: f32 = 10.0;
+const SILENT_STARTING: f32 = 1.5;
 
+/// This much quieter than the song usually is (dB) is a quiet part, until
+/// it's this near again.
+const LULL: f32 = -4.0;
+const LULL_OVER: f32 = -2.0;
+/// How clear a section start must be to go by.
+const SURE: f32 = 0.15;
+
+/// Which palettes suit a major key, and a minor one.
+const WARM: [usize; 5] = [1, 3, 4, 6, 7];
+const COOL: [usize; 5] = [0, 2, 4, 5, 7];
 const PALETTES: [&[&str]; 8] = [
     &["#1b3dff", "#8a2cff", "#ff00ff"],
     &["#ff1a1a", "#ff5a14", "#ffd000"],
@@ -64,6 +80,8 @@ pub enum Mood {
     Silent,
     /// Music, but no kick.
     Breakdown,
+    /// A kick, but quieter than the song has been.
+    Lull,
     Groove,
     Big,
 }
@@ -75,6 +93,21 @@ pub struct Thinking {
     pub mood: Mood,
     /// Bars until something changes.
     pub next: u32,
+    /// What it means to do then.
+    pub plan: Option<String>,
+    /// Which beat of the bar (1 to 4) and bar of the section (1 to 32).
+    pub beat: Option<u32>,
+    pub bar: Option<u32>,
+    /// How sure it is of the 1, and of where 8, 16 and 32 bars start.
+    pub sure: Option<[f32; 4]>,
+    /// The last few things it did: how many seconds ago, and why.
+    pub why: Vec<(f32, String)>,
+}
+
+enum Size {
+    Small,
+    Colours,
+    Scene,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -96,11 +129,20 @@ pub struct Auto {
     /// The beat this phrase began on.
     start: f64,
     bar: i64,
+    /// Which bar of 32 it is, going by where the sections start.
+    in_form: Option<i64>,
+    /// Bars since something changed, and since everything did.
+    held: i64,
+    scene_for: i64,
+    major: f32,
     had_tempo: bool,
     palette: usize,
     moves: usize,
     effect: usize,
     shape: usize,
+    /// Which small change it made last.
+    small: usize,
+    why: VecDeque<(f32, String)>,
     seed: u32,
 }
 
@@ -114,12 +156,56 @@ impl Auto {
         }
     }
 
-    pub fn thinking(&self) -> Thinking {
+    /// Works with Auto off too: the ear never stops.
+    pub fn thinking(&self, ear: &Ear, t: f32) -> Thinking {
+        let playing = ear.sound > SILENT;
+        let place = ear.beat.zip(ear.place).filter(|_| playing);
+        let into = place.map(|(b, p)| {
+            (b.beats_at(t as f64) - p.top as f64 + 0.02)
+                .floor()
+                .rem_euclid(128.0) as u32
+        });
+        let sure = place.map(|(_, p)| [p.bar_sure, p.sure[0], p.sure[1], p.sure[2]]);
+        let bar = self.in_form.unwrap_or(self.bar);
+        let next = 8 - bar.rem_euclid(8);
+        let plan = (self.on && self.mood != Mood::Silent).then(|| {
+            let sure = place.map_or([1.0; 3], |(_, p)| p.sure);
+            let what = match self.size(bar + next, next, sure) {
+                Size::Scene => "Whole new scene",
+                Size::Colours => "New colours and movement",
+                Size::Small => "Small change",
+            };
+            format!(
+                "{what} in {next} {}",
+                if next == 1 { "bar" } else { "bars" }
+            )
+        });
         Thinking {
             on: self.on,
             mood: self.mood,
-            next: 8 - self.bar.rem_euclid(8) as u32,
+            next: next as u32,
+            plan,
+            beat: into.map(|b| b % 4 + 1),
+            bar: into.map(|b| b / 4 + 1),
+            sure,
+            why: self.why.iter().map(|(at, w)| (t - at, w.clone())).collect(),
         }
+    }
+
+    /// How much to change on this bar, `later` bars from now.
+    fn size(&self, bar: i64, later: i64, sure: [f32; 3]) -> Size {
+        if bar % 32 == 0 && sure[2] > SURE {
+            Size::Scene
+        } else if bar % 16 == 0 && sure[1] > SURE || self.scene_for + later >= 40 {
+            Size::Colours
+        } else {
+            Size::Small
+        }
+    }
+
+    fn note(&mut self, t: f32, why: &str) {
+        self.why.push_front((t, why.into()));
+        self.why.truncate(4);
     }
 
     /// Another of `n`, never the same again.
@@ -130,8 +216,19 @@ impl Auto {
         (was % n + 1 + self.seed as usize % (n - 1)) % n
     }
 
+    fn new_palette(&mut self) {
+        let suits: &[usize] = match self.major {
+            m if m > 0.2 => &WARM,
+            m if m < -0.2 => &COOL,
+            _ => &[0, 1, 2, 3, 4, 5, 6, 7],
+        };
+        let was = suits.iter().position(|p| *p == self.palette).unwrap_or(0);
+        self.palette = suits[self.other(was, suits.len())];
+    }
+
     fn new_scene(&mut self) {
-        self.palette = self.other(self.palette, PALETTES.len());
+        self.scene_for = 0;
+        self.new_palette();
         self.moves = self.other(self.moves, MOVES.len());
         self.effect = self.other(self.effect, HARD.len());
         self.shape = self.other(self.shape, SHAPES.len());
@@ -150,7 +247,7 @@ impl Auto {
             self.quiet_for = 0.0;
             self.sound_for += dt;
             self.now += (sound - self.now) * near(3.0);
-            self.usual += (sound - self.usual) * near(if self.usual == 0.0 { 1.0 } else { 25.0 });
+            self.usual += (sound - self.usual) * near(self.awake.clamp(0.5, 25.0));
         }
         // No tempo yet: count as if at 120.
         let had = beats.is_some();
@@ -160,6 +257,7 @@ impl Auto {
             self.start = beats.round() - (self.bar.max(0) * 4) as f64;
         }
         self.awake += dt;
+        self.major = ear.feel.major;
         let beat = ear.bpm.map_or(0.5, |b| 60.0 / b);
         let since_kick = ear.quiet.unwrap_or(f64::INFINITY);
         if ear.kicks != self.kicks {
@@ -169,13 +267,19 @@ impl Auto {
             self.run = 0;
         }
 
-        if self.quiet_for > SILENT_FOR {
+        let gap = if self.awake < STARTING && self.mood != Mood::Silent {
+            SILENT_STARTING
+        } else {
+            SILENT_FOR
+        };
+        if self.quiet_for > gap {
             // So a quieter song next isn't taken for silence too.
             self.usual *= 1.0 - near(3.0);
             if self.mood != Mood::Silent || self.fresh {
                 self.fresh = false;
                 self.mood = Mood::Silent;
                 self.bar = 0;
+                self.note(t, "The music stopped: calm blue");
                 return fade(500);
             }
             return None;
@@ -189,7 +293,9 @@ impl Auto {
             self.awake = 0.0;
             self.start = beats.round();
             self.bar = 0;
+            self.held = 0;
             self.new_scene();
+            self.note(t, "Music started: new scene");
             return fade(300);
         }
         if self.mood == Mood::Breakdown {
@@ -198,49 +304,98 @@ impl Auto {
                 self.mood = Mood::Big;
                 self.start = beats.round() - 1.0;
                 self.bar = 0;
+                self.held = 0;
                 self.new_scene();
+                self.note(t, "The kick is back: going big");
                 return fade(80);
             }
         } else if since_kick.min(self.awake as f64) > (beat * 6.0).max(2.5) {
             self.mood = Mood::Breakdown;
-            self.palette = self.other(self.palette, PALETTES.len());
+            self.new_palette();
+            self.note(t, "The kick dropped out: breakdown");
             return fade(2000);
         }
 
-        let bar = ((beats - self.start + 0.02) / 4.0).floor() as i64;
-        if bar <= self.bar {
+        // A quiet part, or the end of one: that's worth following at once.
+        let settled = self.awake > 8.0 && self.mood != Mood::Breakdown;
+        if settled && self.mood != Mood::Lull && ear.feel.loud < LULL {
+            self.mood = Mood::Lull;
+            self.held = 0;
+            self.note(t, "Gone quiet: calming down");
+            return fade(1500);
+        }
+        if self.mood == Mood::Lull && ear.feel.loud > LULL_OVER {
+            self.mood = Mood::Groove;
+            self.held = 0;
+            self.new_palette();
+            self.moves = self.other(self.moves, MOVES.len());
+            self.note(t, "Quiet part over: back to it");
+            return fade(300);
+        }
+
+        // By the music's own sections if it knows the 1, or else its own count.
+        let place = ear.beat.zip(ear.place).filter(|(_, p)| p.bar_sure > 0.08);
+        let was = (self.in_form, self.bar);
+        self.bar = ((beats - self.start + 0.02) / 4.0).floor() as i64;
+        self.in_form = place.map(|(b, p)| {
+            let into = b.beats_at(t as f64) - p.top as f64 + 0.02;
+            ((into / 4.0).floor() as i64).rem_euclid(32)
+        });
+        let (bar, moved, sure) = match (self.in_form, place) {
+            (Some(bar), Some((_, p))) => (bar, was.0 != Some(bar), p.sure),
+            _ => (self.bar, self.bar > was.1, [1.0; 3]),
+        };
+        if !moved {
             return None;
         }
-        self.bar = bar;
-        if bar % 8 != 0 {
+        self.held += 1;
+        self.scene_for += 1;
+        // Not twice in a row when it has just changed its mind about the 1.
+        if bar % 8 != 0 || self.held < 4 {
             return None;
         }
-        if self.mood != Mood::Breakdown && bar % 16 == 0 {
+        self.held = 0;
+        let calm = matches!(self.mood, Mood::Breakdown | Mood::Lull);
+        if !calm {
             // Louder than it has been is going hard, with some give either way.
             let louder = self.now / self.usual.max(1e-6);
             self.mood = match self.mood {
-                Mood::Big if louder < 0.95 || bar % 32 == 0 && louder < 1.05 => Mood::Groove,
+                Mood::Big if louder < 0.95 || self.scene_for >= 32 && louder < 1.05 => Mood::Groove,
                 Mood::Groove if louder > 1.1 => Mood::Big,
                 same => same,
             };
         }
-        if bar % 32 == 0 {
-            self.new_scene();
-        } else if bar % 16 == 0 {
-            self.palette = self.other(self.palette, PALETTES.len());
-            self.moves = self.other(self.moves, MOVES.len());
-        } else {
-            match bar / 8 % 3 {
-                0 => self.palette = self.other(self.palette, PALETTES.len()),
-                1 => self.moves = self.other(self.moves, MOVES.len()),
-                _ => self.shape = self.other(self.shape, SHAPES.len()),
+        let why = match self.size(bar, 0, sure) {
+            Size::Scene => {
+                self.new_scene();
+                "New section: whole new scene"
             }
-        }
-        fade(if self.mood == Mood::Breakdown {
-            1500
-        } else {
-            250
-        })
+            Size::Colours => {
+                self.scene_for = 0;
+                self.new_palette();
+                self.moves = self.other(self.moves, MOVES.len());
+                "New section: colours and movement"
+            }
+            Size::Small => {
+                self.small = self.other(self.small, 3);
+                match self.small {
+                    0 => {
+                        self.new_palette();
+                        "8 bars up: new colours"
+                    }
+                    1 => {
+                        self.moves = self.other(self.moves, MOVES.len());
+                        "8 bars up: new movement"
+                    }
+                    _ => {
+                        self.shape = self.other(self.shape, SHAPES.len());
+                        "8 bars up: new shape"
+                    }
+                }
+            }
+        };
+        self.note(t, why);
+        fade(if calm { 1500 } else { 250 })
     }
 
     /// The look it has in mind, with the lights there are.
@@ -292,6 +447,13 @@ impl Auto {
                     0.7,
                 ),
                 (Mood::Breakdown, false) => (Effect::Pulse, Motion::Still, None, 0.4),
+                (Mood::Lull, true) => (
+                    Effect::Fade,
+                    CALM_MOVES[self.moves % CALM_MOVES.len()],
+                    None,
+                    0.6,
+                ),
+                (Mood::Lull, false) => (Effect::Fade, Motion::Still, None, 0.45),
                 (Mood::Groove, true) => (
                     Effect::Fade,
                     MOVES[self.moves % MOVES.len()],
@@ -409,6 +571,97 @@ mod tests {
         assert!(drop[0] < 1.1, "{drop:?}");
     }
 
+    /// What it hears at 120, with the 1 of a section on beat `top`.
+    fn sectioned(t: f32, top: i64, sure: [f32; 3], loud: f32) -> Ear {
+        let beat = crate::beat::Beat {
+            at: 0.0,
+            beats: 0.0,
+            bpm: 120.0,
+        };
+        Ear {
+            on: true,
+            sound: 0.1,
+            bpm: Some(120.0),
+            quiet: Some(t as f64 % 0.5),
+            kicks: (t * 2.0) as u32,
+            beat: Some(beat),
+            place: Some(crate::form::Place {
+                top,
+                bar_sure: 0.4,
+                sure,
+            }),
+            feel: crate::form::Feel {
+                loud,
+                busy: 1.0,
+                major: -1.0,
+            },
+            ..Ear::default()
+        }
+    }
+
+    #[test]
+    fn changes_where_the_sections_start_and_boldly_only_when_sure() {
+        for (sure, bold) in [([0.5; 3], true), ([0.5, 0.0, 0.0], false)] {
+            let (mut a, mut t) = (Auto::start(9), 0.0);
+            let mut scenes = vec![];
+            let mut was = (0, 0, 0, 0);
+            while t < 140.0 {
+                t += 0.025;
+                // Joined 11 beats before a section.
+                let ear = sectioned(t, 11, sure, 0.0);
+                let is = |a: &Auto| (a.palette, a.moves, a.effect, a.shape);
+                if a.listen(&ear, Some(t as f64 * 2.0), t, 0.025).is_some() && t > 1.0 {
+                    let into = (t as f64 * 2.0 - 11.0 + 0.03).rem_euclid(32.0);
+                    assert!(into < 0.2, "changed {into} beats into 8 bars");
+                    if is(&a).2 != was.2 {
+                        scenes.push(((t * 2.0) as i64 - 11).rem_euclid(128));
+                    }
+                }
+                was = is(&a);
+            }
+            assert_eq!(!scenes.is_empty(), bold, "{scenes:?}");
+            assert!(scenes.iter().all(|at| *at == 0), "{scenes:?}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_part_calms_it_and_it_comes_back() {
+        let (mut a, mut t) = (Auto::start(9), 0.0);
+        let mut go = |a: &mut Auto, secs: f32, loud: f32| {
+            let to = t + secs;
+            while t < to {
+                t += 0.025;
+                a.listen(
+                    &sectioned(t, 0, [0.5; 3], loud),
+                    Some(t as f64 * 2.0),
+                    t,
+                    0.025,
+                );
+            }
+        };
+        go(&mut a, 12.0, 0.0);
+        assert_eq!(a.mood, Mood::Groove);
+        go(&mut a, 0.1, -6.0);
+        assert_eq!(a.mood, Mood::Lull);
+        go(&mut a, 20.0, -3.0);
+        assert_eq!(a.mood, Mood::Lull);
+        go(&mut a, 0.1, -1.0);
+        assert_eq!(a.mood, Mood::Groove);
+        // In a minor key.
+        assert!(COOL.contains(&a.palette));
+    }
+
+    #[test]
+    fn gaps_in_an_intro_do_not_flicker() {
+        let (mut a, mut t) = (Auto::start(7), 0.0);
+        let mut changes = 0;
+        for _ in 0..5 {
+            changes += play(&mut a, &mut t, 1.0, 0.05, false).len();
+            changes += play(&mut a, &mut t, 0.8, 0.0, false).len();
+        }
+        assert!(changes <= 2, "{changes}");
+    }
+
     #[test]
     fn one_stray_kick_is_not_a_drop() {
         let (mut a, mut t) = (Auto::start(7), 0.0);
@@ -434,7 +687,13 @@ mod tests {
             light("beamz-revo-9-burst-14"),
         ];
         let mut a = Auto::start(3);
-        for mood in [Mood::Silent, Mood::Breakdown, Mood::Groove, Mood::Big] {
+        for mood in [
+            Mood::Silent,
+            Mood::Breakdown,
+            Mood::Lull,
+            Mood::Groove,
+            Mood::Big,
+        ] {
             a.mood = mood;
             for _ in 0..20 {
                 a.new_scene();

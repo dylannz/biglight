@@ -1,0 +1,147 @@
+import { Ear, Frame } from './api'
+
+/** What Auto makes of the music: its mood, in a word or two. */
+export const MOODS = {
+  silent: 'Waiting',
+  breakdown: 'Breakdown',
+  lull: 'Quiet part',
+  groove: 'Groove',
+  big: 'Going big',
+}
+
+/** A reading either side of the usual, with the usual in the middle. */
+function Reading({ name, at, says, ends }: { name: string; at: number; says: string; ends: [string, string] }) {
+  const v = Math.max(-1, Math.min(1, at))
+  return (
+    <div className="mind-reading">
+      <span>{name}</span>
+      <i aria-hidden="true" title={`${ends[0]} to ${ends[1]}`}>
+        <b style={{ left: `${v < 0 ? 50 + v * 50 : 50}%`, width: `${Math.abs(v) * 50}%` }} />
+      </i>
+      <span>{says}</span>
+    </div>
+  )
+}
+
+const loudness = (ear: Ear) => {
+  const db = ear.feel?.loud ?? 0
+  return Math.abs(db) < 1 ? 'As usual' : `${db > 0 ? '+' : '−'}${Math.abs(db).toFixed(0)} dB`
+}
+
+const sureness = (v: number) => (v > 0.4 ? 'Sure' : v > 0.15 ? 'Fairly sure' : 'Not sure')
+
+/** The beat in the bar, lit as it goes. */
+const Beats = ({ beat }: { beat?: number | null }) => (
+  <span className="mind-beats" aria-hidden="true">
+    {[1, 2, 3, 4].map((n) => (
+      <i key={n} className={beat === n ? (n === 1 ? 'one' : 'on') : ''} />
+    ))}
+  </span>
+)
+
+/**
+ * Everything Auto is going by, and what it means to do. `log` is what to list
+ * while Auto is off and has nothing to say for itself.
+ */
+export function Mind({ frame, log }: { frame: Frame; log?: { id: number; when: string; what: string }[] }) {
+  const { auto, ear } = frame
+  if (!auto || !ear) return null
+  const why = auto.on
+    ? auto.why?.map(([ago, what]) => ({
+        id: what + Math.round((frame.up ?? 0) - ago),
+        when: ago < 60 ? `${Math.round(ago)} s` : `${Math.round(ago / 60)} min`,
+        what,
+      }))
+    : log
+  const list = !!why?.length && (
+    <ul className="mind-why">
+      {why.slice(0, 4).map((w) => (
+        <li key={w.id}>
+          <span>{w.when}</span>
+          <span>{w.what}</span>
+        </li>
+      ))}
+    </ul>
+  )
+  if (!ear.on)
+    return (
+      <>
+        <p className="mind-dim">No music coming in{ear.problem ? `: ${ear.problem}` : ''}</p>
+        {list}
+      </>
+    )
+  const major = ear.feel?.major ?? 0
+  const busy = ear.feel?.busy ?? 1
+  return (
+    <div className="mind">
+      <div className="mind-now">
+        <b>{auto.on ? MOODS[auto.mood] : 'Auto is off'}</b>
+        <span>{auto.on ? (auto.plan ?? 'Lights stay blue until the music starts') : 'This is what it hears'}</span>
+      </div>
+      <div className="mind-where">
+        <Beats beat={auto.beat} />
+        <span>
+          {auto.beat ? `Beat ${auto.beat}` : 'Finding the 1'}
+          {auto.bar ? `, bar ${auto.bar} of 32` : ''}
+        </span>
+      </div>
+      <div className="mind-bars" aria-hidden="true">
+        {[0, 8, 16, 24].map((from) => (
+          <span key={from}>
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => {
+              const bar = from + n
+              return <i key={n} className={!auto.bar ? '' : bar === auto.bar ? 'on' : bar < auto.bar ? 'done' : ''} />
+            })}
+          </span>
+        ))}
+      </div>
+      <div className="mind-readings">
+        <Reading name="Loudness" at={(ear.feel?.loud ?? 0) / 10} says={loudness(ear)} ends={['quieter', 'louder']} />
+        <Reading
+          name="Busyness"
+          at={busy - 1}
+          says={Math.abs(busy - 1) < 0.12 ? 'As usual' : `${Math.round(busy * 100)}%`}
+          ends={['sparse', 'busy']}
+        />
+        <Reading
+          name="Key"
+          at={major}
+          says={major > 0.2 ? 'Major, warm' : major < -0.2 ? 'Minor, cool' : 'Unclear'}
+          ends={['minor', 'major']}
+        />
+      </div>
+      <dl className="mind-sure">
+        {(
+          [
+            ['The 1', auto.sure?.[0]],
+            ['8 bars', auto.sure?.[1]],
+            ['16 bars', auto.sure?.[2]],
+            ['32 bars', auto.sure?.[3]],
+          ] as const
+        ).map(([name, v]) => (
+          <div key={name} className={(v ?? 0) > 0.15 ? 'yes' : ''}>
+            <dt>{name}</dt>
+            <dd>{v == null ? 'Listening' : sureness(v)}</dd>
+          </div>
+        ))}
+      </dl>
+      {list}
+    </div>
+  )
+}
+
+/** The short version, along the bottom of the stage while Auto has the lights. */
+export function MindStrip({ frame, onOpen }: { frame: Frame; onOpen: () => void }) {
+  const { auto, ear } = frame
+  if (!auto || !ear) return null
+  return (
+    <button className="mind-strip" aria-label="What Auto is thinking" onClick={onOpen}>
+      <span className="mind-top">
+        <Beats beat={auto.beat} />
+        <b>{auto.bar ? `Bar ${((auto.bar - 1) % 8) + 1} of 8` : ear.on ? 'Finding the 1' : 'No music input'}</b>
+        <span>{ear.on ? loudness(ear) : ''}</span>
+      </span>
+      <span className="mind-plan">{auto.plan ?? 'Waiting for music'}</span>
+    </button>
+  )
+}

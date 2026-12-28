@@ -328,6 +328,8 @@ export interface LightFrame {
 
 /** What the box's audio input is hearing. */
 export interface Ear {
+  /** Against how the song usually is: dB louder, times as busy, and -1 minor to 1 major. */
+  feel?: { loud: number; busy: number; major: number }
   on: boolean
   problem: string | null
   level: number
@@ -357,7 +359,20 @@ export interface Frame {
   /** Keeping time with what the box hears, at this many times its beat. */
   follow?: boolean
   /** The box choosing the looks itself, and what it makes of the music. */
-  auto?: { on: boolean; mood: 'silent' | 'breakdown' | 'groove' | 'big'; next: number }
+  auto?: {
+    on: boolean
+    mood: 'silent' | 'breakdown' | 'lull' | 'groove' | 'big'
+    next: number
+    /** What it will do next, and when. */
+    plan?: string | null
+    /** Which beat of the bar (1 to 4) and bar of the section (1 to 32). */
+    beat?: number | null
+    bar?: number | null
+    /** How sure it is of the 1, and of where 8, 16 and 32 bars start. */
+    sure?: [number, number, number, number] | null
+    /** What it did lately: seconds ago, and why. */
+    why?: [number, string][]
+  }
   /** Flashing on each kick, not the beat. */
   hits?: boolean
   /** Milliseconds early the beat is taken. */

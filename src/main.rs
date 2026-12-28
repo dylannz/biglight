@@ -12,6 +12,7 @@ mod color;
 mod dmx;
 mod driver;
 mod engine;
+mod form;
 mod listen;
 mod show;
 mod tls;
@@ -368,7 +369,7 @@ fn render_loop(app: Arc<App>) {
                     "times": live.times,
                     "hits": live.hits,
                     "early": live.early,
-                    "auto": live.auto.thinking(),
+                    "auto": live.auto.thinking(&live.ear, t),
                     "ear": live.ear,
                     "cue": live.cue.as_ref().map(|(list, i)| serde_json::json!({ "list": list, "index": i })),
                     "flash": live.flash.is_some(),

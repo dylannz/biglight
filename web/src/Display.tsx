@@ -3,6 +3,7 @@ import { api, Cap, Driver, EFFECTS, Fixture, Frame, Layer, LightFrame, Look, MOT
 import { Stage, View } from './Stage'
 import { useLights } from './store'
 import { useKick } from './Tempo'
+import { Mind } from './Mind'
 import './display.css'
 
 /**
@@ -75,6 +76,17 @@ export function Display() {
       </section>
 
       <div className="ds-side">
+        <Card title="What Auto is thinking" className="ds-mind">
+          <Mind
+            frame={frame}
+            log={log.map((e) => ({
+              id: e.id,
+              when: new Date(e.at).toLocaleTimeString([], { hour12: false }),
+              what: e.text,
+            }))}
+          />
+        </Card>
+
         <Card title="Playing">
           {!look?.layers.length && <p className="ds-dim">Nothing</p>}
           {look?.layers.map((l, i) => (
@@ -117,15 +129,6 @@ export function Display() {
                 state.drivers.find((d) => d.id === f.driver),
               )}
             />
-          ))}
-        </Card>
-
-        <Card title="Just now" className="ds-log">
-          {!log.length && <p className="ds-dim">Changes will show here.</p>}
-          {log.map((e) => (
-            <p key={e.id}>
-              <time>{new Date(e.at).toLocaleTimeString([], { hour12: false })}</time> {e.text}
-            </p>
           ))}
         </Card>
       </div>
@@ -266,6 +269,9 @@ function Light({
         <i style={{ background: color }} />
         <b>{f.name}</b>
         <span>{why ?? `${percent(strength(color))} · ${color}`}</span>
+        <small className="ds-dim">
+          DMX {f.address}–{f.address + Math.max(1, channels.length) - 1} · {driver?.short ?? driver?.name ?? f.driver}
+        </small>
       </div>
       {live?.aim && (
         <p>
@@ -287,9 +293,6 @@ function Light({
           )
         })}
       </div>
-      <small className="ds-dim">
-        DMX {f.address}–{f.address + Math.max(1, channels.length) - 1} · {driver?.short ?? driver?.name ?? f.driver}
-      </small>
     </div>
   )
 }

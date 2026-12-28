@@ -53,6 +53,11 @@ const HEARD_FOR: f64 = 2.0;
 const REPEATS_WELL: f64 = 0.6;
 const LATELY_BETTER: f64 = 0.12;
 const LATELY_FOR: f64 = 1.5;
+/// How long the kicks must look better placed on another beat to move there:
+/// not long while the tempo is this new, in seconds.
+const HOP: f64 = 3.0;
+const HOP_NEW: f64 = 1.0;
+const NEW: f64 = 8.0;
 /// With nothing else to go on.
 const USUAL: f64 = 112.0;
 
@@ -289,6 +294,10 @@ pub struct BeatFinder {
     maybe: Option<(f64, f64)>,
     /// How long the latest kicks have fitted some other tempo better.
     lost: f64,
+    /// Since when the kicks have looked better placed on another beat.
+    hop: Option<f64>,
+    /// When this tempo was settled on.
+    since: f64,
 }
 
 /// How well the kicks fit a tempo (0 to 1), and where in its beat they fall.
@@ -424,6 +433,8 @@ impl BeatFinder {
             beat: None,
             maybe: None,
             lost: 0.0,
+            hop: None,
+            since: 0.0,
         }
     }
 
@@ -441,6 +452,7 @@ impl BeatFinder {
         self.beat = None;
         self.maybe = None;
         self.lost = 0.0;
+        self.hop = None;
     }
 
     /// What `KickFinder::onset` gave.
@@ -608,6 +620,26 @@ impl BeatFinder {
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap();
+        // Counting on steadily matters more than chasing a busy bar, or bars
+        // and sections can't be counted: elsewhere has to stay better a while.
+        if let Some(b) = self.beat {
+            let from = into - count;
+            let far = (from - from.round()).abs() > 0.12;
+            let same_song = (bpm / b.bpm - 1.0).abs() < 0.03;
+            if !far {
+                self.hop = None;
+            } else if same_song
+                && now - *self.hop.get_or_insert(now)
+                    < if now - self.since < NEW { HOP_NEW } else { HOP }
+            {
+                into = count - count.floor();
+            } else {
+                self.hop = None;
+            }
+        }
+        if self.beat.is_none_or(|b| (bpm / b.bpm - 1.0).abs() >= 0.03) {
+            self.since = now;
+        }
         // Then the middle of the kicks that are there.
         let (mut by, mut all) = (0.0, 0.0);
         for k in &self.kicks {

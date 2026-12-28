@@ -121,7 +121,7 @@
   overflow: auto;
   display: grid;
   gap: 0.8em;
-  grid-template: auto auto minmax(6em, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr);
 }
 .ds-card {
   padding: 0.7em 0.9em;
@@ -134,8 +134,8 @@
   font-weight: 600;
   color: var(--dim);
 }
-.ds-lights,
-.ds-log {
+.ds-mind,
+.ds-lights {
   grid-column: 1 / -1;
 }
 
@@ -232,6 +232,10 @@
 .ds-light-head span {
   color: var(--dim);
 }
+.ds-light-head small {
+  margin-left: auto;
+  white-space: nowrap;
+}
 .ds-dmx {
   display: flex;
   flex-wrap: wrap;
@@ -254,15 +258,6 @@
 .ds-dmx small {
   display: block;
   font-size: 0.75em;
-  color: var(--dim);
-}
-
-.ds-log {
-  min-height: 0;
-  overflow: hidden;
-}
-.ds-log time {
-  margin-right: 0.6em;
   color: var(--dim);
 }
 
@@ -301,9 +296,6 @@
     overflow: visible;
     flex: none;
   }
-  .ds-log {
-    max-height: 16em;
-  }
 }
 @media (max-width: 599px) {
   .ds-side {
@@ -311,5 +303,27 @@
   }
   .ds-lights {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 900px) and (orientation: landscape) {
+  /* Short and wide, so every light still fits below it. */
+  .ds .mind {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.15fr) minmax(0, 1.25fr);
+    gap: 0.5em 1.6em;
+  }
+  .ds .mind-where {
+    grid-area: 2 / 1;
+  }
+  .ds .mind-readings {
+    grid-area: 1 / 2 / 3 / 3;
+    align-content: center;
+  }
+  .ds .mind-why {
+    grid-area: 1 / 3 / 3 / 4;
+  }
+  .ds .mind-sure div {
+    display: flex;
+    gap: 0.6em;
   }
 }
