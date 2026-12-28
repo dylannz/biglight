@@ -3,7 +3,8 @@
 .cs {
   --gap: 6px;
   --pad: 8px;
-  --tile: 74px;
+  --tile: 64px;
+  --fader: 38px;
   --swatch: 44px;
   --fx: 44px;
   --look: 46px;
@@ -314,6 +315,65 @@
   border-radius: inherit;
 }
 
+/* The chosen lights' own fader, in their amber, and the master beside it. */
+.cs-faders {
+  flex: none;
+  display: flex;
+  gap: var(--gap);
+  height: var(--fader);
+}
+.cs-fader {
+  flex: 2;
+  min-width: 0;
+  position: relative;
+}
+.cs-fader:not(.mine) {
+  flex: 1.2;
+}
+.cs-fader .slider {
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #14141c;
+}
+.cs-fader .slider-text {
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cs-fader .slider-text span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-fader.mine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+/* Which one of several colours it is. */
+.cs-nth {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: #0b0b10;
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+
 .cs-colours {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -579,7 +639,8 @@
 /* A small phone, or Safari's bars taking their share. */
 @media (max-height: 620px) and (orientation: portrait) {
   .cs {
-    --tile: 62px;
+    --tile: 54px;
+    --fader: 34px;
     --swatch: 38px;
     --fx: 38px;
     --look: 40px;
@@ -592,7 +653,8 @@
   .cs {
     --gap: 10px;
     --pad: 12px;
-    --tile: 116px;
+    --tile: 104px;
+    --fader: 48px;
     --swatch: 56px;
     --fx: 48px;
     --look: 56px;
@@ -663,7 +725,7 @@
     gap: var(--gap);
   }
   .cs-tiles {
-    flex: 0 1 132px;
+    flex: 0 1 112px;
   }
   .cs-colours {
     flex: 0 1 auto;
@@ -678,7 +740,8 @@
 @media (orientation: landscape) and (max-height: 500px) {
   .cs {
     --gap: 5px;
-    --swatch: 36px;
+    --swatch: 34px;
+    --fader: 32px;
     --fx: 34px;
     --look: 38px;
     --bar: 44px;
@@ -729,4 +792,21 @@
 /* Messages go over the stage, not the tempo and menu. */
 .cs ~ .toast {
   top: calc(54px + env(safe-area-inset-top));
+}
+
+/* Short tiles: the tick goes in the corner, clear of the name. */
+@media (max-width: 599px) {
+  .cs-tile {
+    justify-content: flex-end;
+    padding-bottom: 5px;
+  }
+  .cs-tile b {
+    line-height: 17px;
+  }
+  .cs-tile .tick {
+    top: 4px;
+    right: 4px;
+    width: 14px;
+    height: 14px;
+  }
 }

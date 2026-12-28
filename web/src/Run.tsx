@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
   Area,
@@ -31,6 +31,11 @@ import './control.css'
 
 const PAINT_EFFECTS: Effect[] = ['solid', 'chase', 'fade', 'pulse', 'sparkle', 'rainbow', 'strobe']
 const OFF = '#000000'
+/** Effects that go through several colours: tapping adds to them. */
+const SEVERAL: Effect[] = ['fade', 'chase', 'sparkle']
+/** Effects that only ever show the first. */
+const ONE: Effect[] = ['solid', 'strobe']
+const isSwatch = (hex: string) => SWATCHES.some(([, h]) => h === hex)
 
 type Panel = 'looks' | 'colour' | 'shape' | 'setlist' | 'areas'
 /** What people call them, where the drivers' own names are fussier. */
@@ -67,7 +72,16 @@ function useColours(rev: number | undefined) {
   useEffect(() => {
     if (rev != null) api.colours(SWATCHES.map(([, hex]) => hex)).then(setKnown, () => null)
   }, [rev])
-  return known
+  /** Ask about a colour that isn't one of the swatches. */
+  const learn = async (hex: string) => {
+    const more = await api.colours([hex]).catch(() => ({}) as Colours)
+    const all: Colours = {}
+    for (const [k, v] of Object.entries({ ...known, ...more }))
+      all[k] = { mix: v.mix, colours: { ...known[k]?.colours, ...more[k]?.colours } }
+    setKnown(all)
+    return all
+  }
+  return [known, learn] as const
 }
 
 /**
@@ -111,7 +125,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const undo = useRef<{ scratch: Look | null; lookId: string | null }[]>([])
   const sendSpot = useMemo(() => throttle((l: Look) => api.tryLook(l, 0), 50), [])
   const [listId, setListId] = useStored<string>('setlist', '')
-  const known = useColours(state?.show.rev)
+  const [known, learn] = useColours(state?.show.rev)
 
   const blackout = frame?.blackout ?? false
   const painted = scratch && !frame?.look_id
@@ -222,21 +236,56 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     look.layers = [...kept, layer, ...(pointed && !(movers && !everywhere) ? [pointed] : [])]
   }
 
-  const lacking = (hex: string, can: Colours = known) =>
-    hex === OFF ? [] : who.filter((k) => can[k]?.colours[hex] === 'no')
+  const has = (kind: string, hex: string, can: Colours = known) => hex === OFF || can[kind]?.colours[hex] !== 'no'
+  const lacking = (hex: string, can: Colours = known) => who.filter((k) => !has(k, hex, can))
 
-  const paint = async (hex: string, name = 'that colour') => {
-    const can = hex === OFF || SWATCHES.some(([, h]) => h === hex) ? known : await api.colours([hex]).catch(() => known)
-    // A light that hasn't got the colour stays as it was, rather than going dark.
+  /**
+   * The colours the chosen lights have between them, in order: each kind has
+   * all of these that it can make. Null if they're doing different things.
+   */
+  const coloursOf = (look: Look, can: Colours = known): string[] | null => {
+    const each = who.map((k) => following(look, k)?.colors.map((c) => c.toLowerCase()))
+    const fits = (all: string[]) =>
+      who.every((k, i) => {
+        const mine = all.filter((c) => has(k, c, can))
+        return !mine.length || mine.join() === each[i]?.join()
+      })
+    const found = each.filter((l): l is string[] => !!l && fits(l))
+    return found.sort((a, b) => b.length - a.length)[0] ?? null
+  }
+
+  /** Tap: this colour, or one more of them for an effect that goes through several. Hold: only this. */
+  const paint = async (hex: string, name = 'that colour', only = false) => {
+    const can = hex === OFF || isSwatch(hex) ? known : await learn(hex)
     const cant = lacking(hex, can)
     const able = who.filter((k) => !cant.includes(k))
     if (!able.length) return say(`${listed(cant)} can't make ${name}`)
     const look = base()
     const effects = able.map((k) => following(look, k)?.effect ?? 'solid')
     const fx = hex !== OFF && effects.every((e) => e === effects[0]) ? effects[0] : 'solid'
-    put(look, able, [hex], fx)
+
+    let list = [hex]
+    const several = SEVERAL.includes(fx) && hex !== OFF && !only
+    if (several) {
+      const now = (coloursOf(look, can) ?? []).filter((c) => c !== OFF)
+      const custom = now.findIndex((c) => !isSwatch(c))
+      if (isSwatch(hex) && now.includes(hex)) list = now.filter((c) => c !== hex)
+      // Dragging about the colour pad moves the one odd colour, not adds dozens.
+      else if (!isSwatch(hex) && custom >= 0) list = now.map((c, i) => (i === custom ? hex : c))
+      else list = [...now, hex]
+      if (!list.length) return say('It needs at least one colour')
+    }
+    // Each kind gets those it can make; one with none stays as it was,
+    // rather than going dark.
+    const same = new Map<string, string[]>()
+    for (const k of who) {
+      const mine = list.filter((c) => has(k, c, can))
+      if (mine.length) same.set(mine.join(), [...(same.get(mine.join()) ?? []), k])
+    }
+    same.forEach((kinds, colors) => put(look, kinds, colors.split(','), fx))
     show(look)
-    if (cant.length) say(`${listed(cant)} can't make ${name}, so they stayed as they were`)
+    if (cant.length && list.includes(hex))
+      say(`${listed(cant)} can't make ${name}, so they ${list.length > 1 ? 'skip it' : 'stayed as they were'}`)
   }
 
   /** The same colours, doing something else: each kind keeps its own. */
@@ -249,6 +298,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     }
     same.forEach((kinds, colors) => put(look, kinds, JSON.parse(colors), fx))
     show(look)
+    if (fx === 'fade' && (coloursOf(look)?.length ?? 1) < 2) say('Now tap the colours to fade between')
   }
 
   /** Put a shape in the movers' beams, wherever the look has them. */
@@ -409,9 +459,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   const now = scratch ?? looks.find((l) => l.id === frame?.look_id) ?? { id: '', name: '', layers: [] }
   const theirs = who.map((k) => following(now, k))
-  const sameColour = theirs.every((l) => l && l.colors.join() === theirs[0]?.colors.join()) ? theirs[0]?.colors : null
-  const onColour = sameColour?.length === 1 ? sameColour[0].toLowerCase() : null
   const onEffect = theirs.every((l) => l && l.effect === theirs[0]?.effect) ? theirs[0]?.effect : null
+  const colours = coloursOf(now) ?? []
+  /** The colours in use, in order, to mark on the swatches. */
+  const inUse = onEffect && ONE.includes(onEffect) ? colours.slice(0, 1) : colours
+  const place = (hex: string) => {
+    const i = inUse.indexOf(hex)
+    return i < 0 ? null : inUse.length > 1 ? i + 1 : 0
+  }
+  const odd = inUse.find((c) => c !== OFF && !isSwatch(c))
   const pointing = now.layers.some(isPointed)
   const shapes = shapesOf(fixtures, state.drivers)
   const shapeNow = following(now, MOVERS)?.gobo ?? null
@@ -517,10 +573,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               {spots}
             </Stage>
           )}
-          {view !== 'plan' && (
+          {fixtures.length > 0 && (
             <div className="cs-views" role="group" aria-label="View">
               {VIEWS.map((v) => (
-                <button key={v.id} className={view === v.id ? 'on' : ''} onClick={() => setView(v.id)}>
+                <button
+                  key={v.id}
+                  className={view === v.id ? 'on' : ''}
+                  aria-pressed={view === v.id}
+                  onClick={() => setView(v.id)}
+                >
                   {v.name}
                 </button>
               ))}
@@ -628,20 +689,37 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               ))}
           </div>
 
+          <div className="cs-faders" role="group" aria-label="Brightness">
+            {picked.length > 0 && (
+              <Fader
+                key={picked.join()}
+                mine
+                label={listed(picked)}
+                levels={picked.map((k) => groups.find((g) => g.key === `kind:${k}`)?.level ?? 1)}
+                send={(vs) => vs.forEach((v, i) => api.level(`kind:${picked[i]}`, v))}
+              />
+            )}
+            <Fader
+              mine={!picked.length}
+              label={picked.length ? 'Master' : 'All lights'}
+              levels={[frame?.master ?? 1]}
+              send={([v]) => api.master(v)}
+            />
+          </div>
+
           <div className="cs-colours" role="group" aria-label="Colour">
             {SWATCHES.map(([name, hex]) => {
               const cant = lacking(hex)
               // Nothing chosen has it: no use showing it.
               if (cant.length === who.length && who.length) return null
               return (
-                <button
+                <Swatch
                   key={hex}
-                  className={onColour === hex ? 'on' : ''}
-                  style={{ background: hex }}
-                  onClick={() => paint(hex, name.toLowerCase())}
-                  aria-pressed={onColour === hex}
-                  aria-label={cant.length ? `${name} (not ${listed(cant)})` : name}
-                  title={cant.length ? `${name}: ${listed(cant)} can't` : name}
+                  color={hex}
+                  place={place(hex)}
+                  label={cant.length ? `${name} (not ${listed(cant)})` : name}
+                  onTap={() => paint(hex, name.toLowerCase())}
+                  onHold={() => paint(hex, name.toLowerCase(), true)}
                 >
                   {cant.length > 0 && (
                     <span className="cs-cant">
@@ -649,13 +727,18 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                       <span>{`${called(cant[0])}${cant.length > 1 ? ` +${cant.length - 1}` : ''}`}</span>
                     </span>
                   )}
-                </button>
+                </Swatch>
               )
             })}
             {who.some((k) => known[k]?.mix) && (
-              <button className="any" onClick={() => setPanel('colour')} aria-label="Any colour" title="Any colour" />
+              <Swatch
+                className="any"
+                place={odd ? place(odd) : null}
+                label="Any colour"
+                onTap={() => setPanel('colour')}
+              />
             )}
-            <button className={`off ${onColour === OFF ? 'on' : ''}`} onClick={() => paint(OFF)}>
+            <button className={`off ${inUse[0] === OFF ? 'on' : ''}`} onClick={() => paint(OFF)}>
               Off
             </button>
           </div>
@@ -736,7 +819,6 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         <div className="cs-menu-back" onClick={() => setMenu(false)}>
           <div className="cs-menu" onClick={(e) => e.stopPropagation()}>
             {item('Undo', undoLast, true)}
-            {VIEWS.filter((v) => v.id !== view).map((v) => item(`${v.name} view`, () => setView(v.id)))}
             {groups.some((g) => g.key.startsWith('zone:')) && item('Brightness by area', () => setPanel('areas'))}
             {list && item('Set list', () => setPanel('setlist'))}
             {canPoint() && item('Recentre phone pointing', () => (forgetRoom(), setRecentred((n) => n + 1)))}
@@ -836,6 +918,97 @@ function NotIcon() {
       <circle cx="8" cy="8" r="6" />
       <path d="M4 12 12 4" />
     </svg>
+  )
+}
+
+/** A colour: tap for it, hold for only it. Wears a ring when in use, and its place among several. */
+function Swatch({
+  color,
+  place,
+  label,
+  className = '',
+  onTap,
+  onHold,
+  children,
+}: {
+  color?: string
+  /** Null: not in use. 0: the only one. Else which one it is, from 1. */
+  place: number | null
+  label: string
+  className?: string
+  onTap: () => void
+  onHold?: () => void
+  children?: ReactNode
+}) {
+  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const held = useRef(false)
+  const stop = () => clearTimeout(timer.current)
+  return (
+    <button
+      className={`${className} ${place != null ? 'on' : ''}`}
+      style={{ background: color }}
+      aria-pressed={place != null}
+      aria-label={place ? `${label}, number ${place}` : label}
+      title={label}
+      onPointerDown={() => {
+        held.current = false
+        if (onHold)
+          timer.current = setTimeout(() => {
+            held.current = true
+            onHold()
+          }, 450)
+      }}
+      onPointerUp={stop}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={() => {
+        if (!held.current) onTap()
+        held.current = false
+      }}
+    >
+      {!!place && <span className="cs-nth">{place}</span>}
+      {children}
+    </button>
+  )
+}
+
+/** A brightness fader. For several kinds at once it keeps the balance between them. */
+function Fader({
+  label,
+  levels,
+  mine,
+  send,
+}: {
+  label: string
+  levels: number[]
+  /** It's for the lights chosen above: wears their amber. */
+  mine: boolean
+  send: (levels: number[]) => void
+}) {
+  const [local, setLocal] = useState<number | null>(null)
+  const from = useRef<number[] | null>(null)
+  const latest = useRef(send)
+  latest.current = send
+  const push = useMemo(() => throttle((vs: number[]) => latest.current(vs), 60), [])
+  return (
+    <div className={`cs-fader ${mine ? 'mine' : ''}`}>
+      <Slider
+        label={label}
+        color={mine ? '#8a5f1f' : '#3a3a4a'}
+        value={local ?? Math.max(...levels)}
+        onChange={(v) => {
+          from.current ??= levels
+          const top = Math.max(...from.current)
+          setLocal(v)
+          push(from.current.map((l) => (top > 0 ? (l / top) * v : v)))
+        }}
+        onDone={() => {
+          from.current = null
+          setTimeout(() => setLocal(null), 400)
+        }}
+      />
+    </div>
   )
 }
 

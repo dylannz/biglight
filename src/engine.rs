@@ -81,8 +81,9 @@ fn hash(a: u32, b: u32) -> f32 {
 }
 
 /// The colour of light `i` of `n` in a layer at time `t` seconds, with its
-/// level folded in (black means off).
-pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock) -> Rgb {
+/// level folded in (black means off). A light that can't mix (a colour wheel)
+/// has no shades between two colours: it changes over during a short dip.
+pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock, mixes: bool) -> Rgb {
     let palette: Vec<Rgb> = if layer.colors.is_empty() {
         vec![Rgb::WHITE]
     } else {
@@ -98,7 +99,13 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock) -> Rgb {
             // Four beats on each colour.
             let x = (rounds(4.0 * len as f32) * len as f32).rem_euclid(len as f32);
             let a = x.floor() as usize % len;
-            palette[a].lerp(palette[(a + 1) % len], smooth(x.fract()))
+            let (from, to) = (palette[a], palette[(a + 1) % len]);
+            if mixes || from == to {
+                from.lerp(to, smooth(x.fract()))
+            } else {
+                let nearest = if x.fract() < 0.5 { from } else { to };
+                nearest.scale(((x.fract() - 0.5).abs() * 6.0).min(1.0))
+            }
         }
         Effect::Rainbow => Rgb::hsv(rounds(8.0) + i as f32 / n as f32, 1.0, 1.0),
         Effect::Chase => {
@@ -630,7 +637,13 @@ impl Live {
                 let mut aimed_at = None;
                 if let Some(slot) = slot {
                     let layer = &look.layers[slot.layer];
-                    want.color = layer_color(layer, slot.index, slot.count, clock);
+                    want.color = layer_color(
+                        layer,
+                        slot.index,
+                        slot.count,
+                        clock,
+                        caps.color == ColorKind::Mix,
+                    );
                     want.gobo = layer.gobo.as_deref().and_then(|g| driver.def().gobo(g));
                     if let (Some((ti, across)), Some(pose)) = (slot.target, fixture.pose()) {
                         if let Some(target) = layer.area.targets_at(room, layer.height).get(ti) {
@@ -1026,7 +1039,7 @@ mod tests {
             motion: Motion::Sweep,
             ..layer("#ffffff", Area::default())
         };
-        let level = |beats| layer_color(&l, 0, 1, clock(beats, 95.0)).r;
+        let level = |beats| layer_color(&l, 0, 1, clock(beats, 95.0), true).r;
         assert!(level(0.0) < 0.13 && level(2.0) > 0.99 && level(4.0) < 0.13);
         let target = Target {
             rect: crate::show::Rect {
@@ -1070,6 +1083,27 @@ mod tests {
         assert_eq!(live.tempo, Some(120.0));
         // t = 5.0 s is 0.6 of a beat past one.
         assert!((live.beats.fract() - 0.6).abs() < 0.02, "{}", live.beats);
+    }
+
+    #[test]
+    fn a_colour_wheel_fades_by_changing_over_in_the_dark() {
+        let l = Layer {
+            effect: Effect::Fade,
+            colors: vec!["#ff0000".into(), "#0000ff".into()],
+            ..layer("#ff0000", Area::default())
+        };
+        let at = |beats: f32, mixes| {
+            let clock = Clock {
+                secs: 0.0,
+                beat: Some((beats, 2.0)),
+            };
+            layer_color(&l, 0, 1, clock, mixes)
+        };
+        assert_eq!(at(1.0, false), Rgb::parse("#ff0000"));
+        assert_eq!(at(3.0, false), Rgb::parse("#0000ff"));
+        assert!(at(2.0, false).max() < 0.05, "dark as the wheel turns");
+        let half = at(2.0, true);
+        assert!(half.r > 0.4 && half.b > 0.4, "a mixing light blends");
     }
 
     #[test]
@@ -1325,7 +1359,7 @@ mod tests {
             };
             for i in 0..5 {
                 for k in 0..50 {
-                    let c = layer_color(&l, i, 5, Clock::free(k as f32 * 0.37));
+                    let c = layer_color(&l, i, 5, Clock::free(k as f32 * 0.37), k % 2 == 0);
                     assert!(
                         c.max() <= 1.0001 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0,
                         "{effect:?}"
