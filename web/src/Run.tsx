@@ -864,6 +864,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     setChosen(picked.includes(k) ? (picked.length > 1 ? picked.filter((x) => x !== k) : picked) : [...picked, k])
 
   const autoOn = !!frame?.auto?.on
+  const ask = (mood: (typeof ASKS)[number][0]) => api.askAuto(mood).catch((e) => say(e.message))
 
   const item = (name: string, run: () => void, stay = false) => (
     <button
@@ -980,6 +981,25 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             />
           )}
           <div className="cs-pills">
+            {autoOn && (
+              <div className="cs-ask">
+                {ASKS.map(([mood, name]) => (
+                  <button
+                    key={mood}
+                    className={frame?.auto?.asked && frame.auto.mood === mood ? 'on' : ''}
+                    // As it's touched, not when it's let go: this is played in time.
+                    onPointerDown={(e) => {
+                      if (e.button === 0) ask(mood)
+                    }}
+                    onClick={(e) => {
+                      if (e.detail === 0) ask(mood)
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
             {autoOn && <MindStrip frame={frame!} onOpen={() => setPanel('mind')} />}
             {!autoOn && pointing && canSteer && (
               <>
@@ -1532,6 +1552,13 @@ function Presets({
     </div>
   )
 }
+
+/** Moods Auto can be put in by hand, for 8 bars from the beat it's touched on. */
+const ASKS = [
+  ['big', 'Go hard'],
+  ['groove', 'Go mid'],
+  ['lull', 'Go soft'],
+] as const
 
 /** What Auto makes of the music, in a few words. */
 function thinking({ auto, ear }: Frame) {

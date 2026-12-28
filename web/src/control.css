@@ -189,6 +189,26 @@
   font-size: 12px;
   line-height: 1.3;
 }
+/* Moods to put Auto in, played in time, so big enough to hit without looking. */
+.cs-ask {
+  flex: 1 0 100%;
+  display: flex;
+  gap: 6px;
+}
+.cs-pills .cs-ask button {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: 10px;
+  touch-action: manipulation;
+}
+.cs-pills .cs-ask button.on {
+  background: #f2f2f7;
+  color: #0b0b10;
+}
+.cs-pills:has(.cs-ask) {
+  flex-wrap: wrap;
+}
 .mind-strip > span {
   display: flex;
   align-items: center;

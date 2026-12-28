@@ -86,6 +86,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/move", post(tune_move))
         .route("/api/tempo", post(tempo))
         .route("/api/auto", post(auto))
+        .route("/api/auto/ask", post(ask_auto))
         .route("/api/heard.wav", get(heard))
         .route("/api/colours", post(colours))
         .route("/api/light", post(light_mode))
@@ -525,17 +526,46 @@ async fn auto(State(app): State<AppState>, Json(body): Json<OnBody>) -> StatusCo
         }
         tracing::info!("auto {}", if body.on { "on" } else { "off" });
         if body.on {
-            live.auto = crate::auto::Auto::start((now * 1000.0) as u32);
-            live.blackout = false;
-            live.cue = None;
-            if !live.follow {
-                live.follow = true;
-                live.shift = 0;
-                live.listen_again = live.listen_again.wrapping_add(1);
-            }
+            start_auto(&mut live, now);
         } else {
             live.auto.on = false;
         }
+    }
+    app.remember_live();
+    StatusCode::NO_CONTENT
+}
+
+fn start_auto(live: &mut crate::engine::Live, now: f32) {
+    live.auto = crate::auto::Auto::start((now * 1000.0) as u32);
+    live.blackout = false;
+    live.cue = None;
+    if !live.follow {
+        live.follow = true;
+        live.shift = 0;
+        live.listen_again = live.listen_again.wrapping_add(1);
+    }
+}
+
+#[derive(Deserialize)]
+struct AskBody {
+    mood: crate::auto::Mood,
+}
+
+/// Go hard, mid or soft from this beat, whatever Auto makes of the music.
+async fn ask_auto(State(app): State<AppState>, Json(body): Json<AskBody>) -> StatusCode {
+    use crate::auto::Mood;
+    if !matches!(body.mood, Mood::Big | Mood::Groove | Mood::Lull) {
+        return StatusCode::BAD_REQUEST;
+    }
+    let now = app.now();
+    app.set_raw(None);
+    {
+        let mut live = app.live.lock();
+        if !live.auto.on {
+            start_auto(&mut live, now);
+        }
+        live.blackout = false;
+        live.auto.ask(body.mood);
     }
     app.remember_live();
     StatusCode::NO_CONTENT

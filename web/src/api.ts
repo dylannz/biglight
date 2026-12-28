@@ -390,6 +390,8 @@ export interface Frame {
   auto?: {
     on: boolean
     mood: 'silent' | 'breakdown' | 'lull' | 'groove' | 'big'
+    /** The mood is one somebody asked for. */
+    asked?: boolean
     next: number
     /** What it will do next, and when. */
     plan?: string | null
@@ -518,6 +520,8 @@ export const api = {
   follow: () => call<void>('POST', '/api/tempo', { follow: true }),
   /** Let the box run the lights from the music. */
   auto: (on: boolean) => call<void>('POST', '/api/auto', { on }),
+  /** Go to this mood for 8 bars, counting from now. */
+  askAuto: (mood: 'big' | 'groove' | 'lull') => call<void>('POST', '/api/auto/ask', { mood }),
   /** A tempo from tapping: the last tap was on the beat. */
   tapped: (bpm: number) => call<void>('POST', '/api/tempo', { bpm, tapped: true }),
   /** How the lights go with the beat there is, however it's set. */

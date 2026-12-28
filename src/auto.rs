@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::color::Rgb;
 use crate::driver::{Match, Registry};
@@ -52,6 +52,9 @@ const APART: f32 = 6.0;
 /// tune: go back to how it was. It takes a bar and a half to call it one.
 const SHORT_STOP: f32 = 4.0;
 const SHORT_BREAK: f32 = 2.5;
+/// Bars a mood asked for lasts, and how long a stop (seconds) ends it early.
+const ASKED_BARS: i64 = 8;
+const ASKED_STOP: f32 = 2.0;
 /// How clear a section start must be to go by.
 const SURE: f32 = 0.15;
 
@@ -91,7 +94,7 @@ const SHAPES: [Option<&str>; 6] = [
     Some("Shape 3"),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mood {
     /// Nothing playing.
@@ -110,6 +113,8 @@ pub enum Mood {
 pub struct Thinking {
     pub on: bool,
     pub mood: Mood,
+    /// The mood is one somebody asked for.
+    pub asked: bool,
     /// Bars until something changes.
     pub next: u32,
     /// What it means to do then.
@@ -125,6 +130,19 @@ pub struct Thinking {
     pub sure: Option<[f32; 4]>,
     /// The last few things it did: how many seconds ago, and why.
     pub why: Vec<(f32, String)>,
+}
+
+/// Somebody said this is the 1: count from there, not from what it hears.
+#[derive(Debug, Clone, Copy)]
+struct Told {
+    /// Beats in a bar.
+    per: u32,
+    /// The tempo then. If that turns out wrong, so is the count.
+    bpm: Option<f64>,
+    /// Still holding the mood they asked for.
+    holding: bool,
+    /// There has been music since.
+    heard: bool,
 }
 
 /// What makes one scene differ from another.
@@ -178,6 +196,11 @@ enum Size {
 pub struct Auto {
     pub on: bool,
     mood: Mood,
+    /// A mood just asked for, and the count since the last one.
+    asked: Option<Mood>,
+    told: Option<Told>,
+    /// Beats, as of the last moment.
+    beats: f64,
     /// Nothing shown yet.
     fresh: bool,
     quiet_for: f32,
@@ -243,6 +266,21 @@ impl Auto {
         }
     }
 
+    /// Go to this mood on the beat nearest now, and call that the 1.
+    pub fn ask(&mut self, mood: Mood) {
+        self.asked = Some(mood);
+    }
+
+    /// Beats in a bar, by its own count.
+    fn per(&self) -> f64 {
+        self.told.map_or(4.0, |c| c.per as f64)
+    }
+
+    /// Which bar it is by its own count.
+    fn own_bar(&self) -> i64 {
+        ((self.beats - self.start + 0.02) / self.per()).floor() as i64
+    }
+
     /// Works with Auto off too: the ear never stops.
     pub fn thinking(&self, ear: &Ear, t: f32) -> Thinking {
         let playing = ear.sound > SILENT;
@@ -254,11 +292,33 @@ impl Auto {
         });
         let per = place.map_or(4, |(_, p)| p.per);
         let phrase = self.phrase.max(1);
+        let told = self.told.filter(|_| self.on);
+        let (into, per) = match told {
+            Some(c) => {
+                let into = (self.beats - self.start + 0.02).max(0.0) as i64;
+                let all = 4 * phrase * c.per as i64;
+                (Some((into % all) as u32), c.per)
+            }
+            None => (into, per),
+        };
+        let asked = told.is_some_and(|c| c.holding);
         let sure = place.map(|(_, p)| [p.bar_sure, p.sure[0], p.sure[1], p.sure[2]]);
         let bar = self.in_form.unwrap_or(self.bar);
         let next = phrase - bar.rem_euclid(phrase);
         let plan = (self.on && self.mood != Mood::Silent).then(|| {
-            let sure = place.map_or([1.0; 3], |(_, p)| p.sure);
+            if asked {
+                let left = (ASKED_BARS - self.bar).max(1);
+                let how = match self.mood {
+                    Mood::Big => "hard",
+                    Mood::Lull => "soft",
+                    _ => "mid",
+                };
+                let bars = if left == 1 { "bar" } else { "bars" };
+                return format!("Going {how} for {left} more {bars}");
+            }
+            let sure = place
+                .filter(|_| told.is_none())
+                .map_or([1.0; 3], |(_, p)| p.sure);
             let what = match self.size(bar + next, next, sure) {
                 Size::Scene => "Whole new scene",
                 Size::Colours => "New colours and movement",
@@ -272,6 +332,7 @@ impl Auto {
         Thinking {
             on: self.on,
             mood: self.mood,
+            asked,
             next: next as u32,
             plan,
             beat: into.map(|b| b % per + 1),
@@ -400,8 +461,9 @@ impl Auto {
         let beats = beats.unwrap_or(t as f64 * 2.0);
         if had != self.had_tempo {
             self.had_tempo = had;
-            self.start = beats.round() - (self.bar.max(0) * 4) as f64;
+            self.start = beats.round() - self.bar.max(0) as f64 * self.per();
         }
+        self.beats = beats;
         self.awake += dt;
         self.major = ear.feel.major;
         self.held += dt;
@@ -426,6 +488,47 @@ impl Auto {
             self.run += 1;
         } else if since_kick > beat * 2.5 {
             self.run = 0;
+        }
+
+        if let Some(mood) = self.asked.take() {
+            if self.mood == Mood::Silent {
+                self.awake = 0.0;
+                self.level = 0.0;
+            }
+            self.told = Some(Told {
+                per: ear.place.map_or(4, |p| p.per),
+                bpm: ear.bpm,
+                holding: true,
+                heard: false,
+            });
+            // Nobody presses exactly on it.
+            self.start = if had { beats.round() } else { beats };
+            self.bar = 0;
+            self.in_form = None;
+            self.fresh = false;
+            self.mood = mood;
+            self.mood_for = 0.0;
+            self.held = 0.0;
+            self.new_scene();
+            let (why, over) = match mood {
+                Mood::Big => ("You said go hard", 80),
+                Mood::Lull => ("You said go soft", 500),
+                _ => ("You said go mid", 150),
+            };
+            self.note(t, why);
+            return fade(over);
+        }
+        if let Some(mut c) = self.told.filter(|c| c.holding) {
+            c.heard |= self.quiet_for == 0.0;
+            let stopped = c.heard && self.quiet_for > ASKED_STOP;
+            c.holding = self.own_bar() < ASKED_BARS && !stopped;
+            self.told = Some(c);
+            if c.holding {
+                self.bar = self.own_bar().max(0);
+                return None;
+            }
+            // From here it goes by the music again, straight away.
+            self.mood_for = MOOD_BARS * bar_secs + 1.0;
         }
 
         let gap = if self.awake < STARTING && self.mood != Mood::Silent {
@@ -469,6 +572,7 @@ impl Auto {
             self.level = 0.0;
             self.mood = Mood::Groove;
             self.awake = 0.0;
+            self.told = None;
             self.start = beats.round();
             self.bar = 0;
             self.held = 0.0;
@@ -488,6 +592,7 @@ impl Auto {
                 self.mood_for = 0.0;
                 self.level = 0.0;
                 self.mood = Mood::Big;
+                self.told = None;
                 self.start = beats.round() - 1.0;
                 self.bar = 0;
                 self.held = 0.0;
@@ -507,12 +612,24 @@ impl Auto {
         // By the music's own sections if it knows the 1, or else its own count.
         let place = ear.beat.zip(ear.place).filter(|(_, p)| p.bar_sure > 0.08);
         let was = (self.in_form, self.bar);
-        self.bar = ((beats - self.start + 0.02) / 4.0).floor() as i64;
+        self.bar = self.own_bar();
+        self.phrase = place.map_or(8, |(_, p)| p.phrase as i64);
+        // What it was told holds for a whole section, unless the tempo it was
+        // counted at was wrong. A couple of bars on, so as not to miss a change.
+        if let Some(c) = self.told {
+            let same = match (c.bpm, ear.bpm) {
+                (Some(a), Some(b)) => (b / a - 1.0).abs() < 0.15,
+                _ => true,
+            };
+            if !same || self.bar > 4 * self.phrase + 1 {
+                self.told = None;
+            }
+        }
+        let place = place.filter(|_| self.told.is_none());
         self.in_form = place.map(|(b, p)| {
             let into = b.beats_at(t as f64) - p.top as f64 + 0.02;
             ((into / p.per as f64).floor() as i64).rem_euclid(4 * p.phrase as i64)
         });
-        self.phrase = place.map_or(8, |(_, p)| p.phrase as i64);
         let (bar, moved, sure) = match (self.in_form, place) {
             (Some(bar), Some((_, p))) => (bar, was.0 != Some(bar), p.sure),
             _ => (self.bar, self.bar > was.1, [1.0; 3]),
@@ -1098,5 +1215,66 @@ mod tests {
             // But they do get a turn.
             assert!(alone > 20, "{alone}");
         }
+    }
+
+    #[test]
+    fn a_mood_asked_for_starts_on_the_1_and_lasts_eight_bars() {
+        for (mood, loud) in [(Mood::Big, -8.0), (Mood::Groove, -8.0), (Mood::Lull, 6.0)] {
+            let (mut a, mut t) = (Auto::start(9), 0.0f32);
+            // The music's own 1 is two beats off from where it's asked for.
+            let mut go = |a: &mut Auto, to: f32| {
+                let mut changed = vec![];
+                while t < to {
+                    t += 0.025;
+                    let ear = sectioned(t, 2, [0.5; 3], loud);
+                    if a.listen(&ear, Some(t as f64 * 2.0), t, 0.025).is_some() {
+                        changed.push(t);
+                    }
+                }
+                (changed, a.thinking(&sectioned(t, 2, [0.5; 3], loud), t))
+            };
+            go(&mut a, 30.1);
+            a.ask(mood);
+            // Straight away, a little after the beat.
+            let (changed, now) = go(&mut a, 30.15);
+            assert!(changed.len() == 1 && now.asked, "{changed:?}");
+            assert_eq!((now.beat, now.bar, now.mood), (Some(1), Some(1), mood));
+            let (changed, now) = go(&mut a, 45.8);
+            assert!(changed.is_empty() && now.asked, "{changed:?}");
+            assert_eq!((now.beat, now.bar, now.mood), (Some(4), Some(8), mood));
+            // Then it goes by the music again, on that same 1.
+            let (changed, now) = go(&mut a, 46.2);
+            assert_eq!((now.beat, now.bar, now.asked), (Some(1), Some(9), false));
+            assert!(changed.len() == 1 && now.mood != Mood::Big, "{now:?}");
+        }
+    }
+
+    #[test]
+    fn a_mood_asked_for_works_in_silence_and_ends_when_the_music_does() {
+        let quiet = Ear {
+            on: true,
+            ..Ear::default()
+        };
+        let (mut a, mut t) = (Auto::start(9), 0.0f32);
+        let mut go = |a: &mut Auto, secs: f32, ear: &Ear| {
+            let to = t + secs;
+            while t < to {
+                t += 0.025;
+                a.listen(ear, None, t, 0.025);
+            }
+            a.mood
+        };
+        assert_eq!(go(&mut a, 5.0, &quiet), Mood::Silent);
+        a.ask(Mood::Big);
+        assert_eq!(go(&mut a, 15.0, &quiet), Mood::Big);
+        assert_eq!(go(&mut a, 3.0, &quiet), Mood::Silent);
+        a.ask(Mood::Big);
+        let loud = Ear {
+            sound: 0.1,
+            ..quiet.clone()
+        };
+        assert_eq!(go(&mut a, 5.0, &loud), Mood::Big);
+        assert_eq!(go(&mut a, 1.5, &quiet), Mood::Big);
+        assert_eq!(go(&mut a, 1.0, &quiet), Mood::Silent);
     }
 }
