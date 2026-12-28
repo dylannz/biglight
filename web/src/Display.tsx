@@ -163,7 +163,7 @@ function Tempo({ frame }: { frame: Frame }) {
         {follow && <i className={`ds-kick ${beat ? 'on' : ''}`} />}
       </small>
       {follow && ear?.problem ? ear.problem : tempo ? `${tempo.toFixed(1)} bpm` : follow ? 'Listening…' : 'Off'}
-      {follow && frame.times && frame.times !== 1 ? ` ×${frame.times}` : ''}
+      {follow && frame.hits ? ', every kick' : frame.times && frame.times !== 1 ? ` ×${frame.times}` : ''}
     </span>
   )
 }

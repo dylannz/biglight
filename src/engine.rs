@@ -37,12 +37,19 @@ pub struct Clock {
     pub secs: f32,
     /// Beats so far, and beats a second.
     pub beat: Option<(f32, f32)>,
+    /// Flashing on each kick as it's heard: how many so far, and the seconds
+    /// since the last.
+    pub kick: Option<(u32, f32)>,
 }
 
 impl Clock {
     #[cfg(test)]
     fn free(secs: f32) -> Self {
-        Self { secs, beat: None }
+        Self {
+            secs,
+            beat: None,
+            kick: None,
+        }
     }
 
     /// How many times something has gone round that takes `beats` beats, or
@@ -92,6 +99,32 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock, mixes: bool)
     let len = palette.len();
     let n = n.max(1);
     let rounds = |beats: f32| clock.rounds(layer.speed, beats, 6.0);
+    let color = match (layer.effect, clock.kick) {
+        // On the kicks themselves, wherever they fall.
+        (Effect::Strobe, Some((_, since))) => {
+            Some(if since < 0.1 { palette[0] } else { Rgb::BLACK })
+        }
+        (Effect::Pulse, Some((_, since))) => {
+            Some(palette[i % len].scale(0.12 + 0.88 * (-since / 0.22).exp()))
+        }
+        (Effect::Chase, Some((kicks, _))) => {
+            let (lap, at) = (kicks as usize / n, kicks as usize % n);
+            let level = if i == at { 1.0 } else { 0.0 };
+            Some(palette[lap % len].scale(level))
+        }
+        (Effect::Sparkle, Some((kicks, since))) => {
+            let level = if hash(i as u32, kicks) < 0.3 {
+                0.15 + 0.85 * (1.0 - since / 0.4).max(0.0)
+            } else {
+                0.15
+            };
+            Some(palette[(hash(kicks, i as u32) * len as f32) as usize % len].scale(level))
+        }
+        _ => None,
+    };
+    if let Some(c) = color {
+        return c.scale(layer.brightness.clamp(0.0, 1.0));
+    }
     let color = match layer.effect {
         Effect::Solid => palette[0],
         Effect::Split => palette[i % len],
@@ -541,8 +574,16 @@ pub struct Live {
     /// What the audio input hears, and whether the lights keep time with it.
     pub ear: crate::listen::Ear,
     pub follow: bool,
-    /// Lights go at this many times the beat that's heard: a half, 1 or 2.
+    /// Effects go at this many times the beat: a quarter is once a bar.
+    /// Movement keeps its own pace.
     pub times: f32,
+    /// Flash on each kick that's heard instead.
+    pub hits: bool,
+    kicks: (u32, f32),
+    /// Half beats to shift by, when the beat has been put in the wrong place.
+    pub shift: u8,
+    /// Milliseconds to land earlier (or, below 0, later).
+    pub early: f32,
     /// Bumped to have the listener work the tempo out afresh.
     pub listen_again: u32,
     /// Only these lights (when any), these left dark, these kept one colour.
@@ -581,6 +622,10 @@ impl Default for Live {
             ear: Default::default(),
             follow: false,
             times: 1.0,
+            hits: false,
+            kicks: (0, -10.0),
+            shift: 0,
+            early: 0.0,
             listen_again: 0,
             solo: BTreeSet::new(),
             out: BTreeSet::new(),
@@ -598,6 +643,12 @@ fn lerp_aim(a: Option<(f32, f32)>, b: Option<(f32, f32)>, t: f32) -> Option<(f32
 }
 
 impl Live {
+    /// Someone tapped: that was a beat, whatever it had counted to.
+    pub fn tap(&mut self) {
+        self.beats = self.beats.round();
+        self.shift = 0;
+    }
+
     /// The colour a light (or the first head of it) is showing, before master.
     pub fn color_of(&self, id: &str) -> Rgb {
         self.last
@@ -641,7 +692,7 @@ impl Live {
 
         let heard = self.ear.beat.filter(|_| self.follow);
         if let Some(b) = heard {
-            self.tempo = Some(b.bpm as f32 * self.times);
+            self.tempo = Some(b.bpm as f32);
         }
         let per_sec = self.tempo.filter(|b| *b > 0.0).map(|b| b / 60.0);
         let on = (per_sec.unwrap_or(0.0) * dt) as f64;
@@ -649,12 +700,24 @@ impl Live {
         if let Some(b) = heard {
             // Ease onto the beat that's heard, a little fast or slow, so
             // nothing on stage ever jumps.
-            let off = b.beats_at(t as f64) * self.times as f64 - self.beats;
+            let off = b.beats_at(t as f64 + self.early as f64 / 1000.0) - self.beats;
             self.beats += (off - off.round()).clamp(-0.15 * on, 0.15 * on);
         }
-        let clock = Clock {
+        if self.kicks.0 != self.ear.kicks {
+            self.kicks = (self.ear.kicks, t);
+        }
+        let moves = Clock {
             secs: t,
             beat: per_sec.map(|p| (self.beats as f32, p)),
+            kick: None,
+        };
+        let clock = Clock {
+            secs: t,
+            beat: per_sec.map(|p| {
+                let beats = (self.beats + self.shift as f64 * 0.5) * self.times as f64;
+                (beats as f32, p * self.times)
+            }),
+            kick: (self.follow && self.hits).then_some((self.kicks.0, t - self.kicks.1)),
         };
 
         let look = self.look.clone();
@@ -740,7 +803,7 @@ impl Live {
                                 side: (2 * rank + 1) as f32 / movers.max(1) as f32 - 1.0,
                                 shared: layer.only.len() != 1,
                             };
-                            let (x, y, z) = target_point(layer, target, place, clock, room);
+                            let (x, y, z) = target_point(layer, target, place, moves, room);
                             floor_z = room.floor_at(x, y);
                             aimed_at = Some((x, y, z));
                             let near = before.aim.unwrap_or((0.0, 0.0));
@@ -1122,6 +1185,7 @@ mod tests {
         Clock {
             secs: 0.0,
             beat: Some((beats, bpm / 60.0)),
+            kick: None,
         }
     }
 
@@ -1223,6 +1287,7 @@ mod tests {
         let clock = |beats: f32, bpm: f32| Clock {
             secs: 0.0,
             beat: Some((beats, bpm / 60.0)),
+            kick: None,
         };
         let l = Layer {
             effect: Effect::Pulse,
@@ -1262,8 +1327,37 @@ mod tests {
         let fast = Clock {
             secs: 0.0,
             beat: Some((1.0, 3.0)),
+            kick: None,
         };
         assert!(fast.rounds(1.0, 8.0, FASTEST_SWEEP) * 3.0 <= FASTEST_SWEEP);
+    }
+
+    #[test]
+    fn flashes_on_each_kick_when_asked() {
+        let strobe = Layer {
+            effect: Effect::Strobe,
+            ..layer("#ffffff", Area::default())
+        };
+        let lit = |since: f32| {
+            let c = Clock {
+                kick: Some((3, since)),
+                ..clock(0.6, 120.0)
+            };
+            layer_color(&strobe, 0, 1, c, true).r > 0.5
+        };
+        assert!(lit(0.0) && lit(0.08) && !lit(0.12) && !lit(5.0));
+    }
+
+    #[test]
+    fn a_tap_puts_the_beat_there() {
+        let mut live = Live {
+            tempo: Some(120.0),
+            ..Live::default()
+        };
+        frame(&mut live, &[], 0.3);
+        frame(&mut live, &[], 0.6);
+        live.tap();
+        assert_eq!(live.beats.fract(), 0.0);
     }
 
     #[test]
@@ -1335,6 +1429,7 @@ mod tests {
             let clock = Clock {
                 secs: 0.0,
                 beat: Some((beats, 2.0)),
+                kick: None,
             };
             layer_color(&l, 0, 1, clock, mixes)
         };

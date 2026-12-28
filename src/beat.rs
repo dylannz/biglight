@@ -13,6 +13,10 @@ use std::f64::consts::TAU;
 /// The low end a kick drum lives in, in Hz.
 const KICK_LOW: f32 = 38.0;
 const KICK_HIGH: f32 = 110.0;
+/// The click of its beater, or the start of its sweep down. A bass note has
+/// the low end without this, a hat or a snare this without the low end.
+const CLICK_LOW: f32 = 120.0;
+const CLICK_HIGH: f32 = 400.0;
 /// Quieter than this (of full scale) is hum, not music.
 const SILENCE: f32 = 0.002;
 /// Two kicks can't be closer than this, in seconds.
@@ -23,15 +27,30 @@ const FASTEST: f64 = 180.0;
 /// How far back kicks count, and how fast they matter less, in seconds.
 const MEMORY: f64 = 12.0;
 const FADES: f64 = 4.0;
+/// Onsets a second.
+const ONSETS: f64 = 200.0;
 const OCTAVE_PENALTY: f64 = 0.12;
 /// How well the kicks must fit a beat (0 to 1) to believe it.
 const BELIEVE: f64 = 0.47;
+/// With no beat yet, this much will do if it stays the best for a while.
+const SETTLE: f64 = 0.33;
 /// How much better another tempo must fit to be considered over this one.
 const STICKS: f64 = 0.07;
 /// The last few seconds alone show a change of tempo soonest, before the
 /// kicks from the old one have faded: how many seconds, how much better
 /// another tempo must fit them, and for how long.
 const LATELY: f64 = 4.2;
+const LATELY_BARS: f64 = 7.0;
+/// The same again for when all of the sound is heard, not only the kicks.
+/// Tuned on what ace heard of real dance tracks: bass notes between the
+/// kicks, and kicks three sixteenths apart.
+const HEARD_BELIEVE: f64 = 0.5;
+const HEARD_SETTLE: f64 = 0.45;
+const HEARD_STICKS: f64 = 0.05;
+const HEARD_BETTER: f64 = 0.2;
+const HEARD_FOR: f64 = 2.0;
+/// Music that repeats this well each bar leaves no doubt.
+const REPEATS_WELL: f64 = 0.6;
 const LATELY_BETTER: f64 = 0.12;
 const LATELY_FOR: f64 = 1.5;
 /// With nothing else to go on.
@@ -85,8 +104,21 @@ pub struct KickFinder {
     /// Each side on its own: a balanced lead in a stereo socket has one side
     /// upside down, and adding them would cancel the music out.
     sides: [[Biquad; 3]; 2],
+    clicks: [[Biquad; 3]; 2],
     /// How loud the low end is: up at once, down over about 50 ms.
     loud: f32,
+    click: f32,
+    /// Everything above the click: snares and hats, for how the bar repeats.
+    highs: [Biquad; 2],
+    high: f32,
+    /// How suddenly each of the three got louder just now, against its own
+    /// biggest lately, added up.
+    before: [VecDeque<f32>; 3],
+    most: [f32; 3],
+    onset: Option<f32>,
+    /// How much the low end alone jumped, over the last 25 ms: a hat over a
+    /// held bass note isn't a kick.
+    jumps: VecDeque<f32>,
     fall: f32,
     step: usize,
     n: u64,
@@ -106,10 +138,26 @@ impl KickFinder {
             Biquad::new(r, KICK_HIGH, false),
             Biquad::new(r, KICK_HIGH, false),
         ];
+        let click = [
+            Biquad::new(r, CLICK_LOW, true),
+            Biquad::new(r, CLICK_LOW, true),
+            Biquad::new(r, CLICK_HIGH, false),
+        ];
         Self {
             rate: rate as f64,
             sides: [side.clone(), side],
+            clicks: [click.clone(), click],
             loud: 0.0,
+            click: 0.0,
+            highs: [
+                Biquad::new(r, CLICK_HIGH, true),
+                Biquad::new(r, CLICK_HIGH, true),
+            ],
+            high: 0.0,
+            before: Default::default(),
+            most: [0.0; 3],
+            onset: None,
+            jumps: VecDeque::new(),
             fall: (-1.0 / (0.05 * r)).exp(),
             step: (rate / 200) as usize,
             n: 0,
@@ -118,6 +166,11 @@ impl KickFinder {
             rising: None,
             last: -1.0,
         }
+    }
+
+    /// How much started just now, for the beat finder; every 5 ms.
+    pub fn onset(&mut self) -> Option<f32> {
+        self.onset.take()
     }
 
     /// How loud the low end is now, 0 to 1.
@@ -137,19 +190,51 @@ impl KickFinder {
             low = low.max(y.abs());
         }
         self.loud = low.max(self.loud * self.fall);
+        let mut click = 0f32;
+        for (side, x) in self.clicks.iter_mut().zip([left, right]) {
+            let y = side.iter_mut().fold(x, |x, f| f.run(x));
+            click = click.max(y.abs());
+        }
+        self.click = click.max(self.click * self.fall);
+        // One side will do.
+        let high = self.highs.iter_mut().fold(left, |x, f| f.run(x)).abs();
+        self.high = high.max(self.high * self.fall);
         self.n += 1;
         if !self.n.is_multiple_of(self.step as u64) {
             return None;
         }
 
+        let mut onset = 0.0;
+        for (i, v) in [self.loud, self.click, self.high].into_iter().enumerate() {
+            let before = &mut self.before[i];
+            let rise = v - before.iter().copied().fold(v, f32::min);
+            before.push_back(v);
+            if before.len() > 3 {
+                before.pop_front();
+            }
+            self.most[i] = (self.most[i] * 0.9988).max(rise);
+            if i == 0 {
+                self.jumps.push_back(rise / self.most[0].max(SILENCE));
+                if self.jumps.len() > 5 {
+                    self.jumps.pop_front();
+                }
+            }
+            if rise > SILENCE * 0.2 {
+                onset += rise / self.most[i];
+            }
+        }
+        self.onset = Some(onset);
+
         let at = self.secs();
-        let floor = self.recent.iter().copied().fold(self.loud, f32::min);
-        self.recent.push_back(self.loud);
+        // Both at once, or it isn't a kick.
+        let hit = (self.loud * self.click).sqrt();
+        let floor = self.recent.iter().copied().fold(hit, f32::min);
+        self.recent.push_back(hit);
         if self.recent.len() > 6 {
             self.recent.pop_front();
         }
-        let rise = self.loud - floor;
-        self.biggest = (self.biggest * 0.9988).max(rise); // forgets over about 4 s
+        let rise = hit - floor;
+        self.biggest = (self.biggest * 0.9997).max(rise); // forgets over about 15 s
 
         if let Some((began, most)) = &mut self.rising {
             *most = most.max(rise);
@@ -167,7 +252,8 @@ impl KickFinder {
         // A jump, not a held bass note's ripple, and a big one for this music.
         if rise > SILENCE
             && rise > self.biggest * 0.35
-            && self.loud > floor * 1.7
+            && hit > floor * 1.7
+            && self.jumps.iter().any(|j| *j > 0.2)
             && at - self.last > TOO_SOON
         {
             self.rising = Some((at, rise));
@@ -193,6 +279,8 @@ impl Beat {
 /// Works out the tempo and the beat from kicks.
 pub struct BeatFinder {
     kicks: VecDeque<Kick>,
+    /// Everything that started, kick or not, every 5 ms up to now.
+    onsets: VecDeque<f32>,
     /// The tempo to lean towards when several fit: the tapped one, if any.
     pub expect: Option<f64>,
     beat: Option<Beat>,
@@ -224,7 +312,7 @@ fn fit(kicks: &VecDeque<Kick>, now: f64, bpm: f64) -> (f64, f64) {
 /// little for leaving no beats empty, so a plain four isn't read as eight, and
 /// how well they repeat every four beats, which gives away a kick that mostly
 /// dodges the beat.
-fn explains(kicks: &VecDeque<Kick>, now: f64, bpm: f64) -> f64 {
+fn explains(kicks: &VecDeque<Kick>, now: f64, bpm: f64, bars: Option<&(Bars, f64)>) -> f64 {
     let on = fit(kicks, now, bpm).0;
     let all: f64 = kicks
         .iter()
@@ -235,7 +323,75 @@ fn explains(kicks: &VecDeque<Kick>, now: f64, bpm: f64) -> f64 {
         + 0.35 * fit(kicks, now, bpm * 2.0).0
         + 0.15 * fit(kicks, now, bpm * 4.0).0
         + 0.1 * filled;
+    // The whole sound repeating each bar says more than the kicks alone: three
+    // sixteenths at a time look like a faster beat until the bar comes round.
+    if let Some((bars, best)) = bars.filter(|(_, best)| *best > 0.1) {
+        if let Some(repeat) = bars.at(bpm) {
+            let empty = 0.05 * (1.0 - filled);
+            return 0.45 * placed - empty + 0.55 * repeat / best.max(REPEATS_WELL);
+        }
+    }
     0.65 * placed + 0.35 * repeats(kicks, now, bpm, placed)
+}
+
+/// How well the last so many seconds of music repeat after each length of bar.
+struct Bars {
+    /// By how many onsets later, 1 for the best there is.
+    repeats: Vec<f64>,
+}
+
+impl Bars {
+    fn new(onsets: &VecDeque<f32>, secs: f64) -> Option<Self> {
+        let n = onsets.len().min((secs * ONSETS) as usize);
+        if (n as f64) < 3.5 * ONSETS {
+            return None;
+        }
+        // Blurred a little: nobody plays to 5 ms.
+        let raw: Vec<f32> = onsets.iter().skip(onsets.len() - n).copied().collect();
+        let mut x: Vec<f32> = (0..n)
+            .map(|i| {
+                let at = |d: isize| raw[(i as isize + d).clamp(0, n as isize - 1) as usize];
+                at(0) + 0.6 * (at(-1) + at(1)) + 0.25 * (at(-2) + at(2))
+            })
+            .collect();
+        let mean = x.iter().sum::<f32>() / n as f32;
+        x.iter_mut().for_each(|v| *v -= mean);
+        let power = x.iter().map(|v| v * v).sum::<f32>() / n as f32;
+        if power <= 1e-6 {
+            return None;
+        }
+        // Needs a second and a half of overlap to mean anything.
+        let longest = n - (1.5 * ONSETS) as usize;
+        let after = |lag: usize| -> f64 {
+            let sum: f32 = x[lag..].iter().zip(&x).map(|(a, b)| a * b).sum();
+            (sum / (n - lag) as f32 / power) as f64
+        };
+        let shortest = (240.0 / FASTEST * ONSETS) as usize - 2;
+        let mut repeats = vec![0.0; longest];
+        for (lag, r) in repeats.iter_mut().enumerate().skip(shortest) {
+            *r = after(lag).max(0.0);
+        }
+        Some(Self { repeats })
+    }
+
+    /// 0 to about 1; none if this bar is too long to tell yet.
+    fn at(&self, bpm: f64) -> Option<f64> {
+        let near = |bars: f64| {
+            let lag = (240.0 / bpm * bars * ONSETS).round() as usize;
+            let around = self.repeats.get(lag - 1..=lag + 1)?;
+            Some(around.iter().copied().fold(0.0, f64::max))
+        };
+        let one = near(1.0)?;
+        Some(near(2.0).map_or(one, |two| (one + two) / 2.0))
+    }
+
+    fn best(&self) -> f64 {
+        (0..)
+            .map(|i| SLOWEST + i as f64 * 0.4)
+            .take_while(|bpm| *bpm <= FASTEST)
+            .filter_map(|bpm| self.at(bpm))
+            .fold(0.0, f64::max)
+    }
 }
 
 /// How many kicks also came four beats earlier (0 to 1), leaning on `guess`
@@ -263,6 +419,7 @@ impl BeatFinder {
     pub fn new() -> Self {
         Self {
             kicks: VecDeque::new(),
+            onsets: VecDeque::new(),
             expect: None,
             beat: None,
             maybe: None,
@@ -286,6 +443,14 @@ impl BeatFinder {
         self.lost = 0.0;
     }
 
+    /// What `KickFinder::onset` gave.
+    pub fn hear(&mut self, onset: f32) {
+        self.onsets.push_back(onset);
+        if self.onsets.len() > (MEMORY * ONSETS) as usize {
+            self.onsets.pop_front();
+        }
+    }
+
     pub fn kick(&mut self, k: Kick) {
         let now = k.at;
         self.kicks.push_back(k);
@@ -295,21 +460,31 @@ impl BeatFinder {
             return;
         }
 
-        let search = |kicks: &VecDeque<Kick>, lo: f64, hi: f64, towards: f64| {
-            let steps = ((hi - lo) / 0.2) as usize;
-            (0..=steps)
-                .map(|i| {
-                    let bpm = lo + i as f64 * 0.2;
-                    let fits = explains(kicks, now, bpm);
-                    (
-                        bpm,
-                        fits,
-                        fits - OCTAVE_PENALTY * (bpm / towards).log2().abs(),
-                    )
-                })
-                .max_by(|a, b| a.2.total_cmp(&b.2))
-                .unwrap()
+        let bars = |secs: f64| {
+            Bars::new(&self.onsets, secs).map(|b| {
+                let best = b.best();
+                (b, best)
+            })
         };
+        let all_bars = bars(MEMORY);
+        // Hearing all of the music, or only told of the kicks.
+        let whole = all_bars.is_some();
+        let search =
+            |kicks: &VecDeque<Kick>, bars: Option<&(Bars, f64)>, lo: f64, hi: f64, towards: f64| {
+                let steps = ((hi - lo) / 0.2) as usize;
+                (0..=steps)
+                    .map(|i| {
+                        let bpm = lo + i as f64 * 0.2;
+                        let fits = explains(kicks, now, bpm, bars);
+                        (
+                            bpm,
+                            fits,
+                            fits - OCTAVE_PENALTY * (bpm / towards).log2().abs(),
+                        )
+                    })
+                    .max_by(|a, b| a.2.total_cmp(&b.2))
+                    .unwrap()
+            };
         // A new song may well be slower or faster than this one, so lean
         // halfway back to a usual tempo, or slow ones get read as double.
         let towards = match self.beat {
@@ -326,12 +501,17 @@ impl BeatFinder {
                 .filter(|k| now - k.at < LATELY)
                 .collect();
             if lately.len() >= 5 && now - lately[0].at > LATELY * 0.7 {
-                let (other, fits, _) = search(&lately, SLOWEST, FASTEST, towards);
-                let (_, same, _) = search(&lately, beat.bpm * 0.97, beat.bpm * 1.03, beat.bpm);
-                if fits > 0.5 && fits > same + LATELY_BETTER {
+                let bars = bars(LATELY_BARS);
+                let bars = bars.as_ref();
+                let (other, fits, _) = search(&lately, bars, SLOWEST, FASTEST, towards);
+                let (_, same, _) =
+                    search(&lately, bars, beat.bpm * 0.97, beat.bpm * 1.03, beat.bpm);
+                if fits > 0.5 && fits > same + if whole { HEARD_BETTER } else { LATELY_BETTER } {
                     self.lost += gap;
-                    if self.lost >= LATELY_FOR {
+                    if self.lost >= if whole { HEARD_FOR } else { LATELY_FOR } {
                         self.kicks = lately;
+                        let old = self.onsets.len().saturating_sub((LATELY * ONSETS) as usize);
+                        self.onsets.drain(..old);
                         self.lost = 0.0;
                         self.maybe = None;
                         self.place(now, other);
@@ -342,25 +522,46 @@ impl BeatFinder {
                 }
             }
         }
-        let (best, fits, _) = search(&self.kicks, SLOWEST, FASTEST, towards);
+        let (best, fits, _) = search(&self.kicks, all_bars.as_ref(), SLOWEST, FASTEST, towards);
 
         if let Some(beat) = self.beat {
             // Following: the same tempo, a touch faster or slower, unless
             // another has clearly fitted better for a while (a new song).
-            let (near, near_fits, _) =
-                search(&self.kicks, beat.bpm * 0.96, beat.bpm * 1.04, beat.bpm);
-            if near_fits > fits - STICKS && near_fits > 0.4 {
+            let (near, near_fits, _) = search(
+                &self.kicks,
+                all_bars.as_ref(),
+                beat.bpm * 0.96,
+                beat.bpm * 1.04,
+                beat.bpm,
+            );
+            if near_fits > fits - (if whole { HEARD_STICKS } else { STICKS }) && near_fits > 0.4 {
                 self.doubt(gap);
                 let bpm = beat.bpm + (near - beat.bpm) * 0.4;
                 self.place(now, bpm);
                 return;
             }
         }
-        if fits < BELIEVE {
+        if fits
+            < if self.beat.is_some() {
+                if whole {
+                    HEARD_BELIEVE
+                } else {
+                    BELIEVE
+                }
+            } else if whole {
+                HEARD_SETTLE
+            } else {
+                SETTLE
+            }
+        {
             self.doubt(gap);
             return;
         }
-        let wait = if self.beat.is_some() { 3.0 } else { 0.8 };
+        let wait = if self.beat.is_none() && fits >= BELIEVE {
+            0.8
+        } else {
+            3.0
+        };
         match self.maybe {
             Some((bpm, so_far)) if (best / bpm - 1.0).abs() < 0.04 => {
                 self.maybe = Some((best, so_far + gap));
@@ -383,8 +584,44 @@ impl BeatFinder {
 
     /// The beat at this tempo, on the kicks, counting on from before.
     fn place(&mut self, now: f64, bpm: f64) {
-        let into = -fit(&self.kicks, now, bpm).1; // how far into a beat now is
         let count = self.beat.map_or(0.0, |b| b.beats_at(now));
+        // Where it was, unless somewhere else has clearly more kicks: a busy
+        // bar shouldn't have it hopping about.
+        let was = (now, count);
+        let score = |phase: f64, same: bool| {
+            let mut near = 0.0;
+            for k in &self.kicks {
+                let w = k.strength * ((k.at - now) / FADES).exp();
+                let off = (k.at - now) * bpm / 60.0 + phase;
+                let off = off - off.round();
+                // Right on some kicks, and with the others about it.
+                near += w * (0.8 * (-(off / 0.07).powi(2)).exp() + 0.5 * (TAU * off).cos());
+            }
+            near * if same { 1.25 } else { 1.0 }
+        };
+        let (mut into, _) = (0..48)
+            .map(|i| {
+                let phase = i as f64 / 48.0;
+                let from = phase - was.1;
+                let same = self.beat.is_some() && (from - from.round()).abs() < 0.07;
+                (phase, score(phase, same))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        // Then the middle of the kicks that are there.
+        let (mut by, mut all) = (0.0, 0.0);
+        for k in &self.kicks {
+            let off = (k.at - now) * bpm / 60.0 + into;
+            let off = off - off.round();
+            if off.abs() < 0.1 {
+                let w = k.strength * ((k.at - now) / FADES).exp();
+                by += w * off;
+                all += w;
+            }
+        }
+        if all > 0.0 {
+            into -= by / all;
+        }
         let beats = (count - into).round() + into;
         self.beat = Some(Beat {
             at: now,
@@ -432,7 +669,11 @@ mod tests {
         let mut beat = BeatFinder::new();
         let mut kicks = vec![];
         for x in audio {
-            if let Some(k) = ear.feed(*x, *x) {
+            let kick = ear.feed(*x, *x);
+            if let Some(o) = ear.onset() {
+                beat.hear(o);
+            }
+            if let Some(k) = kick {
                 kicks.push(k);
                 beat.kick(k);
             }
@@ -658,6 +899,48 @@ mod tests {
         for (from, to) in [(125.0, 90.0), (123.0, 82.0)] {
             assert!(takes_up(0, from, to).0.is_some_and(|s| s < 6.0));
         }
+    }
+
+    #[test]
+    fn takes_up_a_new_tempo_from_real_sound() {
+        let mut slow = vec![];
+        for kind in 0..4 {
+            for (from, to) in [
+                (125.0, 132.0),
+                (125.0, 104.0),
+                (100.0, 128.0),
+                (128.0, 90.0),
+            ] {
+                let mut at: Vec<f64> = tune(kind, from, 14.0);
+                at.extend(tune(kind, to, 14.0).iter().map(|t| t + 14.0));
+                let audio = band(&at, 28.0, 1.0);
+                let mut ear = KickFinder::new(RATE);
+                let mut beat = BeatFinder::new();
+                let mut since = None;
+                for x in audio {
+                    let kick = ear.feed(x, x);
+                    if let Some(o) = ear.onset() {
+                        beat.hear(o);
+                    }
+                    if let Some(k) = kick {
+                        beat.kick(k);
+                        if k.at > 14.0 {
+                            let right =
+                                beat.beat().is_some_and(|b| (b.bpm / to - 1.0).abs() < 0.02);
+                            since = if right {
+                                since.or(Some(k.at - 14.0))
+                            } else {
+                                None
+                            };
+                        }
+                    }
+                }
+                if since.is_none_or(|s| s > 10.0) {
+                    slow.push((kind, from, to, since));
+                }
+            }
+        }
+        assert!(slow.len() <= 1, "{slow:?}");
     }
 
     #[test]

@@ -79,15 +79,25 @@ export function LightsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let socket: WebSocket | null = null
     let closed = false
+    let heard = Date.now()
     let retry: ReturnType<typeof setTimeout>
     const connect = () => {
+      clearTimeout(retry)
+      // Only the newest counts: an old one may take its time to notice it's dead.
+      const old = socket
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      socket = new WebSocket(`${proto}://${location.host}/api/live`)
-      socket.onopen = () => {
+      const mine = new WebSocket(`${proto}://${location.host}/api/live`)
+      socket = mine
+      old?.close()
+      heard = Date.now()
+      mine.onopen = () => {
+        if (socket !== mine) return
         setOnline(true)
         reload()
       }
-      socket.onmessage = (e) => {
+      mine.onmessage = (e) => {
+        if (socket !== mine) return
+        heard = Date.now()
         const f = JSON.parse(e.data) as Frame
         // A new version of the app was installed on the light box: load it.
         if (f.build) {
@@ -96,26 +106,33 @@ export function LightsProvider({ children }: { children: ReactNode }) {
         }
         setFrame(f)
       }
-      socket.onclose = () => {
+      mine.onclose = () => {
+        if (socket !== mine) return
         setOnline(false)
         if (!closed) retry = setTimeout(connect, 1500)
       }
     }
     connect()
-    // iOS freezes pages in the background; reconnect as soon as we're back.
-    const wake = () => {
-      if (document.visibilityState === 'visible' && socket?.readyState !== WebSocket.OPEN) {
-        socket?.close()
-        clearTimeout(retry)
-        connect()
-      }
+    // Back from the background, or from a gap in the Wi-Fi, a connection can
+    // look open and be dead, leaving everything on screen stuck.
+    const check = (patience: number) => {
+      if (document.visibilityState !== 'visible' || Date.now() - heard < patience) return
+      setOnline(false)
+      connect()
     }
+    const wake = () => check(700)
+    const watch = setInterval(() => check(4000), 1000)
     document.addEventListener('visibilitychange', wake)
+    window.addEventListener('pageshow', wake)
+    window.addEventListener('focus', wake)
     return () => {
       closed = true
       clearTimeout(retry)
+      clearInterval(watch)
       socket?.close()
       document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('pageshow', wake)
+      window.removeEventListener('focus', wake)
     }
   }, [reload])
 

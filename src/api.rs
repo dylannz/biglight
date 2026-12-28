@@ -317,6 +317,17 @@ struct TempoBody {
     follow: bool,
     /// Go at this many times the beat it hears.
     times: Option<f32>,
+    /// Flash on each kick instead of the beat.
+    #[serde(default)]
+    hits: Option<bool>,
+    /// Move along by half a beat.
+    #[serde(default)]
+    shift: bool,
+    /// Land this many milliseconds earlier.
+    early: Option<f32>,
+    /// This tempo was just tapped, so now is on the beat.
+    #[serde(default)]
+    tapped: bool,
 }
 
 /// The low end of what the input just heard, for debugging the beat.
@@ -328,16 +339,41 @@ async fn heard() -> Response {
 /// their own speeds.
 async fn tempo(State(app): State<AppState>, Json(body): Json<TempoBody>) -> StatusCode {
     let mut live = app.live.lock();
+    if let Some(times) = body.times {
+        live.times = times.clamp(0.125, 4.0);
+        live.hits = false;
+    }
+    if let Some(hits) = body.hits {
+        live.hits = hits;
+    }
+    if body.shift {
+        live.shift = (live.shift + 1) % 8;
+    }
+    if let Some(early) = body.early {
+        live.early = early.clamp(-200.0, 200.0);
+    }
     if body.follow {
         if !live.follow {
             live.listen_again = live.listen_again.wrapping_add(1);
-            live.times = 1.0;
-        }
-        if let Some(times) = body.times {
-            live.times = times.clamp(0.25, 4.0);
+            live.shift = 0;
         }
     } else {
         live.tempo = body.bpm.filter(|b| (20.0..=300.0).contains(b));
+        if body.tapped {
+            live.tap();
+        }
+    }
+    if live.follow != body.follow {
+        tracing::info!(
+            "{} (showing {:?}, hearing {:?})",
+            if body.follow {
+                "following the kick"
+            } else {
+                "stopped following the kick"
+            },
+            live.tempo,
+            live.ear.bpm
+        );
     }
     live.follow = body.follow;
     drop(live);

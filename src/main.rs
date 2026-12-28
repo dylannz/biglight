@@ -54,6 +54,11 @@ struct Resume {
     /// Keeping time with the audio input.
     #[serde(default)]
     follow: bool,
+    times: Option<f32>,
+    #[serde(default)]
+    hits: bool,
+    #[serde(default)]
+    early: f32,
 }
 
 impl App {
@@ -79,6 +84,9 @@ impl App {
             look_id: live.look_id.clone(),
             master: Some(live.master),
             follow: live.follow,
+            times: Some(live.times),
+            hits: live.hits,
+            early: live.early,
         };
         drop(live);
         if let Ok(text) = serde_json::to_string(&resume) {
@@ -236,6 +244,9 @@ fn resume(app: &App) {
         live.master = master;
     }
     live.follow = resume.follow;
+    live.times = resume.times.unwrap_or(1.0);
+    live.hits = resume.hits;
+    live.early = resume.early;
     if let Some(look) = resume
         .look_id
         .and_then(|id| show.looks.iter().find(|l| l.id == id).cloned())
@@ -347,6 +358,8 @@ fn render_loop(app: Arc<App>) {
                     "tempo": live.tempo,
                     "follow": live.follow,
                     "times": live.times,
+                    "hits": live.hits,
+                    "early": live.early,
                     "ear": live.ear,
                     "cue": live.cue.as_ref().map(|(list, i)| serde_json::json!({ "list": list, "index": i })),
                     "flash": live.flash.is_some(),

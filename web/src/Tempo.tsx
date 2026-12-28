@@ -10,7 +10,7 @@ function useTaps() {
     const at = performance.now()
     taps.current = [...taps.current.filter((x) => at - x < 2500), at].slice(-6)
     const n = taps.current.length
-    if (n >= 2) api.tempo(Math.round((60000 * (n - 1)) / (at - taps.current[0])))
+    if (n >= 2) api.tapped(Math.round((60000 * (n - 1)) / (at - taps.current[0])))
   }
 }
 
@@ -134,6 +134,15 @@ function BpmBox({ now, set }: { now: number | null; set: (bpm: number) => void }
 const SLOWEST = 20
 const FASTEST = 300
 
+/** How often effects flash or change. Movement keeps its own pace. */
+const PACES: { name: string; times?: number; hits?: boolean }[] = [
+  { name: 'Every kick', hits: true },
+  { name: 'Twice a beat', times: 2 },
+  { name: 'Every beat', times: 1 },
+  { name: 'Every 2 beats', times: 0.5 },
+  { name: 'Every bar', times: 0.25 },
+]
+
 function TempoSheet({ say }: { say: (m: string) => void }) {
   const { frame } = useLights()
   const ear = frame?.ear
@@ -154,7 +163,14 @@ function TempoSheet({ say }: { say: (m: string) => void }) {
   const now = frame?.tempo ?? null
   const tap = useTaps()
   const set = (bpm: number | null) => api.tempo(bpm).catch((e) => say(e.message))
-  const follow = (t?: number) => api.follow(t).catch((e) => say(e.message))
+  const follow = () => api.follow().catch((e) => say(e.message))
+  const early = frame?.early ?? 0
+  const beatBy = (how: Parameters<typeof api.beat>[1]) => {
+    if (!frame) return
+    api.beat(frame, how).catch((e) => say(e.message))
+    if (how.early != null)
+      say(how.early ? `${Math.abs(how.early)} ms ${how.early > 0 ? 'earlier' : 'later'}` : 'Back to normal')
+  }
   return (
     <div className="cs-listen">
       <div className="cs-seg" role="group" aria-label="Where the tempo comes from">
@@ -188,14 +204,43 @@ function TempoSheet({ say }: { say: (m: string) => void }) {
       <div className="cs-meter" aria-hidden="true">
         <span style={{ width: `${loud * 100}%` }} />
       </div>
-      {following && ear?.bpm && (
-        <div className="cs-seg" role="group" aria-label="How fast the lights go against the beat">
-          {[0.5, 1, 2].map((t) => (
-            <button key={t} className={times === t ? 'on' : ''} aria-pressed={times === t} onClick={() => follow(t)}>
-              {t === 0.5 ? 'Half speed' : t === 1 ? 'On the beat' : 'Double'}
+      {frame && (following || now) && (
+        <>
+          <div className="cs-paces" role="group" aria-label="When the lights flash">
+            {PACES.map((p) => {
+              const on = p.hits ? !!(following && frame.hits) : !(following && frame.hits) && times === p.times
+              return (
+                <button
+                  key={p.name}
+                  className={on ? 'on' : ''}
+                  aria-pressed={on}
+                  disabled={p.hits && !following}
+                  onClick={() => beatBy(p.hits ? { hits: true } : { times: p.times })}
+                >
+                  {p.name}
+                </button>
+              )
+            })}
+          </div>
+          <div className="cs-shift">
+            <button onClick={() => beatBy({ shift: true })}>
+              <b>On the offbeat?</b>
+              <span>Shift half a beat</span>
             </button>
-          ))}
-        </div>
+            {following && (
+              <>
+                <button onClick={() => beatBy({ early: early + 10 })}>
+                  <b>Too late</b>
+                  <span>Flash earlier</span>
+                </button>
+                <button onClick={() => beatBy({ early: early - 10 })}>
+                  <b>Too early</b>
+                  <span>Flash later</span>
+                </button>
+              </>
+            )}
+          </div>
+        </>
       )}
       <p className="hint">
         {following

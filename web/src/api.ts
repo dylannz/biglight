@@ -356,6 +356,10 @@ export interface Frame {
   tempo?: number | null
   /** Keeping time with what the box hears, at this many times its beat. */
   follow?: boolean
+  /** Flashing on each kick, not the beat. */
+  hits?: boolean
+  /** Milliseconds early the beat is taken. */
+  early?: number
   times?: number
   ear?: Ear
   cue?: { list: string; index: number } | null
@@ -461,7 +465,14 @@ export const api = {
   flash: (what: { id?: string; look?: Look } | null) => call<void>('POST', '/api/flash', what ?? {}),
   level: (key: string, value: number) => call<void>('POST', '/api/level', { key, value }),
   tempo: (bpm: number | null) => call<void>('POST', '/api/tempo', { bpm }),
-  follow: (times?: number) => call<void>('POST', '/api/tempo', { follow: true, times }),
+  follow: () => call<void>('POST', '/api/tempo', { follow: true }),
+  /** A tempo from tapping: the last tap was on the beat. */
+  tapped: (bpm: number) => call<void>('POST', '/api/tempo', { bpm, tapped: true }),
+  /** How the lights go with the beat there is, however it's set. */
+  beat: (
+    now: { follow?: boolean; tempo?: number | null },
+    how: { times?: number; hits?: boolean; shift?: boolean; early?: number },
+  ) => call<void>('POST', '/api/tempo', { follow: !!now.follow, bpm: now.follow ? null : now.tempo, ...how }),
   colours: (hexes: string[]) => call<Colours>('POST', '/api/colours', hexes),
   /** One light mid-show; no id with 'none' lets every light go. */
   lightMode: (id: string | null, mode: 'solo' | 'hold' | 'out' | 'none') =>

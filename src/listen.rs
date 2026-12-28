@@ -169,7 +169,11 @@ fn hear(app: &App) -> Result<(), String> {
                 }
                 heard.push_back((x * 32767.0) as i16);
             }
-            if let Some(k) = ear.feed(v(0), v(2)) {
+            let kick = ear.feed(v(0), v(2));
+            if let Some(o) = ear.onset() {
+                finder.hear(o);
+            }
+            if let Some(k) = kick {
                 kicks = kicks.wrapping_add(1);
                 finder.kick(k);
             }
@@ -178,10 +182,17 @@ fn hear(app: &App) -> Result<(), String> {
         offset = (offset + 0.000_002).min(now - ear.secs());
         let mut live = app.live.lock();
         if live.listen_again != again {
-            // Just asked to follow: start from the tempo that was tapped.
+            // Just asked to follow. What's been heard already stands, unless
+            // the tempo tapped says it's half or twice as fast.
             again = live.listen_again;
             finder.expect = live.tempo.map(f64::from);
-            finder.forget();
+            let apart = finder
+                .beat()
+                .zip(finder.expect)
+                .map_or(0.0, |(b, tapped)| (b.bpm / tapped).log2().abs());
+            if apart > 0.7 {
+                finder.forget();
+            }
         }
         live.ear = Ear {
             on: true,
