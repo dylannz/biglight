@@ -51,10 +51,15 @@ Ubuntu, `192.168.0.52`, user `dylan`. One-time setup already done: build tools, 
 interface), lingering (service runs without anyone logged in), unprivileged port 80, avahi for `ace.local`, ufw open
 on 80 and 5353/udp.
 
-### On ace's own screen
+### The status display
 
-At ace's keyboard, logged in, run `biglight-screen` to fill its monitor with the app. Leave with `Alt`+`Esc`, or
-`biglight-screen stop` from anywhere. It needs `cage` and `chromium`, and says how to install them if they're missing.
+`http://ace.local/display` (or Status display in the control screen's menu) shows everything the lights are doing and
+why, and can't change any of it: the look and its layers, each light's colour, aim and DMX values, what's overriding
+the look, and what just changed.
+
+At ace's keyboard, logged in, `biglight-screen` fills its monitor with it, and `biglight-screen controls` with the
+control screen instead. Leave with `Alt`+`Esc`, or `biglight-screen stop` from anywhere. It needs `cage` and
+`chromium`, and says how to install them if they're missing.
 
 ## Following the music
 

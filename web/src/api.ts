@@ -310,6 +310,8 @@ export interface LightFrame {
   at: [number, number] | [number, number, number] | null
   /** Where a moving head's beam really ends: on the floor or a wall. */
   to?: [number, number, number] | null
+  /** The pan and tilt a moving head is sent, in degrees. */
+  aim?: [number, number] | null
   heads?: { c: string; at: [number, number] | null }[]
 }
 
@@ -350,6 +352,17 @@ export interface Frame {
   solo?: string[]
   out?: string[]
   hold?: string[]
+  /** Lights being steered or found from Setup, whatever the look says. */
+  manual?: string[]
+  identify?: string[]
+  /** Setup is sending its own channel values. */
+  raw?: boolean
+  /** The DMX values going out, two hex digits each, up to the last in use. */
+  dmx?: string
+  fps?: number
+  /** Seconds since it started. */
+  up?: number
+  screens?: number
 }
 
 export interface PlanLight {

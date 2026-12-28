@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs ON ACE, at its own keyboard: fill the monitor with the control screen.
-#   biglight-screen        show it (Alt+Esc to leave)
-#   biglight-screen stop   close it, from anywhere (ssh too)
+# Runs ON ACE, at its own keyboard: fill the monitor with biglight.
+#   biglight-screen            what the lights are doing, to look at (Alt+Esc to leave)
+#   biglight-screen controls   the control screen, to use with a mouse or touch screen
+#   biglight-screen stop       close it, from anywhere (ssh too)
 set -euo pipefail
 url="${BIGLIGHT_URL:-http://localhost}"
 
@@ -9,6 +10,14 @@ if [ "${1:-}" = stop ]; then
   pkill -u "$USER" -x cage && echo "Closed." || echo "It isn't open."
   exit 0
 fi
+case "${1:-display}" in
+  display) page=/display ;;
+  controls) page=/ ;;
+  *)
+    echo "Use: biglight-screen [display|controls|stop]"
+    exit 1
+    ;;
+esac
 
 missing=()
 command -v cage >/dev/null || missing+=("sudo apt install -y cage")
@@ -34,4 +43,4 @@ for _ in $(seq 30); do
 done
 
 exec cage -s -- /snap/bin/chromium --kiosk --ozone-platform=wayland --no-first-run \
-  --noerrdialogs --disable-session-crashed-bubble "$url"
+  --noerrdialogs --disable-session-crashed-bubble "$url$page"

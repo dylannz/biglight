@@ -195,6 +195,7 @@ pub fn frame_lights(
                 None => vec![round(x), round(y)],
             }),
             "to": s.to.map(|p| p.map(round)),
+            "aim": s.aim.map(|(p, t)| [round(p), round(t)]),
         })
     };
     fixtures
@@ -416,6 +417,8 @@ pub struct Shown {
     /// Where a moving head's beam really ends, from the pan and tilt it is
     /// sent: past the point it's aimed through, on the floor or a wall.
     pub to: Option<[f32; 3]>,
+    /// The pan and tilt a moving head is sent, in degrees.
+    pub aim: Option<(f32, f32)>,
 }
 
 /// A group fader: every light in a zone, or every light of a kind.
@@ -778,6 +781,7 @@ impl Live {
                 at,
                 z,
                 to,
+                aim: state.aim.filter(|_| caps.moves),
             });
 
             let start = fixture.address as usize - 1;

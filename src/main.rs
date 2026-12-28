@@ -276,16 +276,38 @@ async fn saver(app: Arc<App>, mut rx: mpsc::UnboundedReceiver<String>) {
     }
 }
 
+/// The DMX values as two hex digits each, up to the last that isn't zero.
+fn hex_used(universe: &[u8]) -> String {
+    let used = universe.iter().rposition(|v| *v > 0).map_or(0, |i| i + 1);
+    universe[..used]
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dmx_is_sent_up_to_the_last_channel_in_use() {
+        assert_eq!(super::hex_used(&[0, 255, 10, 0, 0]), "00ff0a");
+        assert_eq!(super::hex_used(&[0; 512]), "");
+    }
+}
+
 fn render_loop(app: Arc<App>) {
     let mut output = DmxOutput::new();
     let mut universe = [0u8; UNIVERSE_SIZE];
     let mut last = app.now();
     let mut frame_no: u64 = 0;
+    let mut fps = 0.0f32;
     loop {
         let tick = Instant::now();
         let t = app.now();
         let dt = (t - last).max(0.0);
         last = t;
+        if dt > 0.0 {
+            fps += (1.0 / dt - fps) * 0.05;
+        }
 
         // Forget a wizard's raw channels if its phone went away mid-step.
         if app
@@ -331,6 +353,15 @@ fn render_loop(app: Arc<App>) {
                     "solo": live.solo,
                     "out": live.out,
                     "hold": live.hold.keys().collect::<Vec<_>>(),
+                    // For the status display: what's overriding the look,
+                    // and exactly what goes down the wire.
+                    "manual": live.manual.keys().collect::<Vec<_>>(),
+                    "identify": live.identify,
+                    "raw": live.raw.is_some(),
+                    "dmx": hex_used(&universe),
+                    "fps": fps.round(),
+                    "up": t.round(),
+                    "screens": app.frames.receiver_count(),
                 })
             })
         };

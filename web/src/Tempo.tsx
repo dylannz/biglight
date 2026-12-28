@@ -101,7 +101,7 @@ export function TempoControl() {
 }
 
 /** True for a moment after each kick. */
-function useKick(count: number | undefined) {
+export function useKick(count: number | undefined) {
   const [on, setOn] = useState(false)
   const first = useRef(true)
   useEffect(() => {

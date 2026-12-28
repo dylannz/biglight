@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
+import { Display } from './Display'
 import { Run } from './Run'
 import { Setup } from './Setup'
 import { LightsProvider, useLights } from './store'
 
 export function App() {
   return (
-    <LightsProvider>
-      <Screens />
-    </LightsProvider>
+    <LightsProvider>{location.pathname.replace(/\/$/, '') === '/display' ? <Display /> : <Screens />}</LightsProvider>
   )
 }
 

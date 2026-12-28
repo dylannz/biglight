@@ -992,6 +992,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             {groups.some((g) => g.key.startsWith('zone:')) && item('Brightness by area', () => setPanel('areas'))}
             {list && item('Set list', () => setPanel('setlist'))}
             {canPoint() && item('Recentre phone pointing', () => (forgetRoom(), setRecentred((n) => n + 1)))}
+            {item('Status display', () => location.assign('/display'))}
             {locked ? (
               <Unlock
                 onUnlock={() => {
@@ -1158,6 +1159,9 @@ function Swatch({
   )
 }
 
+/** How far a finger can roll and still be tapping, in pixels. */
+const TAP_ROLL = 10
+
 /** A kind of light: tap to choose it, slide up or down on it to dim it. */
 function Tile({
   name,
@@ -1179,11 +1183,12 @@ function Tile({
   onSlide: (v: number) => void
   onDone: () => void
 }) {
-  const slide = useRef<{ y: number; from: number; h: number; moved: boolean } | null>(null)
+  /** `moved`: it has changed the level, so it isn't a tap. */
+  const slide = useRef<{ y: number; from: number; h: number; sliding: boolean; moved: boolean } | null>(null)
   const v = moving ?? level
   const pct = `${Math.round(v * 100)}%`
   const end = () => {
-    if (slide.current?.moved) onDone()
+    if (slide.current?.sliding) onDone()
     slide.current = null
   }
   return (
@@ -1193,16 +1198,24 @@ function Tile({
       aria-label={`${name}, ${pct}`}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
-        slide.current = { y: e.clientY, from: v, h: e.currentTarget.offsetHeight, moved: false }
+        slide.current = { y: e.clientY, from: v, h: e.currentTarget.offsetHeight, sliding: false, moved: false }
       }}
       onPointerMove={(e) => {
         const s = slide.current
         if (!s) return
         const up = s.y - e.clientY
-        if (Math.abs(up) > 6) s.moved = true
-        if (!s.moved) return
+        // A finger rolls a little as it taps. Past that it slides, from where
+        // it is by then, so the level doesn't jump.
+        if (!s.sliding) {
+          if (Math.abs(up) <= TAP_ROLL) return
+          s.sliding = true
+          s.y -= Math.sign(up) * TAP_ROLL
+        }
         // A finger's travel of about one and a half tiles is the whole range.
-        onSlide(clamp(s.from + up / (s.h * 1.5), 1))
+        const to = clamp(s.from + (s.y - e.clientY) / (s.h * 1.5), 1)
+        if (!s.moved && Math.round(to * 100) === Math.round(s.from * 100)) return
+        s.moved = true
+        onSlide(to)
       }}
       onPointerUp={() => {
         if (slide.current && !slide.current.moved) onPick()

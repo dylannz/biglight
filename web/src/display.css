@@ -1,0 +1,315 @@
+/* The status display. Sized by the height of the screen, so it reads the same
+ * across a room on a big monitor or a small one. */
+.ds {
+  font-size: clamp(10px, 1.5vh, 24px);
+  line-height: 1.35;
+  height: 100dvh;
+  padding: 0.8em;
+  display: grid;
+  gap: 0.8em;
+  grid-template:
+    'head head' auto 'stale stale' auto 'stage side' minmax(0, 1fr) 'foot foot' auto / minmax(0, 1fr)
+    minmax(0, 1.05fr);
+  font-variant-numeric: tabular-nums;
+}
+.ds p {
+  margin: 0;
+}
+.ds small {
+  font-size: 0.85em;
+}
+.ds-dim {
+  color: var(--dim);
+}
+.ds-warn {
+  color: var(--warn);
+}
+.ds-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: 2em;
+}
+.ds-head h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 2.6em;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-head time {
+  font-size: 1.7em;
+}
+.ds-badge {
+  padding: 0.2em 0.7em;
+  border-radius: 0.3em;
+  font-size: 1.6em;
+  background: #c62828;
+}
+.ds-fact {
+  font-size: 1.4em;
+  font-weight: 600;
+}
+.ds-fact small {
+  display: block;
+  font-size: 0.62em;
+  font-weight: 400;
+  color: var(--dim);
+}
+.ds-fact.ok {
+  color: var(--ok);
+}
+.ds-fact.bad {
+  color: #ff8a8a;
+}
+.ds-kick {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-left: 0.5em;
+  border-radius: 50%;
+  background: #3a3a4a;
+}
+.ds-kick.on {
+  background: var(--accent);
+}
+.ds .ds-stale {
+  grid-area: stale;
+  padding: 0.6em 1em;
+  border-radius: 0.4em;
+  background: #c62828;
+  font-size: 1.4em;
+  font-weight: 600;
+}
+
+.ds-stage {
+  grid-area: stage;
+  min-height: 0;
+  display: grid;
+  gap: 0.8em;
+  grid-template: 'a a' minmax(0, 1.4fr) 'b c' minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+}
+.ds-view {
+  position: relative;
+  margin: 0;
+  min-height: 0;
+  border-radius: 0.7em;
+  background: #07070b;
+  overflow: hidden;
+}
+.ds-view svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ds-view figcaption {
+  position: absolute;
+  top: 0.5em;
+  left: 0.8em;
+  color: var(--dim);
+}
+.ds-3d {
+  grid-area: a;
+}
+
+.ds-side {
+  grid-area: side;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  gap: 0.8em;
+  grid-template: auto auto minmax(6em, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.ds-card {
+  padding: 0.7em 0.9em;
+  border-radius: 0.7em;
+  background: var(--panel);
+}
+.ds-card h2 {
+  margin: 0 0 0.4em;
+  font-size: 0.95em;
+  font-weight: 600;
+  color: var(--dim);
+}
+.ds-lights,
+.ds-log {
+  grid-column: 1 / -1;
+}
+
+.ds-layer {
+  display: flex;
+  gap: 0.7em;
+}
+.ds-layer + .ds-layer {
+  margin-top: 0.6em;
+}
+.ds-layer div {
+  min-width: 0;
+}
+.ds-layer div > * {
+  display: block;
+}
+.ds-layer div > span:not(.ds-warn) {
+  color: var(--dim);
+}
+.ds-chips {
+  flex: none;
+  display: flex;
+  gap: 0.2em;
+}
+.ds-chips i {
+  width: 1.3em;
+  height: 1.3em;
+  border-radius: 0.25em;
+  box-shadow: inset 0 0 0 1px #ffffff40;
+}
+.ds .ds-override {
+  margin-top: 0.6em;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ds-levels {
+  display: grid;
+  gap: 0.35em;
+}
+.ds-levels > div {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr) 3em;
+  align-items: center;
+  gap: 0.6em;
+}
+.ds-levels span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-levels span:last-child {
+  text-align: right;
+}
+.ds-levels i {
+  height: 0.6em;
+  border-radius: 0.3em;
+  overflow: hidden;
+  background: #2b2b3a;
+}
+.ds-levels i b {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.ds-lights {
+  display: grid;
+  gap: 0.8em 1.4em;
+  grid-template-columns: repeat(auto-fill, minmax(25em, 1fr));
+}
+.ds-lights h2 {
+  grid-column: 1 / -1;
+  margin-bottom: -0.4em;
+}
+.ds.many .ds-lights {
+  font-size: 0.8em;
+}
+.ds-light-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+.ds-light-head i {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff60;
+}
+.ds-light-head b {
+  font-size: 1.1em;
+}
+.ds-light-head span {
+  color: var(--dim);
+}
+.ds-dmx {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em;
+  margin: 0.25em 0;
+}
+.ds-dmx span {
+  width: 2.35em;
+  padding: 0.1em 0;
+  border-radius: 0.2em;
+  background: #0e0e15;
+  color: #6d6d80;
+  text-align: center;
+  line-height: 1.15;
+}
+.ds-dmx span.on {
+  background: #2b2b3a;
+  color: var(--text);
+}
+.ds-dmx small {
+  display: block;
+  font-size: 0.75em;
+  color: var(--dim);
+}
+
+.ds-log {
+  min-height: 0;
+  overflow: hidden;
+}
+.ds-log time {
+  margin-right: 0.6em;
+  color: var(--dim);
+}
+
+.ds-foot {
+  grid-area: foot;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em 2em;
+  color: var(--dim);
+}
+.ds-foot a {
+  margin-left: auto;
+  color: var(--dim);
+}
+
+/* Upright, or a phone: one column that scrolls. */
+@media (max-width: 899px), (orientation: portrait) {
+  .ds {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    font-size: 13px;
+  }
+  .ds-head {
+    flex-wrap: wrap;
+    gap: 0.6em 1.4em;
+  }
+  .ds-head h1 {
+    flex-basis: 100%;
+    font-size: 2em;
+  }
+  .ds-stage {
+    grid-template: 'a a' 260px 'b c' 190px / minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .ds-side {
+    overflow: visible;
+    flex: none;
+  }
+  .ds-log {
+    max-height: 16em;
+  }
+}
+@media (max-width: 599px) {
+  .ds-side {
+    grid-template: none / minmax(0, 1fr);
+  }
+  .ds-lights {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
