@@ -3,8 +3,7 @@
 .cs {
   --gap: 6px;
   --pad: 8px;
-  --tile: 64px;
-  --fader: 38px;
+  --tile: 78px;
   --swatch: 44px;
   --fx: 44px;
   --look: 46px;
@@ -315,50 +314,6 @@
   border-radius: inherit;
 }
 
-/* The chosen lights' own fader, in their amber, and the master beside it. */
-.cs-faders {
-  flex: none;
-  display: flex;
-  gap: var(--gap);
-  height: var(--fader);
-}
-.cs-fader {
-  flex: 2;
-  min-width: 0;
-  position: relative;
-}
-.cs-fader:not(.mine) {
-  flex: 1.2;
-}
-.cs-fader .slider {
-  height: 100%;
-  min-height: 0;
-  margin: 0;
-  border: 0;
-  border-radius: 8px;
-  background: #14141c;
-}
-.cs-fader .slider-text {
-  padding: 0 10px;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.cs-fader .slider-text span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cs-fader.mine::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 2px solid var(--accent);
-  border-radius: 8px;
-  pointer-events: none;
-}
-
 /* Which one of several colours it is. */
 .cs-nth {
   position: absolute;
@@ -639,8 +594,7 @@
 /* A small phone, or Safari's bars taking their share. */
 @media (max-height: 620px) and (orientation: portrait) {
   .cs {
-    --tile: 54px;
-    --fader: 34px;
+    --tile: 68px;
     --swatch: 38px;
     --fx: 38px;
     --look: 40px;
@@ -653,8 +607,7 @@
   .cs {
     --gap: 10px;
     --pad: 12px;
-    --tile: 104px;
-    --fader: 48px;
+    --tile: 132px;
     --swatch: 56px;
     --fx: 48px;
     --look: 56px;
@@ -725,7 +678,7 @@
     gap: var(--gap);
   }
   .cs-tiles {
-    flex: 0 1 112px;
+    flex: 0 1 148px;
   }
   .cs-colours {
     flex: 0 1 auto;
@@ -741,7 +694,6 @@
   .cs {
     --gap: 5px;
     --swatch: 34px;
-    --fader: 32px;
     --fx: 34px;
     --look: 38px;
     --bar: 44px;
@@ -766,27 +718,46 @@
   }
 }
 
-/* The plan during the show: thin lines whatever the room's size. */
+/* The plan during the show: thin lines whatever the room's size, and light
+ * only ever drawn as lines and dots, so the floor stays readable. */
 .plan.quiet .plan-zone,
 .plan.quiet .plan-room,
 .plan.quiet .plan-mover,
-.plan.quiet .plan-highlight {
+.plan.quiet .plan-highlight,
+.plan-beam > * {
   vector-effect: non-scaling-stroke;
   stroke-width: 1.5px;
+}
+.plan.quiet .plan-room {
+  fill: #14141d;
+  stroke: #4a4a60;
 }
 .plan.quiet .plan-zone.on {
   stroke-width: 3px;
 }
-.plan.quiet .plan-room {
-  stroke: none;
-}
-.plan.quiet .plan-grid,
-.plan.quiet .plan-throw {
+.plan.quiet .plan-grid {
   display: none;
 }
-/* Fixed lights' glows are big: thin them so the movers' beams show through. */
-.plan.quiet circle[mask] {
-  opacity: 0.6;
+.plan-beam circle:not(.plan-dot) {
+  fill: none;
+  stroke-opacity: 0.45;
+}
+.plan-beam line {
+  stroke-opacity: 0.6;
+}
+.plan-beam .plan-dot {
+  stroke: #0b0b10;
+  stroke-opacity: 1;
+}
+.plan-name {
+  fill: #f2f2f7;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #0b0b10;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
 /* Messages go over the stage, not the tempo and menu. */

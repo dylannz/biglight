@@ -25,7 +25,9 @@ const MEMORY: f64 = 12.0;
 const FADES: f64 = 4.0;
 const OCTAVE_PENALTY: f64 = 0.12;
 /// How well the kicks must fit a beat (0 to 1) to believe it.
-const BELIEVE: f64 = 0.55;
+const BELIEVE: f64 = 0.47;
+/// How much better another tempo must fit to be considered over this one.
+const STICKS: f64 = 0.07;
 /// With nothing else to go on.
 const USUAL: f64 = 112.0;
 
@@ -188,7 +190,8 @@ pub struct BeatFinder {
     /// The tempo to lean towards when several fit: the tapped one, if any.
     pub expect: Option<f64>,
     beat: Option<Beat>,
-    /// A tempo that isn't believed yet, and since when it has looked right.
+    /// A tempo that isn't believed yet, and how long it has looked right, in
+    /// seconds. Moments when it doesn't only take some of that away.
     maybe: Option<(f64, f64)>,
 }
 
@@ -209,8 +212,10 @@ fn fit(kicks: &VecDeque<Kick>, now: f64, bpm: f64) -> (f64, f64) {
 }
 
 /// How well the kicks explain a tempo: how many are on its beats, on its
-/// half beats and on its quarters (drummers don't only play on the beat), and
-/// a little for leaving no beats empty, so a plain four isn't read as eight.
+/// half beats and on its quarters (drummers don't only play on the beat), a
+/// little for leaving no beats empty, so a plain four isn't read as eight, and
+/// how well they repeat every four beats, which gives away a kick that mostly
+/// dodges the beat.
 fn explains(kicks: &VecDeque<Kick>, now: f64, bpm: f64) -> f64 {
     let on = fit(kicks, now, bpm).0;
     let all: f64 = kicks
@@ -218,10 +223,32 @@ fn explains(kicks: &VecDeque<Kick>, now: f64, bpm: f64) -> f64 {
         .map(|k| k.strength * ((k.at - now) / FADES).exp())
         .sum();
     let filled = (all * on / (FADES * bpm / 60.0)).min(1.0);
-    0.4 * on
+    let placed = 0.4 * on
         + 0.35 * fit(kicks, now, bpm * 2.0).0
         + 0.15 * fit(kicks, now, bpm * 4.0).0
-        + 0.1 * filled
+        + 0.1 * filled;
+    0.65 * placed + 0.35 * repeats(kicks, now, bpm, placed)
+}
+
+/// How many kicks also came four beats earlier (0 to 1), leaning on `guess`
+/// until there has been time to tell.
+fn repeats(kicks: &VecDeque<Kick>, now: f64, bpm: f64, guess: f64) -> f64 {
+    let bar = 240.0 / bpm;
+    let (mut same, mut all) = (1.5 * guess, 1.5);
+    for k in kicks {
+        let before = k.at - bar;
+        if before < kicks[0].at - 0.03 {
+            continue;
+        }
+        let w = k.strength * ((k.at - now) / FADES).exp();
+        let miss = kicks
+            .iter()
+            .map(|o| (o.at - before).abs())
+            .fold(f64::INFINITY, f64::min);
+        same += w * (-(miss / 0.025).powi(2)).exp();
+        all += w;
+    }
+    same / all
 }
 
 impl BeatFinder {
@@ -253,6 +280,7 @@ impl BeatFinder {
         let now = k.at;
         self.kicks.push_back(k);
         self.kicks.retain(|k| now - k.at < MEMORY);
+        let gap = self.kicks.iter().rev().nth(1).map_or(0.0, |k| now - k.at);
         if self.kicks.len() < 6 || now - self.kicks[0].at < 2.5 {
             return;
         }
@@ -284,28 +312,36 @@ impl BeatFinder {
             // Following: the same tempo, a touch faster or slower, unless
             // another has clearly fitted better for a while (a new song).
             let (near, near_fits, _) = search(beat.bpm * 0.96, beat.bpm * 1.04, beat.bpm);
-            if near_fits > fits - 0.12 && near_fits > 0.4 {
-                self.maybe = None;
+            if near_fits > fits - STICKS && near_fits > 0.4 {
+                self.doubt(gap);
                 let bpm = beat.bpm + (near - beat.bpm) * 0.4;
                 self.place(now, bpm);
                 return;
             }
         }
         if fits < BELIEVE {
-            self.maybe = None;
+            self.doubt(gap);
             return;
         }
         let wait = if self.beat.is_some() { 3.0 } else { 0.8 };
         match self.maybe {
-            Some((bpm, since)) if (best / bpm - 1.0).abs() < 0.04 => {
-                self.maybe = Some((best, since));
-                if now - since >= wait {
+            Some((bpm, so_far)) if (best / bpm - 1.0).abs() < 0.04 => {
+                self.maybe = Some((best, so_far + gap));
+                if so_far + gap >= wait {
                     self.maybe = None;
                     self.place(now, best);
                 }
             }
-            _ => self.maybe = Some((best, now)),
+            _ => self.maybe = Some((best, 0.0)),
         }
+    }
+
+    /// The tempo that's waiting to be believed didn't look right just now.
+    fn doubt(&mut self, secs: f64) {
+        self.maybe = self
+            .maybe
+            .map(|(bpm, so_far)| (bpm, so_far - secs))
+            .filter(|(_, so_far)| *so_far > 0.0);
     }
 
     /// The beat at this tempo, on the kicks, counting on from before.
@@ -458,5 +494,47 @@ mod tests {
     fn hiss_and_silence_have_no_beat() {
         assert!(listen(&band(&[], 10.0, 1.0)).1.beat().is_none());
         assert!(listen(&vec![0.0; RATE as usize * 5]).1.beat().is_none());
+    }
+
+    /// Gaps between kicks (ms) heard from a real dance track at 125 bpm, whose
+    /// kick mostly dodges the beat: 3, 6, 2, 2 and 3 sixteenths.
+    const DODGING: [u32; 95] = [
+        358, 721, 242, 234, 364, 367, 712, 236, 185, 421, 357, 722, 278, 144, 417, 368, 711, 238,
+        204, 403, 355, 722, 242, 170, 427, 367, 719, 318, 99, 424, 352, 723, 237, 246, 355, 370,
+        715, 235, 182, 421, 357, 722, 287, 127, 426, 365, 722, 234, 218, 382, 357, 725, 236, 175,
+        426, 366, 720, 329, 88, 439, 337, 723, 235, 263, 341, 366, 718, 235, 602, 360, 721, 302,
+        535, 356, 728, 238, 601, 356, 723, 235, 603, 357, 728, 235, 636, 324, 722, 236, 604, 356,
+        728, 234, 605, 369, 708,
+    ];
+
+    #[test]
+    fn a_kick_that_dodges_the_beat_is_still_followed() {
+        // From anywhere in it, afresh or from the wrong tempo.
+        for (start, wrong) in (0..40).step_by(5).flat_map(|i| [(i, false), (i, true)]) {
+            let mut finder = BeatFinder::new();
+            let mut at = 0.0;
+            if wrong {
+                finder.beat = Some(Beat {
+                    at,
+                    beats: 0.0,
+                    bpm: 156.2,
+                });
+            }
+            for gap in &DODGING[start..] {
+                at += *gap as f64 / 1000.0;
+                finder.kick(Kick { at, strength: 1.0 });
+                if let Some(b) = finder
+                    .beat()
+                    .filter(|_| at > if wrong { 16.0 } else { 10.0 })
+                {
+                    assert!(
+                        (b.bpm - 125.0).abs() < 2.0,
+                        "{} bpm at {at:.1} s, from {start} {wrong}",
+                        b.bpm
+                    );
+                }
+            }
+            assert!(finder.beat().is_some());
+        }
     }
 }

@@ -58,6 +58,33 @@ pub fn run(app: Arc<App>) {
     }
 }
 
+/// Record from whichever socket has a cable in it, at a level that suits it:
+/// a mixing desk into Line In needs no gain, and distorts with it; a
+/// microphone needs plenty. Line In if both or neither has one.
+fn choose_socket() {
+    let amixer = |args: &[&str]| {
+        Command::new("amixer")
+            .args(["-c", "0"])
+            .args(args)
+            .stderr(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let plugged = |jack: &str| {
+        amixer(&["cget", &format!("iface=CARD,name='{jack} Jack'")]).contains("values=on")
+    };
+    let (source, gain) = if plugged("Mic") && !plugged("Line") {
+        ("Mic", "21dB")
+    } else {
+        ("Line", "0dB")
+    };
+    amixer(&["sset", "Input Source,0", source]);
+    // Often muted until someone turns it up.
+    amixer(&["sset", "Capture,0", gain, "cap"]);
+    tracing::info!("listening to the {source} socket");
+}
+
 fn hear(app: &App) -> Result<(), String> {
     let mut command = match std::env::var("BIGLIGHT_LISTEN") {
         Ok(c) => {
@@ -70,11 +97,7 @@ fn hear(app: &App) -> Result<(), String> {
         }
         Err(_) => {
             let device = std::env::var("BIGLIGHT_MIC").unwrap_or_else(|_| "plughw:0,0".into());
-            // The input is often muted until someone turns it up.
-            let _ = Command::new("amixer")
-                .args(["-q", "-c", "0", "sset", "Capture", "80%", "cap"])
-                .stderr(Stdio::null())
-                .status();
+            choose_socket();
             let mut c = Command::new("arecord");
             c.args(["-q", "-D", &device, "-t", "raw", "-f", "S16_LE", "-c", "2"])
                 .args(["-r", &RATE.to_string(), "-F", "10000", "-B", "80000"]);

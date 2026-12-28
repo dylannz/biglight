@@ -751,6 +751,11 @@ h3 {
   font-weight: 700;
 }
 
+/* In Setup too, light shows where it lands without hiding the floor. */
+.plan circle[mask] {
+  opacity: 0.35;
+}
+
 .plan-spot {
   fill: none;
   stroke: #ffffff33;

@@ -42,7 +42,7 @@ export function Plan({
   free?: boolean
   /** A light was tapped. */
   onLight?: (id: string) => void
-  /** For during the show: bigger names, and nothing drawn for lights that are off. */
+  /** For during the show: bigger names, and lights as markers that never cover the floor. */
   quiet?: boolean
 }) {
   const ref = useRef<SVGSVGElement>(null)
@@ -133,7 +133,11 @@ export function Plan({
             />
             <text
               x={Math.min(z.rect.x0, z.rect.x1) + 0.2}
-              y={Math.min(z.rect.y0, z.rect.y1) + fs * 1.4}
+              y={
+                quiet && z.rect.y0 + z.rect.y1 > room.depth
+                  ? Math.max(z.rect.y0, z.rect.y1) - fs * 0.6
+                  : Math.min(z.rect.y0, z.rect.y1) + fs * 1.4
+              }
               fontSize={fs}
               fill={color}
             >
@@ -170,111 +174,228 @@ export function Plan({
           )
         })}
 
-      {fixtures.map((f, i) => {
-        const live = lights[i]
-        const color = live?.c ?? '#000000'
-        const dark = color === '#000000'
-        const pose = f.aim?.pose
-        const at = pose?.pos ?? f.aim?.at
-        if (at) {
-          const [px, py] = at
-          const hx = Math.min(room.width, Math.max(0, px))
-          const hy = Math.min(room.depth, Math.max(0, py))
-          return (
-            <g key={f.id} {...tap(f.id)}>
-              {pose && live?.at && !dark && (
-                <>
-                  <line
-                    x1={hx}
-                    y1={hy}
-                    x2={live.at[0]}
-                    y2={live.at[1]}
-                    stroke={color}
-                    strokeWidth={0.06}
-                    strokeOpacity={0.6}
-                  />
-                  <circle cx={live.at[0]} cy={live.at[1]} r={0.7} fill={color} mask="url(#glowmask)" />
-                </>
-              )}
-              <rect
-                x={hx - ms / 2}
-                y={hy - ms / 2}
-                width={ms}
-                height={ms}
-                rx={ms / 6}
-                className={pose ? 'plan-mover' : 'plan-mover unaimed'}
-              />
-              {!quiet && (
+      {quiet && <ShowLights fixtures={fixtures} lights={lights} room={room} fs={fs} ms={ms} tap={tap} />}
+
+      {!quiet &&
+        fixtures.map((f, i) => {
+          const live = lights[i]
+          const color = live?.c ?? '#000000'
+          const dark = color === '#000000'
+          const pose = f.aim?.pose
+          const at = pose?.pos ?? f.aim?.at
+          if (at) {
+            const [px, py] = at
+            const hx = Math.min(room.width, Math.max(0, px))
+            const hy = Math.min(room.depth, Math.max(0, py))
+            return (
+              <g key={f.id} {...tap(f.id)}>
+                {pose && live?.at && !dark && (
+                  <>
+                    <line
+                      x1={hx}
+                      y1={hy}
+                      x2={live.at[0]}
+                      y2={live.at[1]}
+                      stroke={color}
+                      strokeWidth={0.06}
+                      strokeOpacity={0.6}
+                    />
+                    <circle cx={live.at[0]} cy={live.at[1]} r={0.7} fill={color} mask="url(#glowmask)" />
+                  </>
+                )}
+                <rect
+                  x={hx - ms / 2}
+                  y={hy - ms / 2}
+                  width={ms}
+                  height={ms}
+                  rx={ms / 6}
+                  className={pose ? 'plan-mover' : 'plan-mover unaimed'}
+                />
                 <text x={hx + 0.3} y={hy + fs * 0.35} fontSize={fs * 0.75} className="plan-label">
                   {f.name}
                 </text>
+              </g>
+            )
+          }
+          // Where a fixed light sits, with a line to each place it points.
+          const body = f.mount && (
+            <>
+              {landings(f).map(
+                (p, h) =>
+                  p && <line key={h} x1={f.mount![0]} y1={f.mount![1]} x2={p.x} y2={p.y} className="plan-throw" />,
               )}
-            </g>
+              <rect
+                x={f.mount[0] - ms * 0.35}
+                y={f.mount[1] - ms * 0.35}
+                width={ms * 0.7}
+                height={ms * 0.7}
+                rx={ms / 8}
+                className="plan-mover"
+              />
+            </>
           )
-        }
-        // Where a fixed light sits, with a line to each place it points.
-        const body = f.mount && (
-          <>
-            {landings(f).map(
-              (p, h) =>
-                p && <line key={h} x1={f.mount![0]} y1={f.mount![1]} x2={p.x} y2={p.y} className="plan-throw" />,
-            )}
-            <rect
-              x={f.mount[0] - ms * 0.35}
-              y={f.mount[1] - ms * 0.35}
-              width={ms * 0.7}
-              height={ms * 0.7}
-              rx={ms / 8}
-              className="plan-mover"
-            />
-          </>
-        )
-        if (live?.heads || (f.heads?.length ?? 0) > 0) {
-          const n = Math.max(live?.heads?.length ?? 0, f.heads?.length ?? 0)
-          return (
-            <g key={f.id} {...tap(f.id)}>
-              {body}
-              {Array.from({ length: n }, (_, h) => {
-                const p = f.heads?.[h] ?? f.place
-                if (!p) return null
-                const c = live?.heads?.[h]?.c ?? '#000000'
-                const off = c === '#000000'
-                return (
-                  <g key={h}>
-                    {!off && <circle cx={p.x} cy={p.y} r={p.r * 1.3} fill={c} mask="url(#glowmask)" />}
-                    {!quiet && <circle cx={p.x} cy={p.y} r={p.r} className="plan-spot" />}
-                    {!(quiet && off) && <circle cx={p.x} cy={p.y} r={quiet ? ms / 4 : 0.12} fill={off ? '#444' : c} />}
-                    {!quiet && (
+          if (live?.heads || (f.heads?.length ?? 0) > 0) {
+            const n = Math.max(live?.heads?.length ?? 0, f.heads?.length ?? 0)
+            return (
+              <g key={f.id} {...tap(f.id)}>
+                {body}
+                {Array.from({ length: n }, (_, h) => {
+                  const p = f.heads?.[h] ?? f.place
+                  if (!p) return null
+                  const c = live?.heads?.[h]?.c ?? '#000000'
+                  const off = c === '#000000'
+                  return (
+                    <g key={h}>
+                      {!off && <circle cx={p.x} cy={p.y} r={p.r * 1.3} fill={c} mask="url(#glowmask)" />}
+                      <circle cx={p.x} cy={p.y} r={p.r} className="plan-spot" />
+                      <circle cx={p.x} cy={p.y} r={0.12} fill={off ? '#444' : c} />
                       <text x={p.x + 0.18} y={p.y - 0.15} fontSize={fs * 0.6} className="plan-label">
                         {h + 1}
                       </text>
-                    )}
-                  </g>
-                )
-              })}
-            </g>
-          )
-        }
-        if (!f.place)
-          return body ? (
+                    </g>
+                  )
+                })}
+              </g>
+            )
+          }
+          if (!f.place)
+            return body ? (
+              <g key={f.id} {...tap(f.id)}>
+                {body}
+              </g>
+            ) : null
+          const { x, y, r } = f.place
+          return (
             <g key={f.id} {...tap(f.id)}>
               {body}
+              {!dark && <circle cx={x} cy={y} r={r * 1.3} fill={color} mask="url(#glowmask)" />}
+              <circle cx={x} cy={y} r={r} className="plan-spot" />
+              <circle cx={x} cy={y} r={0.12} fill={dark ? '#444' : color} />
             </g>
-          ) : null
-        const { x, y, r } = f.place
-        return (
-          <g key={f.id} {...tap(f.id)}>
-            {body}
-            {!dark && <circle cx={x} cy={y} r={r * 1.3} fill={color} mask="url(#glowmask)" />}
-            {!quiet && <circle cx={x} cy={y} r={r} className="plan-spot" />}
-            {!(quiet && dark && f.mount) && (
-              <circle cx={x} cy={y} r={quiet ? ms / 4 : 0.12} fill={dark ? '#444' : color} />
-            )}
-          </g>
-        )
-      })}
+          )
+        })}
 
       {children}
     </svg>
+  )
+}
+
+const OFF = '#000000'
+
+/** The colour at full strength, so a marker still says red when it's dimmed. */
+function vivid(hex: string) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  const top = Math.max(...c, 1)
+  return `rgb(${c.map((v) => Math.round((v / top) * 255)).join(' ')})`
+}
+
+/**
+ * The lights during the show. Light is never painted over the floor: a lit
+ * light wears its colour, with a line to a dot where it lands (ringed for the
+ * movers). Names go wherever there's room, or are left out.
+ */
+function ShowLights({
+  fixtures,
+  lights,
+  room,
+  fs,
+  ms,
+  tap,
+}: {
+  fixtures: Fixture[]
+  lights: LightFrame[]
+  room: Room
+  fs: number
+  ms: number
+  tap: (id: string) => object
+}) {
+  const inside = ([x, y]: number[]) =>
+    [Math.min(room.width, Math.max(0, x)), Math.min(room.depth, Math.max(0, y))] as const
+  const all = fixtures.map((f, i) => {
+    const live = lights[i]
+    const from = f.aim?.pose?.pos ?? f.aim?.at ?? f.mount
+    const n = Math.max(live?.heads?.length ?? 0, f.heads?.length ?? 0)
+    const beams = f.aim
+      ? live?.at
+        ? [{ x: live.at[0], y: live.at[1], c: live.c }]
+        : []
+      : n > 0
+        ? Array.from({ length: n }, (_, h) => {
+            const p = f.heads?.[h] ?? f.place
+            return p && { x: p.x, y: p.y, c: live?.heads?.[h]?.c ?? OFF }
+          })
+        : [f.place && { x: f.place.x, y: f.place.y, c: live?.c ?? OFF }]
+    return {
+      f,
+      body: from && inside(from as number[]),
+      beams: beams.flatMap((b) => (b ? [b] : [])),
+      color: live?.c ?? OFF,
+    }
+  })
+  const ts = fs * 0.7
+  const marks = all.flatMap(({ f, body, beams, color }) => {
+    // Not placed itself: it's tapped, and named, where it lands.
+    const at = body ?? (beams[0] && inside([beams[0].x, beams[0].y]))
+    if (!at) return []
+    const c = beams.find((b) => b.c !== OFF)?.c ?? color
+    return [{ id: f.id, name: f.name, x: at[0], y: at[1], c, round: !!f.aim, size: body ? ms : ms * 0.75 }]
+  })
+  // Each name goes below, above or beside its light, clear of the others.
+  type Box = { x: number; y: number; w: number; h: number }
+  const taken: Box[] = marks.map((m) => ({ x: m.x, y: m.y, w: m.size, h: m.size }))
+  const clear = (b: Box) =>
+    b.x - b.w / 2 > 0 &&
+    b.x + b.w / 2 < room.width &&
+    b.y - b.h / 2 > 0 &&
+    b.y + b.h / 2 < room.depth &&
+    taken.every((t) => Math.abs(t.x - b.x) * 2 >= t.w + b.w || Math.abs(t.y - b.y) * 2 >= t.h + b.h)
+  const named = marks.map((m) => {
+    const w = m.name.length * ts * 0.62
+    const up = m.size / 2 + ts * 0.65
+    const along = m.size / 2 + w / 2 + ts * 0.3
+    const label = [
+      { x: m.x, y: m.y + up, w, h: ts },
+      { x: m.x, y: m.y - up, w, h: ts },
+      { x: m.x + along, y: m.y, w, h: ts },
+      { x: m.x - along, y: m.y, w, h: ts },
+    ].find(clear)
+    if (label) taken.push(label)
+    return { ...m, label }
+  })
+  return (
+    <>
+      <g pointerEvents="none">
+        {all.map(({ f, body, beams }) =>
+          beams
+            .filter((b) => b.c !== OFF)
+            .map((b, i) => (
+              <g key={`${f.id}${i}`} stroke={vivid(b.c)} className="plan-beam">
+                {f.aim && <circle cx={b.x} cy={b.y} r={ms * 0.7} />}
+                {body && <line x1={body[0]} y1={body[1]} x2={b.x} y2={b.y} />}
+                <circle cx={b.x} cy={b.y} r={ms * 0.24} fill={vivid(b.c)} className="plan-dot" />
+              </g>
+            )),
+        )}
+      </g>
+      {named.map((m) => (
+        <g key={m.id} {...tap(m.id)}>
+          <circle cx={m.x} cy={m.y} r={ms * 1.1} fill="transparent" />
+          <rect
+            x={m.x - m.size / 2}
+            y={m.y - m.size / 2}
+            width={m.size}
+            height={m.size}
+            rx={m.round ? m.size / 2 : ms / 6}
+            className="plan-mover"
+            style={m.c === OFF ? undefined : { fill: vivid(m.c) }}
+          />
+          {m.label && (
+            <text x={m.label.x} y={m.label.y + ts * 0.35} fontSize={ts} textAnchor="middle" className="plan-name">
+              {m.name}
+            </text>
+          )}
+        </g>
+      ))}
+    </>
   )
 }

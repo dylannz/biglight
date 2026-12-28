@@ -94,6 +94,17 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   // Painting: a look being built by tapping lights and colours, not saved yet.
   const [scratch, setScratchState] = useState<Look | null>(null)
   const latest = useRef<Look | null>(null)
+  /** Tiles being slid, and where they set off from. */
+  const [moving, setMoving] = useState<Record<string, number> | null>(null)
+  const slideFrom = useRef<Record<string, number> | null>(null)
+  const settle = useRef<ReturnType<typeof setTimeout>>()
+  const pushLevels = useMemo(
+    () =>
+      throttle(async (to: Record<string, number>) => {
+        await Promise.all(Object.entries(to).map(([k, v]) => (k === 'all' ? api.master(v) : api.level(`kind:${k}`, v))))
+      }, 60),
+    [],
+  )
   /** When the mix was last changed on this screen. */
   const edited = useRef(0)
   const setScratch = (l: Look | null) => {
@@ -373,6 +384,25 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     })
   }
 
+  // Sliding a chosen tile moves every chosen one, keeping the balance between
+  // them. The All tile is the whole rig's brightness.
+  const levelOf = (kind: string) => groups.find((g) => g.key === `kind:${kind}`)?.level ?? 1
+  const slideTiles = (tile: string, v: number) => {
+    const from = (slideFrom.current ??=
+      tile === 'all' ? { all: frame?.master ?? 1 } : Object.fromEntries(picked.map((k) => [k, levelOf(k)])))
+    const top = from[tile]
+    const to = Object.fromEntries(
+      Object.entries(from).map(([k, l]) => [k, k === tile || top <= 0 ? v : clamp((l / top) * v, 1)]),
+    )
+    setMoving(to)
+    pushLevels(to)
+  }
+  const slid = () => {
+    slideFrom.current = null
+    clearTimeout(settle.current)
+    settle.current = setTimeout(() => setMoving(null), 400)
+  }
+
   const toggleZone = (id: string) => {
     setBox(null)
     setZones((zs) => (zs.includes(id) ? zs.filter((z) => z !== id) : [...zs, id]))
@@ -590,7 +620,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           <div className="cs-pills">
             {pointing && canSteer && (
               <>
-                <button onClick={stopPointing}>Let go</button>
+                <button onClick={stopPointing}>Reset</button>
                 {!locked && <button onClick={savePosition}>Save spot</button>}
               </>
             )}
@@ -673,7 +703,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               level={frame?.master ?? 1}
               on={!picked.length}
               onPick={() => setChosen([])}
-              send={api.master}
+              moving={moving?.all}
+              slides
+              onSlide={(v) => slideTiles('all', v)}
+              onDone={slid}
             />
             {allKinds.length > 1 &&
               allKinds.map((k) => (
@@ -681,30 +714,16 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   key={k}
                   name={called(k)}
                   color={showing(k)}
-                  level={groups.find((g) => g.name === k && g.key.startsWith('kind:'))?.level ?? 1}
+                  level={levelOf(k)}
+                  moving={moving?.[k]}
+                  slides={picked.includes(k)}
                   on={picked.includes(k)}
                   onPick={() => pickKind(k)}
-                  send={(v) => api.level(`kind:${k}`, v)}
+                  onSlide={(v) => slideTiles(k, v)}
+                  onDone={slid}
+                  onRefuse={() => say(`Tap ${called(k)} first, then slide`)}
                 />
               ))}
-          </div>
-
-          <div className="cs-faders" role="group" aria-label="Brightness">
-            {picked.length > 0 && (
-              <Fader
-                key={picked.join()}
-                mine
-                label={listed(picked)}
-                levels={picked.map((k) => groups.find((g) => g.key === `kind:${k}`)?.level ?? 1)}
-                send={(vs) => vs.forEach((v, i) => api.level(`kind:${picked[i]}`, v))}
-              />
-            )}
-            <Fader
-              mine={!picked.length}
-              label={picked.length ? 'Master' : 'All lights'}
-              levels={[frame?.master ?? 1]}
-              send={([v]) => api.master(v)}
-            />
           </div>
 
           <div className="cs-colours" role="group" aria-label="Colour">
@@ -973,71 +992,38 @@ function Swatch({
   )
 }
 
-/** A brightness fader. For several kinds at once it keeps the balance between them. */
-function Fader({
-  label,
-  levels,
-  mine,
-  send,
-}: {
-  label: string
-  levels: number[]
-  /** It's for the lights chosen above: wears their amber. */
-  mine: boolean
-  send: (levels: number[]) => void
-}) {
-  const [local, setLocal] = useState<number | null>(null)
-  const from = useRef<number[] | null>(null)
-  const latest = useRef(send)
-  latest.current = send
-  const push = useMemo(() => throttle((vs: number[]) => latest.current(vs), 60), [])
-  return (
-    <div className={`cs-fader ${mine ? 'mine' : ''}`}>
-      <Slider
-        label={label}
-        color={mine ? '#8a5f1f' : '#3a3a4a'}
-        value={local ?? Math.max(...levels)}
-        onChange={(v) => {
-          from.current ??= levels
-          const top = Math.max(...from.current)
-          setLocal(v)
-          push(from.current.map((l) => (top > 0 ? (l / top) * v : v)))
-        }}
-        onDone={() => {
-          from.current = null
-          setTimeout(() => setLocal(null), 400)
-        }}
-      />
-    </div>
-  )
-}
-
-/** A kind of light: tap to choose it, slide up or down on it to dim it. */
+/** A kind of light: tap to choose it, then slide up or down on it to dim it. */
 function Tile({
   name,
   color,
   level,
+  moving,
   on,
+  slides,
   onPick,
-  send,
+  onSlide,
+  onDone,
+  onRefuse,
 }: {
   name: string
   color: string
   level: number
+  /** Where a slide, here or on another chosen tile, has it right now. */
+  moving?: number
   on: boolean
+  slides: boolean
   onPick: () => void
-  send: (v: number) => Promise<void>
+  onSlide: (v: number) => void
+  onDone: () => void
+  /** Slid without being chosen. */
+  onRefuse?: () => void
 }) {
-  const [local, setLocal] = useState<number | null>(null)
-  const latest = useRef(send)
-  latest.current = send
-  const push = useMemo(() => throttle((v: number) => latest.current(v), 60), [])
   const slide = useRef<{ y: number; from: number; h: number; moved: boolean } | null>(null)
-  const v = local ?? level
+  const v = moving ?? level
   const pct = `${Math.round(v * 100)}%`
   const end = () => {
+    if (slide.current?.moved && slides) onDone()
     slide.current = null
-    setTimeout(() => setLocal(null), 400)
   }
   return (
     <button
@@ -1052,12 +1038,13 @@ function Tile({
         const s = slide.current
         if (!s) return
         const up = s.y - e.clientY
-        if (Math.abs(up) > 6) s.moved = true
-        if (!s.moved) return
+        if (!s.moved && Math.abs(up) > 6) {
+          s.moved = true
+          if (!slides) onRefuse?.()
+        }
+        if (!s.moved || !slides) return
         // A finger's travel of about one and a half tiles is the whole range.
-        const to = clamp(s.from + up / (s.h * 1.5), 1)
-        setLocal(to)
-        push(to)
+        onSlide(clamp(s.from + up / (s.h * 1.5), 1))
       }}
       onPointerUp={() => {
         if (slide.current && !slide.current.moved) onPick()
@@ -1066,7 +1053,10 @@ function Tile({
       onPointerCancel={end}
       onKeyDown={(e) => {
         const step = e.key === 'ArrowUp' ? 0.05 : e.key === 'ArrowDown' ? -0.05 : 0
-        if (step) push(clamp(v + step, 1))
+        if (step && slides) {
+          onSlide(clamp(v + step, 1))
+          onDone()
+        }
         if (e.key === 'Enter' || e.key === ' ') onPick()
       }}
     >

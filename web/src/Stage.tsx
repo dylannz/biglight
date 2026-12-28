@@ -65,6 +65,9 @@ interface Props {
   children?: ReactNode
 }
 
+/** On a light itself, rather than the light it throws. */
+const onBody = (e: React.SyntheticEvent) => !!(e.target as Element).closest('.s3-mover')
+
 /** The room as a plan, in 3D or from the front, all driven the same way. */
 export function Stage(props: Props) {
   const { view, room, spot, onPointer } = props
@@ -239,6 +242,8 @@ function View3D({
   const [pitch, setPitch] = useState(0.55)
   const [zoom, setZoom] = useState(1.15)
   const drag = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean } | null>(null)
+  /** The last press was a drag, so the click that ends it isn't a tap. */
+  const dragged = useRef(false)
   const cam = camera(room, yaw, pitch, zoom)
   const H = ceilingOf(room)
 
@@ -301,26 +306,34 @@ function View3D({
       aria-label="The room in 3D"
       onWheel={(e) => setZoom((z) => Math.min(3, Math.max(0.5, z * (e.deltaY < 0 ? 1.1 : 0.9))))}
       onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId)
+        dragged.current = false
+        if (onBody(e)) return
         drag.current = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false }
         if (spot) onSpot?.('down', pick(cam, ...toView(e), room))
       }}
       onPointerMove={(e) => {
         const d = drag.current
-        if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return
-        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) d.moved = true
+        if (!d) return
+        if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) {
+          d.moved = dragged.current = true
+          // Only now, or a tap on a light would go to the room instead.
+          e.currentTarget.setPointerCapture(e.pointerId)
+        }
         if (spot) onSpot?.('move', pick(cam, ...toView(e), room))
         else if (d.moved) {
           setYaw(d.yaw - (e.clientX - d.x) * 0.008)
           setPitch(Math.min(1.45, Math.max(0.05, d.pitch + (e.clientY - d.y) * 0.006)))
         }
       }}
+      onPointerCancel={() => (drag.current = null)}
+      onClickCapture={(e) => dragged.current && e.stopPropagation()}
       onPointerUp={(e) => {
         const d = drag.current
         drag.current = null
+        if (!d) return
         const p = pick(cam, ...toView(e), room)
         if (spot) onSpot?.('up', p)
-        else if (d && !d.moved && p.z == null) {
+        else if (!d.moved && p.z == null && !(e.target as Element).closest('[data-light]')) {
           onPointer?.('down', p.x, p.y)
           onPointer?.('up', p.x, p.y)
         }
@@ -392,8 +405,13 @@ function View3D({
         return (
           <g
             key={f.id}
-            onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}
-            onPointerDown={(e) => e.stopPropagation()}
+            data-light
+            onClick={(e) => {
+              // While steering, the floor is for steering, lit or not.
+              if (spot && !onBody(e)) return
+              e.stopPropagation()
+              onLight?.(f.id)
+            }}
           >
             {body &&
               spots.map(({ p, c }, h) => {
@@ -472,10 +490,7 @@ function View3D({
         return (
           <g key={f.id}>
             {beam}
-            <g
-              onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}
-              onPointerDown={(e) => !spot && e.stopPropagation()}
-            >
+            <g onClick={(e) => (e.stopPropagation(), onLight?.(f.id))} onPointerDown={(e) => e.stopPropagation()}>
               <rect x={px - size / 2} y={py - size / 2} width={size} height={size} rx={2} className="s3-mover" />
               <text x={px + size} y={py + 4} fontSize={13} className="plan-label">
                 {f.name}
