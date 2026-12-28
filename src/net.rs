@@ -160,13 +160,13 @@ quick!(times, times_plain, a: &[f32], b: &Strips, out: &mut [f32]);
 quick!(soften, soften_plain, row: &mut [f32], scale: f32);
 quick!(gelu, gelu_plain, v: &mut [f32]);
 
-struct Linear {
+pub(crate) struct Linear {
     by: Strips,
     plus: Vec<f32>,
 }
 
 impl Linear {
-    fn run(&self, x: &[f32]) -> Vec<f32> {
+    pub(crate) fn run(&self, x: &[f32]) -> Vec<f32> {
         let mut out = vec![0.0; x.len() / self.by.rows * self.by.cols];
         times(x, &self.by, &mut out);
         if !self.plus.is_empty() {
@@ -314,10 +314,10 @@ pub struct Net {
 }
 
 /// The file's numbers, by name.
-struct Weights(HashMap<String, (Vec<usize>, Vec<f32>)>);
+pub(crate) struct Weights(HashMap<String, (Vec<usize>, Vec<f32>)>);
 
 impl Weights {
-    fn read(path: &Path) -> Result<Self> {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
         let raw = std::fs::read(path)?;
         let end = raw.iter().position(|b| *b == b'\n').context("no heading")?;
         let head: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&raw[..end])?;
@@ -348,8 +348,20 @@ impl Weights {
         self.0.remove(name).with_context(|| format!("no {name}"))
     }
 
-    fn vec(&mut self, name: &str) -> Result<Vec<f32>> {
+    pub(crate) fn vec(&mut self, name: &str) -> Result<Vec<f32>> {
         Ok(self.take(name)?.1)
+    }
+
+    /// Written with what goes in down the side, and out along the top.
+    pub(crate) fn across(&mut self, name: &str) -> Result<Linear> {
+        let (shape, w) = self.take(name)?;
+        let [into, out] = shape[..] else {
+            bail!("{name} is an odd shape");
+        };
+        Ok(Linear {
+            by: Strips::new(into, out, |i, o| w[i * out + o]),
+            plus: self.vec(&format!("{name}.plus"))?,
+        })
     }
 
     fn linear(&mut self, name: &str) -> Result<Linear> {

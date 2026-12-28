@@ -182,7 +182,7 @@ impl Frames {
 }
 
 /// In place, for a power of two.
-fn fft(re: &mut [f32], im: &mut [f32]) {
+pub(crate) fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     for i in 1..n {
         let j = i.reverse_bits() >> (usize::BITS - n.trailing_zeros());
@@ -494,7 +494,15 @@ pub mod tests {
             8000,
             &song.with_extension("heard"),
         );
+        // `BIGLIGHT_EARS` too, to see what Auto makes of it all.
+        let ears = std::env::var("BIGLIGHT_EARS");
+        let prints = ears.map(|p| crate::ears::tests::listen(Path::new(&p), &audio));
+        let prints = prints.unwrap_or_default();
         for with in [false, true] {
+            let mut auto = crate::auto::Auto::start(9);
+            let (mut kicks, mut sound, mut nth) = (0, 0f32, 0u32);
+            let mut why = String::new();
+            let mut prints = prints.iter().filter(|_| with).peekable();
             let mut said = said.iter().filter(|_| with).peekable();
             let (mut ear, mut finder) = (KickFinder::new(8000), BeatFinder::new());
             let mut form = crate::form::Form::new();
@@ -507,12 +515,43 @@ pub mod tests {
                     finder.hear(o);
                 }
                 if let Some(k) = kick {
+                    kicks += 1;
                     finder.kick(k);
                     form.kick(k.at);
                 }
                 while let Some((_, h)) = said.next_if(|s| s.0 <= now) {
                     finder.tell(h.beat, h.sure, now);
                     form.tell(&h.ones);
+                }
+                while let Some(p) = prints.next_if(|p| p.at + 0.7 <= now) {
+                    form.print(p.at, p.like.clone());
+                }
+                sound += (x * x - sound) * 0.001;
+                nth += 1;
+                if nth.is_multiple_of(200) {
+                    let heard = crate::listen::Ear {
+                        on: true,
+                        sound: sound.sqrt(),
+                        level: ear.level(),
+                        kicks,
+                        bpm: finder.beat().map(|b| b.bpm),
+                        quiet: finder.last_kick().map(|k| now - k),
+                        feel: form.feel(),
+                        part: form.part(),
+                        place: form.place(),
+                        beat: finder.beat(),
+                        ..Default::default()
+                    };
+                    let beats = heard.beat.map(|b| b.beats_at(now));
+                    let secs = now as f32;
+                    if auto.listen(&heard, beats, secs, 0.025).is_some() {
+                        let t = auto.thinking(&heard, secs);
+                        let what = t.why.first().map_or("", |w| w.1.as_str());
+                        why += &format!("{secs:.1} {:?} {what}\n", t.mood);
+                    }
+                    if nth.is_multiple_of(8000 * 60) || nth as usize + 200 > audio.len() {
+                        why += &format!("{secs:.0} song {:?}\n", heard.part.map(|p| p.song));
+                    }
                 }
                 let Some(b) = finder.beat() else { continue };
                 let n = b.beats_at(now).floor() as i64;
@@ -527,6 +566,7 @@ pub mod tests {
             }
             let to = if with { "with" } else { "without" };
             std::fs::write(song.with_extension(to), out).unwrap();
+            std::fs::write(song.with_extension(format!("{to}.why")), why).unwrap();
         }
     }
 }

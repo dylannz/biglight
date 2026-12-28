@@ -555,7 +555,10 @@ struct AskBody {
 /// with no mood count from this beat and go by the music.
 async fn ask_auto(State(app): State<AppState>, Json(body): Json<AskBody>) -> StatusCode {
     use crate::auto::Mood;
-    if matches!(body.mood, Some(Mood::Silent | Mood::Breakdown)) {
+    if matches!(
+        body.mood,
+        Some(Mood::Silent | Mood::Breakdown | Mood::Build)
+    ) {
         return StatusCode::BAD_REQUEST;
     }
     let now = app.now();

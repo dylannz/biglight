@@ -351,7 +351,9 @@ export interface SongPart {
 /** What the box's audio input is hearing. */
 export interface Ear {
   /** Against how the song usually is: dB louder, times as busy, and -1 minor to 1 major. */
-  feel?: { loud: number; busy: number; major: number }
+  feel?: { loud: number; busy: number; major: number; build?: number }
+  /** Somebody's singing, as far as it can tell. */
+  voice?: boolean
   /** The key, and the last eight bars' chords in it, like I, IV, vi. */
   harmony?: { key: string | null; chords: string[] }
   /** Which part of the song it is, and each part so far with its length in bars. */
@@ -389,7 +391,7 @@ export interface Frame {
   /** The box choosing the looks itself, and what it makes of the music. */
   auto?: {
     on: boolean
-    mood: 'silent' | 'breakdown' | 'lull' | 'groove' | 'big'
+    mood: 'silent' | 'breakdown' | 'build' | 'lull' | 'groove' | 'big'
     /** The mood is one somebody asked for. */
     asked?: boolean
     next: number

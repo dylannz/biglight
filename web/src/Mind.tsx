@@ -4,6 +4,7 @@ import { Ear, Frame, SongPart } from './api'
 export const MOODS = {
   silent: 'Waiting',
   breakdown: 'Breakdown',
+  build: 'Winding up',
   lull: 'Quiet part',
   groove: 'Groove',
   big: 'Going big',
@@ -139,6 +140,13 @@ export function Mind({ frame, log }: { frame: Frame; log?: { when: string; what:
           says={ear.harmony?.key ?? (ear.harmony?.chords.length ? 'Unclear' : 'Listening')}
           ends={['minor', 'major']}
         />
+        <Reading
+          name="Build"
+          at={ear.feel?.build ?? 0}
+          says={(ear.feel?.build ?? 0) < 0.1 ? 'None' : `${Math.round((ear.feel?.build ?? 0) * 100)}%`}
+          ends={['', 'winding up']}
+        />
+        <Reading name="Vocals" at={ear.voice ? 1 : 0} says={ear.voice ? 'Singing' : 'None'} ends={['', 'singing']} />
       </div>
       <Song part={ear.part} />
       <p className="mind-chords">

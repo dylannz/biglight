@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::beat::{Beat, BeatFinder, KickFinder};
+use crate::ears::Ears;
 use crate::form::Form;
 use crate::trained::Trained;
 use crate::App;
@@ -65,6 +66,8 @@ pub struct Ear {
     pub bpm: Option<f64>,
     /// The trained model has the lead, rather than the kicks.
     pub trained: bool,
+    /// Somebody's singing, as far as the trained ears can tell.
+    pub voice: bool,
     /// Seconds since the last kick.
     pub quiet: Option<f64>,
     /// How the music feels, against how it usually does.
@@ -170,6 +173,7 @@ fn hear(app: &App) -> Result<(), String> {
     let mut form = Form::new();
     let model = crate::data_dir().join("beat.net");
     let mut trained = Trained::start(&model, RATE);
+    let mut ears = Ears::start(&crate::data_dir().join("ears.net"), RATE);
     let mut hush = 0f32;
     let mut same = 0f32;
     let mut sound = 0f32;
@@ -196,11 +200,17 @@ fn hear(app: &App) -> Result<(), String> {
                 drop(heard);
                 form.feed(x, ear.secs(), finder.beat());
             }
-            if let Some(t) = &mut trained {
+            {
                 // One side may be the other upside down: see `KickFinder`.
                 same += (v(0) * v(2) - same) * 0.000_01;
                 let other = if same < 0.0 { -v(2) } else { v(2) };
-                t.feed((v(0) + other) / 2.0);
+                let x = (v(0) + other) / 2.0;
+                if let Some(t) = &mut trained {
+                    t.feed(x);
+                }
+                if let Some(e) = &mut ears {
+                    e.feed(x);
+                }
             }
             let kick = ear.feed(v(0), v(2));
             if let Some(o) = ear.onset() {
@@ -220,6 +230,9 @@ fn hear(app: &App) -> Result<(), String> {
             if let Some(t) = &trained {
                 t.forget();
             }
+            if let Some(e) = &mut ears {
+                e.forget();
+            }
             hush = 0.0;
         }
         // Not if it's about something long gone.
@@ -227,6 +240,9 @@ fn hear(app: &App) -> Result<(), String> {
         if let Some(h) = said.filter(|h| ear.secs() - h.until < 3.0) {
             finder.tell(h.beat, h.sure, ear.secs());
             form.tell(&h.ones);
+        }
+        for p in ears.iter_mut().flat_map(|e| e.heard()) {
+            form.print(p.at, p.like);
         }
         let now = app.started.elapsed().as_secs_f64();
         offset = (offset + 0.000_002).min(now - ear.secs());
@@ -255,6 +271,7 @@ fn hear(app: &App) -> Result<(), String> {
             harmony: form.harmony(),
             part: form.part(),
             place: form.place(),
+            voice: ears.as_ref().is_some_and(|e| e.singing()),
             trained: finder.led(ear.secs()),
             quiet: finder.last_kick().map(|k| ear.secs() - k),
             beat: finder.beat().map(|b| Beat {

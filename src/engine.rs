@@ -693,7 +693,11 @@ impl Live {
         if self.auto.on {
             let beats = self.tempo.map(|_| self.beats);
             if let Some(over) = self.auto.listen(&self.ear, beats, t, dt) {
-                let look = self.auto.look(fixtures, registry);
+                let mut look = self.auto.look(fixtures, registry);
+                // Not every room has a stage: anywhere will do.
+                for l in &mut look.layers {
+                    l.area.zones.retain(|z| room.zone(z).is_some());
+                }
                 self.go(look, None, t, over);
             }
         }

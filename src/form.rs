@@ -30,6 +30,11 @@ const TOLD_ONE: f32 = 6.0;
 const CAME_IN: f32 = 3.0;
 /// How long after it starts a snare is still rattling, in steps of 5 ms.
 const RATTLE: u32 = 12;
+/// How far the bass drops (dB) for a build to begin, and as much again to be
+/// sure; how much brighter (dB) and busier the rest gets in three bars.
+const NO_BASS: f32 = 3.0;
+const BRIGHTER: f32 = 4.0;
+const FASTER: f32 = 0.4;
 /// Bars compared either side of where a section might start.
 const SIDE: usize = 4;
 /// How different they are at least: less is only a drum or two.
@@ -87,6 +92,9 @@ pub struct Feel {
     pub busy: f32,
     /// -1 minor to 1 major.
     pub major: f32,
+    /// How much it sounds like a build, 0 to 1: the bass gone, and the rest
+    /// getting brighter or faster.
+    pub build: f32,
 }
 
 /// Where the sections fall. `sure` is how clear 8, 16 and 32 bars are, 0 to 1.
@@ -1031,6 +1039,11 @@ impl Form {
         self.past.drop_before(self.ended - far);
     }
 
+    /// What the trained ears made of a moment.
+    pub fn print(&mut self, at: f64, like: Vec<f32>) {
+        self.parts.print(at, like);
+    }
+
     /// Which part of the song it is.
     pub fn part(&self) -> Option<Part> {
         self.parts.now()
@@ -1256,7 +1269,25 @@ impl Form {
         let sure = ((best(0).max(best(1)) - IN_KEY + 0.1) * 5.0).clamp(0.0, 1.0);
         let major = ((best(0) - best(1)) * 6.0).clamp(-1.0, 1.0) * sure;
         let u = self.usual.unwrap_or_default();
+        // The last bar against the one three before.
+        let before = |f: &dyn Fn(&Heard) -> f32| {
+            let then = len.saturating_sub(16)..len.saturating_sub(12);
+            self.beats.range(then).map(f).sum::<f32>() / 4.0
+        };
+        let build = if len < 32 {
+            0.0
+        } else {
+            let gone = (u[0] - mean(2, &|h| h.loud[0]) - NO_BASS) / NO_BASS;
+            let brighter = (now[2] - before(&|h| h.loud[2])) / BRIGHTER;
+            let faster = (now[3] / before(&|h| h.busy).max(0.05) - 1.0) / FASTER;
+            // Not just the same as it always is.
+            let rising = brighter.max(faster).clamp(0.0, 1.0);
+            gone.clamp(0.0, 1.0).min(rising)
+        };
+        // It comes and goes from beat to beat.
+        let build = self.feel.build + (build - self.feel.build) * 0.35;
         self.feel = Feel {
+            build,
             loud: (now[0] - u[0]) * 0.4 + (now[1] - u[1]) * 0.35 + (now[2] - u[2]) * 0.25,
             busy: now[3] / u[3].max(0.05),
             major,

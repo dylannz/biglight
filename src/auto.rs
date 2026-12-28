@@ -18,7 +18,7 @@ use crate::driver::{Match, Registry};
 use crate::engine::kind_key;
 use crate::listen::Ear;
 use crate::parts::Part;
-use crate::show::{Effect, Fixture, Height, Layer, Look, Motion};
+use crate::show::{Area, Effect, Fixture, Height, Layer, Look, Motion};
 
 /// Quieter than this is nothing playing, whatever came before.
 const SILENT: f32 = 0.002;
@@ -55,6 +55,19 @@ const SHORT_BREAK: f32 = 2.5;
 /// Bars a mood asked for lasts, and how long a stop (seconds) ends it early.
 const ASKED_BARS: i64 = 8;
 const ASKED_STOP: f32 = 2.0;
+/// How much like a build it must sound, and how little for it to have come to
+/// nothing.
+const BUILDING: f32 = 0.45;
+const NOT_BUILDING: f32 = 0.1;
+/// Bars a build lasts at most, and how often it steps up.
+/// A shorter one is only a fill. It's a bar or two old when it's noticed.
+const BUILD_LEAST: f32 = 1.5;
+const BUILD_BARS: f32 = 20.0;
+const BUILD_STEP: f32 = 2.0;
+/// How much of its usual low end is back when it drops.
+const BASS_BACK: f32 = 0.7;
+/// Bars the movers stay on whoever's singing, or off, at least.
+const VOICE_BARS: f32 = 4.0;
 /// How clear a section start must be to go by.
 const SURE: f32 = 0.15;
 
@@ -102,6 +115,8 @@ pub enum Mood {
     Silent,
     /// Music, but no kick.
     Breakdown,
+    /// The bass has gone and the rest is winding up: a drop's coming.
+    Build,
     /// A kick, but quieter than the song has been.
     Lull,
     Groove,
@@ -232,6 +247,13 @@ pub struct Auto {
     /// after a short stop.
     before: (Mood, usize),
     stopped: (Mood, usize),
+    /// The low end over the last moment, and as it usually is.
+    low: (f32, f32),
+    /// How far a build has got.
+    step: usize,
+    /// The movers are on whoever's singing, and bars since that changed.
+    voice: bool,
+    voice_for: f32,
     /// Bars since everything changed.
     scene_for: i64,
     major: f32,
@@ -385,7 +407,7 @@ impl Auto {
     /// Which lights are doing the work.
     fn working(&self) -> Cast {
         match self.mood {
-            Mood::Silent | Mood::Big => Cast::All,
+            Mood::Silent | Mood::Big | Mood::Build => Cast::All,
             _ => CASTS[self.cast % CASTS.len()],
         }
     }
@@ -479,6 +501,11 @@ impl Auto {
             Cast::MoversRest => (0.0, self.rest_for + bars),
             Cast::All => (0.0, 0.0),
         };
+        self.voice_for += bars;
+        self.low.0 += (ear.level - self.low.0) * near(0.15);
+        if self.mood != Mood::Build {
+            self.low.1 += (ear.level - self.low.1) * near(12.0);
+        }
         self.mood_for += dt;
         self.level += (ear.feel.loud - self.level) * near(MOOD_OVER);
         let beat = ear.bpm.map_or(0.5, |b| 60.0 / b);
@@ -592,6 +619,61 @@ impl Auto {
             self.note(t, "Music started: new scene");
             return fade(300);
         }
+        // Not on the tail of the one it has just been through.
+        let fresh = self.mood == Mood::Big && self.big_for < 4.0 * bar_secs;
+        if self.mood != Mood::Build && !fresh && ear.feel.build > BUILDING && self.awake > STARTING
+        {
+            // Straight out of a breakdown, it's back to what came before that.
+            if self.mood != Mood::Breakdown {
+                self.before = (self.mood, self.palette);
+            }
+            self.mood = Mood::Build;
+            self.mood_for = 0.0;
+            self.step = 0;
+            self.note(t, "Winding up: a drop may be coming");
+            return fade(800);
+        }
+        if self.mood == Mood::Build {
+            // The kick and the bass together, or a kick right where a section
+            // would start, when it's too soon to tell about the bass.
+            let on_top = ear.beat.zip(ear.place).is_some_and(|(b, p)| {
+                let into = b.beats_at(t as f64) - p.top as f64 + 0.1;
+                into.rem_euclid((4 * p.per) as f64) < 0.35
+            });
+            let back = self.low.0 > self.low.1 * BASS_BACK;
+            let long = self.mood_for > BUILD_LEAST * bar_secs;
+            if !long && back && since_kick < 0.25 && self.mood_for > bar_secs {
+                (self.mood, self.palette) = self.before;
+                self.mood_for = 0.0;
+                self.note(t, "Only a fill: back to it");
+                return fade(150);
+            }
+            if long && since_kick < 0.25 && (back || on_top) {
+                self.mood = Mood::Big;
+                self.mood_for = 0.0;
+                self.level = 0.0;
+                self.told = None;
+                self.start = beats.round();
+                self.bar = 0;
+                self.held = 0.0;
+                self.new_scene();
+                self.note(t, "The drop: going big");
+                return fade(60);
+            }
+            let nothing = ear.feel.build < NOT_BUILDING && self.mood_for > 4.0 * bar_secs;
+            if nothing || self.mood_for > BUILD_BARS * bar_secs {
+                self.mood = Mood::Groove;
+                self.mood_for = 0.0;
+                self.note(t, "No drop after all: carrying on");
+                return fade(1000);
+            }
+            let step = ((self.mood_for / (BUILD_STEP * bar_secs)) as usize).min(3);
+            if step != self.step {
+                self.step = step;
+                return fade(400);
+            }
+            return None;
+        }
         if self.mood == Mood::Breakdown {
             // Two kicks, not one stray one.
             if self.run >= 2 && self.mood_for < SHORT_BREAK * bar_secs {
@@ -662,6 +744,21 @@ impl Auto {
             self.movers_for = 0.0;
             self.note(t, "The movers have had their turn: others join in");
             return fade(800);
+        }
+
+        // Whoever's singing is who to look at, from the next bar.
+        if ear.voice != self.voice && self.voice_for > VOICE_BARS && !turn_over {
+            self.voice = ear.voice;
+            self.voice_for = 0.0;
+            if bar % self.phrase != 0 {
+                let why = if self.voice {
+                    "Singing: movers to the stage"
+                } else {
+                    "No singing: movers all over"
+                };
+                self.note(t, why);
+                return fade(1000);
+            }
         }
 
         // A quiet part, or the end of one: on a bar line, and for a while.
@@ -838,6 +935,19 @@ impl Auto {
                     0.7,
                 ),
                 (Mood::Breakdown, false) => (Effect::Pulse, Motion::Still, None, 0.4),
+                (Mood::Build, true) => (
+                    Effect::Pulse,
+                    Motion::Fan,
+                    None,
+                    0.4 + 0.2 * self.step as f32,
+                ),
+                (Mood::Build, false) => (
+                    [Effect::Pulse, Effect::Pulse, Effect::Chase, Effect::Sparkle]
+                        [self.step.min(3)],
+                    Motion::Still,
+                    None,
+                    0.3 + 0.2 * self.step as f32,
+                ),
                 (Mood::Lull, true) => (
                     Effect::Fade,
                     CALM_MOVES[self.moves % CALM_MOVES.len()],
@@ -860,8 +970,13 @@ impl Auto {
                 ),
                 (Mood::Big, false) => (pick(&HARD), Motion::Still, None, 1.0),
             };
+            let mut area = Area::default();
+            let calm = matches!(self.mood, Mood::Groove | Mood::Lull | Mood::Breakdown);
+            if moves && self.voice && calm {
+                area.zones.push("stage".into());
+            }
             layers.push(Layer {
-                area: Default::default(),
+                area,
                 colors,
                 effect,
                 speed: 0.5,
@@ -987,6 +1102,7 @@ mod tests {
                 loud,
                 busy: 1.0,
                 major: -1.0,
+                build: 0.0,
             },
             ..Ear::default()
         }
@@ -1327,5 +1443,68 @@ mod tests {
             (now.beat, now.bar, now.mood),
             (Some(1), Some(1), Mood::Lull)
         );
+    }
+
+    #[test]
+    fn winds_up_through_a_build_and_goes_big_on_the_drop() {
+        let (mut a, mut t) = (Auto::start(9), 0.0f32);
+        let mut go = |a: &mut Auto, secs: f32, build: f32, low: f32, kick: bool| {
+            let (to, mut kicked) = (t + secs, 0.0f32);
+            while t < to - 0.001 {
+                t += 0.025;
+                let mut ear = sectioned(t, 0, [0.5; 3], 0.0);
+                ear.feel.build = build;
+                ear.level = low;
+                if !kick {
+                    kicked = kicked.max(1.0);
+                    ear.quiet = Some((secs - (to - t)) as f64 + 0.3);
+                    ear.kicks = 1;
+                }
+                a.listen(&ear, Some(t as f64 * 2.0), t, 0.025);
+            }
+            a.mood
+        };
+        assert_ne!(go(&mut a, 40.0, 0.0, 0.5, true), Mood::Build);
+        // Two bars of a snare roll, with something like a kick in it.
+        assert_eq!(go(&mut a, 3.0, 0.8, 0.1, true), Mood::Build);
+        assert_eq!(go(&mut a, 3.5, 0.8, 0.1, false), Mood::Build);
+        let step = a.step;
+        assert_eq!(go(&mut a, 1.0, 0.8, 0.1, false), Mood::Build);
+        assert!(a.step >= step && a.step > 0);
+        // Then it all comes back.
+        assert_eq!(go(&mut a, 0.6, 0.8, 0.5, true), Mood::Big);
+        // Still sounding a bit like a build doesn't start another.
+        assert_eq!(go(&mut a, 2.0, 0.6, 0.5, true), Mood::Big);
+        // One that comes to nothing lets go.
+        go(&mut a, 40.0, 0.0, 0.5, true);
+        assert_eq!(go(&mut a, 2.0, 0.8, 0.1, false), Mood::Build);
+        assert_ne!(go(&mut a, 9.0, 0.0, 0.1, false), Mood::Build);
+    }
+
+    #[test]
+    fn movers_look_at_whoever_is_singing() {
+        let (mut a, mut t) = (Auto::start(9), 0.0f32);
+        let r = Registry::new(&[]);
+        let rig: Vec<Fixture> = vec![serde_json::from_value(serde_json::json!({
+            "id": "m", "name": "m", "driver": "beamz-panther-40-11", "address": 1
+        }))
+        .unwrap()];
+        let mut go = |a: &mut Auto, secs: f32, voice: bool| {
+            let to = t + secs;
+            while t < to {
+                t += 0.025;
+                let ear = Ear {
+                    voice,
+                    ..sectioned(t, 0, [0.5; 3], 0.0)
+                };
+                a.listen(&ear, Some(t as f64 * 2.0), t, 0.025);
+            }
+            a.look(&rig, &r).layers[0].area.zones.clone()
+        };
+        assert!(go(&mut a, 20.0, false).is_empty());
+        assert_eq!(go(&mut a, 5.0, true), ["stage"]);
+        // Not off again for a breath.
+        assert_eq!(go(&mut a, 1.0, false), ["stage"]);
+        assert!(go(&mut a, 12.0, false).is_empty());
     }
 }

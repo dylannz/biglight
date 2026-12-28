@@ -8,6 +8,8 @@
 //! change, so the last few bars are also checked against the parts already
 //! known: something heard before is spotted in a bar or three.
 
+use std::collections::VecDeque;
+
 /// Bars remembered, and how long for in seconds: songs change.
 const KEEP: usize = 160;
 const SECS: f64 = 300.0;
@@ -39,6 +41,12 @@ const LEAST: usize = 4;
 /// And before it can say it has moved on again.
 const HOLD: u32 = 8;
 
+/// How far apart two prints are before it means anything, and then how much
+/// further is as much as a bar and its usual repeat. Prints wander within a
+/// part, and counting that hides what the notes say.
+const ALIKE: f32 = 0.3;
+const PRINT: f32 = 0.25;
+
 /// When a bar ended, its notes and its sound.
 pub type RawBar = (f64, [f32; 12], Vec<f32>);
 
@@ -46,6 +54,8 @@ struct Bar {
     at: f64,
     chord: [f32; 12],
     sound: Vec<f32>,
+    /// What the trained ears made of it, if they're there.
+    print: Vec<f32>,
     /// Which part it was last taken for.
     part: Option<usize>,
 }
@@ -57,6 +67,7 @@ impl Bar {
             at,
             chord: chord.map(|x| x / size),
             sound,
+            print: vec![],
             part,
         }
     }
@@ -90,6 +101,8 @@ pub struct Parts {
     since: usize,
     held: u32,
     guess: Option<(usize, u32)>,
+    /// When each print was heard: a little after its bar is over.
+    prints: VecDeque<(f64, Vec<f32>)>,
 }
 
 type Grid = Vec<Vec<f32>>;
@@ -107,7 +120,13 @@ fn mean(v: impl Iterator<Item = f32>) -> f32 {
 fn unlike(a: &Bar, b: &Bar) -> f32 {
     let dot: f32 = a.chord.iter().zip(&b.chord).map(|(a, b)| a * b).sum();
     let sound = mean(a.sound.iter().zip(&b.sound).map(|(a, b)| (a - b).powi(2)));
-    (1.0 - dot) / 0.12 + sound.sqrt() / 4.0
+    let print: f32 = a.print.iter().zip(&b.print).map(|(a, b)| a * b).sum();
+    let print = if a.print.is_empty() || b.print.is_empty() {
+        0.0
+    } else {
+        (1.0 - print - ALIKE).max(0.0) / PRINT
+    };
+    (1.0 - dot) / 0.12 + sound.sqrt() / 4.0 + print
 }
 
 /// How unlike each run of bars is to each other, joined where they fit best.
@@ -253,7 +272,45 @@ impl Parts {
     /// Another bar, over at `at` seconds.
     pub fn bar(&mut self, at: f64, chord: [f32; 12], sound: Vec<f32>) {
         self.bars.push(Bar::new(at, chord, sound, self.now));
+        // The last couple may have had some still to come.
+        self.put_prints(self.bars.len().saturating_sub(3));
         self.next(at);
+    }
+
+    /// What the trained ears made of a moment.
+    pub fn print(&mut self, at: f64, like: Vec<f32>) {
+        self.prints.push_back((at, like));
+        while self.prints.front().is_some_and(|p| at - p.0 > SECS) {
+            self.prints.pop_front();
+        }
+    }
+
+    /// Give bars from `from` on their prints. One without takes the nearest, as
+    /// a bar with none would seem more like every other.
+    fn put_prints(&mut self, from: usize) {
+        for i in from..self.bars.len() {
+            let to = self.bars[i].at;
+            let began = match i {
+                0 => to - 2.0,
+                _ => self.bars[i - 1].at,
+            };
+            let a = self.prints.partition_point(|p| p.0 <= began);
+            let b = self.prints.partition_point(|p| p.0 <= to).max(a);
+            let last = self.prints.len();
+            let (a, b) = if a < b {
+                (a, b)
+            } else {
+                (a.min(last).saturating_sub(1), a.max(1).min(last))
+            };
+            let mut sum: Vec<f32> = vec![];
+            for (_, p) in self.prints.range(a..b) {
+                sum.resize(p.len(), 0.0);
+                sum.iter_mut().zip(p).for_each(|(s, p)| *s += p);
+            }
+            let size = sum.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+            sum.iter_mut().for_each(|x| *x /= size);
+            self.bars[i].print = sum;
+        }
     }
 
     /// The bars all over again, having been counted wrong. Parts keep the names
@@ -271,6 +328,7 @@ impl Parts {
             .into_iter()
             .map(|(at, c, s)| Bar::new(at, c, s, was(at)));
         self.bars = new.collect();
+        self.put_prints(0);
         let Some(at) = self.bars.last().map(|b| b.at) else {
             return;
         };
@@ -480,6 +538,36 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ears_tell_parts_with_the_same_notes_apart() {
+        let play = |ears: bool| {
+            let mut p = Parts::default();
+            for bar in 0..64 {
+                let at = (bar + 1) as f64 * 2.0;
+                let b = (bar / 16) % 2;
+                for q in 0..4 {
+                    let like = if b == 0 {
+                        vec![1.0, 0.2]
+                    } else {
+                        vec![0.2, 1.0]
+                    };
+                    if ears {
+                        p.print(at - 1.9 + q as f64 * 0.5, like);
+                    }
+                }
+                let mut chord = [0.1; 12];
+                chord[[0, 5, 7, 9][bar % 4]] = 1.0;
+                p.bar(at, chord, vec![-20.0; 8]);
+            }
+            p.now().unwrap().song
+        };
+        assert_eq!(play(false).len(), 1);
+        let song = play(true);
+        assert_eq!(song.len(), 4, "{song:?}");
+        assert!(song.iter().all(|s| s.1.abs_diff(16) <= 3), "{song:?}");
+        assert!(song[0].0 == song[2].0 && song[0].0 != song[1].0);
+    }
 
     /// Bars of chords (by root) at a loudness, none quite like another.
     fn play(

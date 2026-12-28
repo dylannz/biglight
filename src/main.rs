@@ -11,6 +11,7 @@ mod beat;
 mod color;
 mod dmx;
 mod driver;
+mod ears;
 mod engine;
 mod form;
 mod listen;
