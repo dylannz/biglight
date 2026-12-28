@@ -29,6 +29,10 @@ const MEMORY: f64 = 12.0;
 const FADES: f64 = 4.0;
 /// Onsets a second.
 const ONSETS: f64 = 200.0;
+/// More kicks to a beat than this is a lot.
+const CROWDED: f64 = 1.4;
+/// And what each one over that costs a tempo.
+const A_CROWD: f64 = 0.2;
 const OCTAVE_PENALTY: f64 = 0.12;
 /// How well the kicks must fit a beat (0 to 1) to believe it.
 const BELIEVE: f64 = 0.47;
@@ -328,6 +332,10 @@ fn explains(kicks: &VecDeque<Kick>, now: f64, bpm: f64, bars: Option<&(Bars, f64
         .map(|k| k.strength * ((k.at - now) / FADES).exp())
         .sum();
     let filled = (all * on / (FADES * bpm / 60.0)).min(1.0);
+    // Two kicks to every beat is really twice as fast.
+    let count: f64 = kicks.iter().map(|k| ((k.at - now) / FADES).exp()).sum();
+    let fades = FADES * (1.0 - ((kicks[0].at - now) / FADES).exp()).max(0.1);
+    let crowd = (count / (fades * bpm / 60.0) - CROWDED).clamp(0.0, 0.6) * A_CROWD;
     let placed = 0.4 * on
         + 0.35 * fit(kicks, now, bpm * 2.0).0
         + 0.15 * fit(kicks, now, bpm * 4.0).0
@@ -337,10 +345,10 @@ fn explains(kicks: &VecDeque<Kick>, now: f64, bpm: f64, bars: Option<&(Bars, f64
     if let Some((bars, best)) = bars.filter(|(_, best)| *best > 0.1) {
         if let Some(repeat) = bars.at(bpm) {
             let empty = 0.05 * (1.0 - filled);
-            return 0.45 * placed - empty + 0.55 * repeat / best.max(REPEATS_WELL);
+            return 0.45 * placed - empty - crowd + 0.55 * repeat / best.max(REPEATS_WELL);
         }
     }
-    0.65 * placed + 0.35 * repeats(kicks, now, bpm, placed)
+    0.65 * placed + 0.35 * repeats(kicks, now, bpm, placed) - crowd
 }
 
 /// How well the last so many seconds of music repeat after each length of bar.
@@ -992,5 +1000,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_kick_that_dodges_the_beat_is_not_half_as_fast() {
+        // As ace heard it at 140: runs of kicks a beat apart, each run three
+        // quarters of a beat after the last.
+        let at = pattern(140.0, &[0.0, 1.0, 1.75, 2.75, 3.5], 40.0);
+        let (_, beat) = listen(&band(&at, 40.0, 1.0));
+        let bpm = beat.beat().unwrap().bpm;
+        assert!((bpm - 140.0).abs() < 2.0, "{bpm}");
     }
 }

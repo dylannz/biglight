@@ -17,6 +17,7 @@ use crate::color::Rgb;
 use crate::driver::{Match, Registry};
 use crate::engine::kind_key;
 use crate::listen::Ear;
+use crate::parts::Part;
 use crate::show::{Effect, Fixture, Height, Layer, Look, Motion};
 
 /// Quieter than this is nothing playing, whatever came before.
@@ -118,6 +119,40 @@ pub struct Thinking {
     pub why: Vec<(f32, String)>,
 }
 
+/// What makes one scene differ from another.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Scene {
+    palette: usize,
+    moves: usize,
+    effect: usize,
+    shape: usize,
+    cast: usize,
+}
+
+/// Which lights do the work. All of them all the time is only busy, and leaves
+/// nothing for the chorus.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Cast {
+    #[default]
+    All,
+    /// The rest are dark.
+    MoversOnly,
+    /// The rest hold a low, still colour.
+    MoversLead,
+    /// The movers hold still, low.
+    MoversRest,
+}
+
+/// How often each comes up, outside the big parts: those get everything.
+const CASTS: [Cast; 6] = [
+    Cast::MoversLead,
+    Cast::MoversOnly,
+    Cast::All,
+    Cast::MoversLead,
+    Cast::MoversRest,
+    Cast::MoversOnly,
+];
+
 enum Size {
     Small,
     Colours,
@@ -166,6 +201,11 @@ pub struct Auto {
     shape: usize,
     /// Which small change it made last.
     small: usize,
+    /// The part of the song it's in, and the scene each one began with.
+    part: Option<usize>,
+    /// Where it's up to in the casts.
+    cast: usize,
+    scenes: Vec<(usize, Scene)>,
     why: VecDeque<(f32, String)>,
     seed: u32,
 }
@@ -223,7 +263,10 @@ impl Auto {
 
     /// How much to change on this bar, `later` bars from now.
     fn size(&self, bar: i64, later: i64, sure: [f32; 3]) -> Size {
-        if bar % (4 * self.phrase) == 0 && sure[2] > SURE {
+        // Knowing the parts of the song, the big changes wait for those.
+        if self.scenes.len() > 1 {
+            Size::Small
+        } else if bar % (4 * self.phrase) == 0 && sure[2] > SURE {
             Size::Scene
         } else if bar % (2 * self.phrase) == 0 && sure[1] > SURE || self.scene_for + later >= 40 {
             Size::Colours
@@ -255,12 +298,47 @@ impl Auto {
         self.palette = suits[self.other(was, suits.len())];
     }
 
+    fn scene(&self) -> Scene {
+        Scene {
+            palette: self.palette,
+            moves: self.moves,
+            effect: self.effect,
+            shape: self.shape,
+            cast: self.cast,
+        }
+    }
+
+    /// Into another part of the song: how it looked last time, or a new scene.
+    fn enter(&mut self, part: &Part) -> String {
+        let name = match part.kind {
+            Some("chorus") => "the chorus".to_string(),
+            Some("verse") => "the verse".to_string(),
+            _ => format!("part {}", part.name),
+        };
+        self.part = Some(part.id);
+        if let Some((_, was)) = self.scenes.iter().find(|s| s.0 == part.id) {
+            Scene {
+                palette: self.palette,
+                moves: self.moves,
+                effect: self.effect,
+                shape: self.shape,
+                cast: self.cast,
+            } = *was;
+            self.scene_for = 0;
+            return format!("Back to {name}: its look again");
+        }
+        self.new_scene();
+        self.scenes.push((part.id, self.scene()));
+        format!("Into {name}: whole new scene")
+    }
+
     fn new_scene(&mut self) {
         self.scene_for = 0;
         self.new_palette();
         self.moves = self.other(self.moves, MOVES.len());
         self.effect = self.other(self.effect, HARD.len());
         self.shape = self.other(self.shape, SHAPES.len());
+        self.cast = self.other(self.cast, CASTS.len());
     }
 
     /// Listen for a moment. Says how fast to change over, if the lights should.
@@ -414,6 +492,32 @@ impl Auto {
                 return fade(300);
             }
         }
+        // Another part of the song. It knows none of a new song's to begin with.
+        match &ear.part {
+            None => {
+                self.part = None;
+                self.scenes.clear();
+            }
+            Some(part) if self.part.is_none() => {
+                self.part = Some(part.id);
+                self.scenes = vec![(part.id, self.scene())];
+            }
+            Some(part)
+                if self.part != Some(part.id)
+                    && matches!(self.mood, Mood::Groove | Mood::Big)
+                    && self.held >= 2.0 * bar_secs =>
+            {
+                let why = self.enter(part);
+                self.held = 0.0;
+                self.mood = match part.kind {
+                    Some("chorus") => Mood::Big,
+                    _ => Mood::Groove,
+                };
+                self.note(t, &why);
+                return fade(400);
+            }
+            _ => {}
+        }
         // Not twice in a row when it has just changed its mind about the 1.
         if bar % self.phrase != 0 || self.held < APART * bar_secs {
             return None;
@@ -437,11 +541,16 @@ impl Auto {
             Size::Colours => {
                 self.scene_for = 0;
                 self.new_palette();
+                self.cast = self.other(self.cast, CASTS.len());
                 self.moves = self.other(self.moves, MOVES.len());
                 "New section: colours and movement"
             }
             Size::Small => {
                 self.small = self.other(self.small, 3);
+                // A part keeps its colours: they're how it's known.
+                if self.scenes.len() > 1 && self.small == 0 {
+                    self.small = 1;
+                }
                 match self.small {
                     0 => {
                         self.new_palette();
@@ -488,6 +597,13 @@ impl Auto {
                 kinds.push((name, d.caps().moves, colors));
             }
         }
+        let some_move = kinds.iter().any(|k| k.1);
+        let some_stay = kinds.iter().any(|k| !k.1);
+        let cast = match self.mood {
+            Mood::Silent | Mood::Big => Cast::All,
+            _ if !some_move || !some_stay => Cast::All,
+            _ => CASTS[self.cast % CASTS.len()],
+        };
         // Lights with the same colours go together, so a chase runs along all
         // of them.
         let mut layers: Vec<Layer> = vec![];
@@ -503,6 +619,13 @@ impl Auto {
             }
             let pick = |of: &[Effect]| of[self.effect % of.len()];
             let (effect, motion, gobo, brightness) = match (self.mood, moves) {
+                (_, false) if cast == Cast::MoversOnly => (Effect::Solid, Motion::Still, None, 0.0),
+                (_, false) if cast == Cast::MoversLead => {
+                    (Effect::Solid, Motion::Still, None, 0.15)
+                }
+                (Mood::Groove, true) if cast == Cast::MoversRest => {
+                    (Effect::Solid, Motion::Still, None, 0.25)
+                }
                 (Mood::Silent, _) => (Effect::Solid, Motion::Still, None, 0.35),
                 (Mood::Breakdown, true) => (
                     Effect::Fade,
@@ -777,6 +900,91 @@ mod tests {
                 assert!(look.layers.iter().all(|l| l.effect != Effect::Strobe));
                 assert!(look.layers.iter().all(|l| !l.colors.is_empty()));
             }
+        }
+    }
+
+    #[test]
+    fn a_part_that_comes_back_gets_its_look_back() {
+        let mut auto = Auto::start(3);
+        let mut t = 0.0f32;
+        // At 120, bars are 2 s: 16 bars of each, the first a while unnamed.
+        let part = |t: f32| {
+            let bar = (t / 2.0) as u32;
+            let id = (bar / 16 % 2) as usize;
+            (bar >= 12).then(|| Part {
+                id,
+                name: ["A", "B"][id].into(),
+                kind: (id == 1).then_some("chorus"),
+                ..Part::default()
+            })
+        };
+        let mut palettes = vec![];
+        let mut moods = vec![];
+        while t < 128.0 {
+            t += 0.025;
+            let ear = Ear {
+                part: part(t),
+                ..sectioned(t, 0, [0.5; 3], 0.0)
+            };
+            auto.listen(&ear, Some(t as f64 * 2.0), t, 0.025);
+            // Early and late in each part.
+            if [30.0, 36.0, 62.0, 68.0, 94.0, 100.0, 126.0]
+                .iter()
+                .any(|x| (t - x).abs() < 0.0125)
+            {
+                palettes.push(auto.palette);
+                moods.push(auto.mood);
+            }
+        }
+        let (a, b) = (palettes[0], palettes[1]);
+        assert_ne!(a, b);
+        assert_eq!(palettes, [a, b, b, a, a, b, b]);
+        assert_eq!((moods[1], moods[3]), (Mood::Big, Mood::Groove));
+        // And another song forgets them.
+        let ear = sectioned(t + 2.0, 0, [0.5; 3], 0.0);
+        auto.listen(&ear, Some(t as f64 * 2.0 + 4.0), t + 2.0, 0.025);
+        assert!(auto.scenes.is_empty());
+    }
+
+    #[test]
+    fn leaves_some_lights_out_except_when_it_goes_big() {
+        let r = Registry::new(&[]);
+        let light = |driver: &str| -> Fixture {
+            serde_json::from_value(serde_json::json!({
+                "id": driver, "name": driver, "driver": driver, "address": 1
+            }))
+            .unwrap()
+        };
+        let rig = [light("chauvet-slimpar-56-7"), light("beamz-panther-40-11")];
+        let mut a = Auto::start(3);
+        // How many of 60 scenes have only the movers lit, and have both busy.
+        let mut count = |a: &mut Auto, rig: &[Fixture]| {
+            let (mut only, mut both) = (0, 0);
+            for _ in 0..60 {
+                a.new_scene();
+                let look = a.look(rig, &r);
+                let movers = |l: &&Layer| l.kinds.contains(&"Movers".into());
+                let lit = |l: &Layer| l.brightness > 0.0;
+                let pars = look.layers.iter().find(|l| !movers(l));
+                let movers = look.layers.iter().find(movers).unwrap();
+                assert!(lit(movers), "{look:?}");
+                only += pars.is_none_or(|p| !lit(p)) as u32;
+                both += (movers.motion != Motion::Still
+                    && pars.is_some_and(|p| p.effect != Effect::Solid))
+                    as u32;
+            }
+            (only, both)
+        };
+        a.mood = Mood::Groove;
+        let (only, both) = count(&mut a, &rig);
+        assert!((8..35).contains(&only) && both < 25, "{only} {both}");
+        a.mood = Mood::Big;
+        assert_eq!(count(&mut a, &rig), (0, 60));
+        // With nothing else to light, pars do it all.
+        a.mood = Mood::Groove;
+        for _ in 0..20 {
+            a.new_scene();
+            assert!(a.look(&rig[..1], &r).layers[0].brightness > 0.5);
         }
     }
 }

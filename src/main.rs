@@ -14,6 +14,8 @@ mod driver;
 mod engine;
 mod form;
 mod listen;
+mod parts;
+mod pitch;
 mod show;
 mod tls;
 mod trace;

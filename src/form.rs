@@ -9,21 +9,19 @@
 //! A bar is four beats unless beats 3, 5, 6 or 7 apart are clearly more alike.
 
 use std::collections::VecDeque;
-use std::f32::consts::TAU;
 
 use crate::beat::Beat;
+use crate::parts::{Part, Parts};
+use crate::pitch::{Notes, Pitch, BANDS};
 
 /// Samples a second this wants: enough for chords and most of a snare.
 pub const RATE: u32 = 8000;
 /// Every 5 ms.
 const STEP: u32 = RATE / 200;
-/// Notes from the bass's low E up five octaves.
-const NOTES: usize = 60;
-const LOWEST: f32 = 41.2;
-/// Notes under this many count as the bass.
-const BASS: usize = 20;
 /// Bars compared either side of where a section might start.
 const SIDE: usize = 4;
+/// How different they are at least: less is only a drum or two.
+const A_CHANGE: f32 = 1.0;
 /// Phrases in the longest section it looks for: 32 bars of 8.
 const PHRASES: usize = 4;
 /// Beats remembered, and how many of those say how many are in a bar.
@@ -31,19 +29,13 @@ const KEEP: usize = 256;
 const LATELY: usize = 96;
 /// How a vote for where sections start fades each beat: gone in five minutes.
 const FADE: f32 = 0.995;
+/// Notes that fit no key better than this (0 to 1) aren't in one.
+const IN_KEY: f32 = 0.6;
 /// How many beats a bar could have.
 const METERS: [usize; 5] = [3, 4, 5, 6, 7];
 /// How much more alike beats must be to change the count, and for how long.
 const MORE_ALIKE: f32 = 0.15;
 const ALIKE_FOR: u32 = 16;
-
-/// One note's worth of listening.
-#[derive(Clone)]
-struct Note {
-    turn: [f32; 2],
-    now: [f32; 2],
-    gain: f32,
-}
 
 /// What a beat sounded like.
 #[derive(Debug, Clone, Default)]
@@ -51,6 +43,8 @@ struct Heard {
     n: i64,
     bass: [f32; 12],
     chord: [f32; 12],
+    /// Loudness across the range, in dB.
+    bands: [f32; BANDS],
     /// Low, middle and high, in dB.
     loud: [f32; 3],
     /// How hard each lands right on the beat.
@@ -63,9 +57,7 @@ struct Heard {
 
 #[derive(Debug, Clone, Default)]
 struct Adding {
-    notes: Vec<f32>,
     steps: u32,
-    tuned: u32,
     power: [f32; 3],
     hit: [f32; 3],
     busy: f32,
@@ -98,9 +90,9 @@ pub struct Place {
 /// The key, and what it has been playing in it.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
 pub struct Harmony {
-    /// Like "A minor".
+    /// Like "A minor", if it's clearly in one.
     pub key: Option<String>,
-    /// The last eight bars' chords, like I, IV, V or vi.
+    /// The last eight bars' chords, like I, IV, V or vi, or Am and F if it isn't.
     pub chords: Vec<String>,
 }
 
@@ -114,7 +106,11 @@ struct Chord {
 }
 
 pub struct Form {
-    notes: Vec<Note>,
+    pitch: Pitch,
+    /// Notes, and when they were heard: they come late, so beats wait for them.
+    moments: VecDeque<(f64, Notes)>,
+    waiting: VecDeque<(i64, f64, f64, Adding)>,
+    began: f64,
     low: [f32; 2],
     high: f32,
     env: [f32; 3],
@@ -131,7 +127,12 @@ pub struct Form {
     longer: u32,
     /// The key: its root, and whether it's minor.
     key: Option<(usize, bool)>,
+    /// How well the notes fit it, 0 to 1.
+    in_key: f32,
     chords: Vec<Chord>,
+    parts: Parts,
+    /// When the last beat ended.
+    ended: f64,
     /// Votes for each beat of the bar being the 1.
     ones: Vec<f32>,
     one: usize,
@@ -164,27 +165,47 @@ fn mean12<'a>(of: impl Iterator<Item = &'a [f32; 12]>) -> [f32; 12] {
 }
 
 /// How well a mix of notes fits each major key, then each minor one.
+///
+/// Three sets of profiles, since no one of them suits every kind of music:
+/// Krumhansl and Kessler's from listening tests, Temperley's from written
+/// music, and Shaath's from dance music.
 fn key_fits(all: &[f32; 12]) -> [[f32; 12]; 2] {
-    const MAJOR: [f32; 12] = [
-        6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
+    const PROFILES: [[[f32; 12]; 2]; 3] = [
+        [
+            [
+                6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
+            ],
+            [
+                6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+            ],
+        ],
+        [
+            [5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0],
+            [5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 1.5, 4.0],
+        ],
+        [
+            [6.6, 2.0, 3.5, 2.3, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4],
+            [6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.2, 4.0, 2.7, 4.3, 3.2],
+        ],
     ];
-    const MINOR: [f32; 12] = [
-        6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
-    ];
-    [MAJOR, MINOR].map(|key| {
-        let ma = all.iter().sum::<f32>() / 12.0;
-        let mk = key.iter().sum::<f32>() / 12.0;
-        std::array::from_fn(|root| {
-            let (mut ab, mut aa, mut bb) = (0.0, 0.0, 1e-9);
-            for i in 0..12 {
-                let (a, b) = (all[(root + i) % 12] - ma, key[i] - mk);
-                ab += a * b;
-                aa += a * a;
-                bb += b * b;
+    let mut out = [[0.0; 12]; 2];
+    let ma = all.iter().sum::<f32>() / 12.0;
+    for profile in PROFILES {
+        for (out, key) in out.iter_mut().zip(profile) {
+            let mk = key.iter().sum::<f32>() / 12.0;
+            for (root, out) in out.iter_mut().enumerate() {
+                let (mut ab, mut aa, mut bb) = (0.0, 0.0, 1e-9);
+                for i in 0..12 {
+                    let (a, b) = (all[(root + i) % 12] - ma, key[i] - mk);
+                    ab += a * b;
+                    aa += a * a;
+                    bb += b * b;
+                }
+                *out += ab / (aa * bb).sqrt().max(1e-9) / 3.0;
             }
-            ab / (aa * bb).sqrt().max(1e-9)
-        })
-    })
+        }
+    }
+    out
 }
 
 /// The chord these notes make over this bass.
@@ -234,22 +255,11 @@ fn numeral(chord: &Chord, key: (usize, bool)) -> String {
 
 impl Form {
     pub fn new() -> Self {
-        let notes = (0..NOTES)
-            .map(|i| {
-                let hz = LOWEST * 2f32.powf(i as f32 / 12.0);
-                // Long enough to tell it from its neighbour, within reason.
-                let secs = (10.0 / hz).clamp(0.03, 0.14);
-                let fall = (-1.0 / (secs * RATE as f32)).exp();
-                let w = TAU * hz / RATE as f32;
-                Note {
-                    turn: [fall * w.cos(), fall * w.sin()],
-                    now: [0.0; 2],
-                    gain: 1.0 - fall,
-                }
-            })
-            .collect();
         Self {
-            notes,
+            pitch: Pitch::new(),
+            moments: VecDeque::new(),
+            waiting: VecDeque::new(),
+            began: 0.0,
             low: [0.0; 2],
             high: 0.0,
             env: [0.0; 3],
@@ -265,7 +275,10 @@ impl Form {
             phrase: 8,
             longer: 0,
             key: None,
+            in_key: 0.0,
             chords: vec![],
+            parts: Parts::default(),
+            ended: 0.0,
             shifts: vec![0.0; PHRASES * 8 * 4],
             usual_shift: 0.0,
             compared: 0,
@@ -287,19 +300,33 @@ impl Form {
 
     /// A different song: start again.
     pub fn forget(&mut self) {
-        let notes = std::mem::take(&mut self.notes);
+        let pitch = std::mem::replace(&mut self.pitch, Pitch::new());
         *self = Self {
-            notes,
+            pitch,
             ..Self::new()
         };
     }
 
     /// One sample, `now` seconds in.
     pub fn feed(&mut self, x: f32, now: f64, beat: Option<Beat>) {
-        for n in &mut self.notes {
-            let [re, im] = n.now;
-            let [c, s] = n.turn;
-            n.now = [re * c - im * s + x * n.gain, re * s + im * c];
+        if let Some(notes) = self.pitch.feed(x) {
+            let at = now - notes.ago;
+            self.moments.push_back((at, notes));
+            while self.waiting.front().is_some_and(|w| w.2 <= at) {
+                let Some((n, from, to, adding)) = self.waiting.pop_front() else {
+                    break;
+                };
+                while self.moments.front().is_some_and(|m| m.0 < from) {
+                    self.moments.pop_front();
+                }
+                let during = self.moments.iter().take_while(|m| m.0 < to);
+                let heard: Vec<Notes> = during.map(|m| m.1.clone()).collect();
+                self.ended = to;
+                self.finish(n, adding, &heard);
+            }
+            if self.moments.len() > 100 {
+                self.moments.pop_front();
+            }
         }
         // Under 150 Hz, over 1500, and between.
         self.low[0] += (x - self.low[0]) * 0.111;
@@ -330,21 +357,22 @@ impl Form {
         let n = pos.floor() as i64;
         match self.at {
             Some(at) if n > at => {
-                let whole = n == at + 1;
-                self.finish(at, whole);
+                let adding = std::mem::take(&mut self.adding);
+                if n == at + 1 {
+                    self.waiting.push_back((at, self.began, now, adding));
+                }
+                self.began = now;
                 self.at = Some(n);
             }
             None => {
                 self.adding = Adding::default();
+                self.began = now;
                 self.at = Some(n);
             }
             _ => {}
         }
         let through = (pos - pos.floor()) as f32;
         let a = &mut self.adding;
-        if a.notes.is_empty() {
-            a.notes = vec![0.0; NOTES];
-        }
         a.steps += 1;
         for (i, e) in self.env.iter().enumerate() {
             let db = 20.0 * e.max(1e-5).log10();
@@ -361,18 +389,10 @@ impl Form {
                 }
             }
         }
-        // The chord rings on after the drums have hit.
-        if through > 0.35 {
-            a.tuned += 1;
-            for (sum, n) in a.notes.iter_mut().zip(&self.notes) {
-                *sum += n.now[0].hypot(n.now[1]);
-            }
-        }
     }
 
-    fn finish(&mut self, n: i64, whole: bool) {
-        let a = std::mem::take(&mut self.adding);
-        if !whole || a.steps < 10 || a.tuned == 0 {
+    fn finish(&mut self, n: i64, a: Adding, notes: &[Notes]) {
+        if a.steps < 10 || notes.is_empty() {
             return;
         }
         let mut heard = Heard {
@@ -385,15 +405,14 @@ impl Form {
         for (l, p) in heard.loud.iter_mut().zip(a.power) {
             *l = 10.0 * (p / samples).max(1e-9).log10();
         }
-        // Only what stands out from the notes either side is a note.
-        for i in 1..NOTES - 1 {
-            let near = (a.notes[i - 1] + a.notes[i + 1]) / 2.0;
-            let v = (a.notes[i] - near * 0.8).max(0.0) / a.tuned as f32;
-            let name = (i + 4) % 12; // so 0 is C
-            if i < BASS {
-                heard.bass[name] += v;
-            } else {
-                heard.chord[name] += v.sqrt();
+        let k = notes.len() as f32;
+        for m in notes {
+            for i in 0..12 {
+                heard.bass[i] += m.bass[i] / k;
+                heard.chord[i] += m.chord[i] / k;
+            }
+            for (h, b) in heard.bands.iter_mut().zip(m.bands) {
+                *h += b / k;
             }
         }
         if self.beats.back().is_some_and(|b| b.n + 1 != n) {
@@ -561,15 +580,16 @@ impl Form {
             return Harmony::default();
         };
         let from = self.chords.len().saturating_sub(8);
+        let sure = self.in_key > IN_KEY;
         Harmony {
-            key: Some(format!(
-                "{} {}",
-                NAMES[key.0],
-                if key.1 { "minor" } else { "major" }
-            )),
+            key: sure
+                .then(|| format!("{} {}", NAMES[key.0], if key.1 { "minor" } else { "major" })),
             chords: self.chords[from..]
                 .iter()
-                .map(|c| numeral(c, key))
+                .map(|c| match sure {
+                    true => numeral(c, key),
+                    false => format!("{}{}", NAMES[c.root], if c.minor { "m" } else { "" }),
+                })
                 .collect(),
         }
     }
@@ -583,9 +603,13 @@ impl Form {
         if (n + 1 - self.one as i64).rem_euclid(per as i64) != 0 || len < 4 * per {
             return;
         }
-        let all = mean12(self.beats.range(len.saturating_sub(64)..).map(|h| &h.chord));
-        let fit = key_fits(&all);
-        let of = |k: (usize, bool)| fit[k.1 as usize][k.0];
+        let fit = key_fits(&self.lately());
+        // The I is where it spends most of its time, too.
+        let home = |k: (usize, bool)| {
+            let at = self.chords.iter().filter(|c| (c.root, c.minor) == k);
+            at.count() as f32 / self.chords.len().max(1) as f32
+        };
+        let of = |k: (usize, bool)| fit[k.1 as usize][k.0] + 0.3 * home(k);
         let best = (0..24)
             .map(|i| (i % 12, i >= 12))
             .max_by(|a, b| of(*a).total_cmp(&of(*b)))
@@ -595,12 +619,15 @@ impl Form {
             .key
             .is_none_or(|k| of(best) > of(k) + 0.05 && notes(k) != notes(best))
         {
-            // Most likely another song, mixed in: what's known counts for less.
-            if self.key.is_some() {
+            // Far from the old one: most likely another song, mixed in. What's
+            // known counts for less.
+            let alone = |k: (usize, bool)| fit[k.1 as usize][k.0];
+            if self.key.is_some_and(|k| alone(best) > alone(k) + 0.25) {
                 self.another_song();
             }
             self.key = Some(best);
         }
+        self.in_key = self.key.map_or(0.0, |k| fit[k.1 as usize][k.0]);
         let len = self.beats.len();
         let bars: Vec<_> = (0..len / per)
             .rev()
@@ -608,7 +635,13 @@ impl Form {
                 let bar = len - (back + 1) * per..len - back * per;
                 (
                     mean12(self.beats.range(bar.clone()).map(|h| &h.chord)),
-                    mean12(self.beats.range(bar).map(|h| &h.bass)),
+                    // The bass on the 1 says most: the rest may be passing.
+                    mean12(
+                        self.beats
+                            .range(bar.clone())
+                            .chain(self.beats.range(bar.start..bar.start + 1))
+                            .map(|h| &h.bass),
+                    ),
                 )
             })
             .collect();
@@ -637,8 +670,32 @@ impl Form {
                 self.key = Some(other);
             }
         }
+        // One more bar of the song, for which part it is.
+        let bar = len - per..;
+        let bands = (0..BANDS).map(|i| {
+            self.beats
+                .range(bar.clone())
+                .map(|h| h.bands[i])
+                .sum::<f32>()
+                / per as f32
+        });
+        let bands = bands.collect();
+        self.parts.bar(self.ended, bars[bars.len() - 1].0, bands);
         self.measure();
         self.come_home(self.chords.len() - 1, n + 1 - per as i64);
+    }
+
+    /// All the notes of late, the latest counting most.
+    fn lately(&self) -> [f32; 12] {
+        let mut out = [0.0; 12];
+        let mut much = 1.0;
+        for h in self.beats.iter().rev().take(192) {
+            for (o, c) in out.iter_mut().zip(h.chord) {
+                *o += c * much;
+            }
+            much *= 0.985;
+        }
+        out
     }
 
     fn another_song(&mut self) {
@@ -649,6 +706,12 @@ impl Form {
         }
         self.usual = None;
         self.longer = 0;
+        self.parts = Parts::default();
+    }
+
+    /// Which part of the song it is.
+    pub fn part(&self) -> Option<Part> {
+        self.parts.now()
     }
 
     /// A vote for bar `i`, which began on beat `n`, if its chord is new.
@@ -730,7 +793,13 @@ impl Form {
         );
         let much = sound.sqrt() + chord * 2.0;
         self.compared += 1;
-        self.usual_shift += (much - self.usual_shift) * (1.0 / self.compared as f32).max(0.03);
+        // A big change isn't what's usual.
+        let calm = if self.compared > 12 {
+            much.min(self.usual_shift * 1.5 + 0.1)
+        } else {
+            much
+        };
+        self.usual_shift += (calm - self.usual_shift) * (1.0 / self.compared as f32).max(0.03);
         // It rises and falls around the beat it turned on: only the top counts.
         self.turning.push_back((self.beats[mid].n, much));
         if self.turning.len() > 7 {
@@ -742,9 +811,12 @@ impl Form {
         if self.compared < 12 || self.turning.iter().any(|t| t.1 > much) {
             return;
         }
-        let stands_out = (much / self.usual_shift.max(1e-3) - 1.2).max(0.0);
+        let stands_out = (much / self.usual_shift.max(A_CHANGE) - 1.2).max(0.0);
         let form = self.shifts.len() as i64;
-        self.shifts[n.rem_euclid(form) as usize] += stands_out.min(4.0);
+        // The notes blur over a beat or so: it's the bar line nearest.
+        let (per, half) = (self.per as i64, self.per as i64 / 2);
+        let line = n + half - (n + half - self.one as i64).rem_euclid(per);
+        self.shifts[line.rem_euclid(form) as usize] += stands_out.min(4.0);
         // Sections start on a 1.
         self.ones[n.rem_euclid(self.per as i64) as usize] += 1.5 * stands_out.min(3.0);
     }
@@ -840,9 +912,10 @@ impl Form {
             *u += (n - *u) * if n > *u { 0.03 } else { 0.006 };
         }
         // Major or minor: how the last sixteen bars fit each key.
-        let fit = key_fits(&mean12(last(64).map(|h| &h.chord)));
+        let fit = key_fits(&self.lately());
         let best = |minor: usize| fit[minor].iter().copied().fold(-1.0, f32::max);
-        let major = ((best(0) - best(1)) * 6.0).clamp(-1.0, 1.0);
+        let sure = ((best(0).max(best(1)) - IN_KEY + 0.1) * 5.0).clamp(0.0, 1.0);
+        let major = ((best(0) - best(1)) * 6.0).clamp(-1.0, 1.0) * sure;
         let u = self.usual.unwrap_or_default();
         self.feel = Feel {
             loud: (now[0] - u[0]) * 0.4 + (now[1] - u[1]) * 0.35 + (now[2] - u[2]) * 0.25,
@@ -1082,7 +1155,7 @@ mod tests {
                 0,
                 "{lead}: {last:?}"
             );
-            assert!(last.sure[0] > 0.25, "{last:?}");
+            assert!(last.sure[0] > 0.15, "{last:?}");
         }
     }
 

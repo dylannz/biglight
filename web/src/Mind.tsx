@@ -1,4 +1,4 @@
-import { Ear, Frame } from './api'
+import { Ear, Frame, SongPart } from './api'
 
 /** What Auto makes of the music: its mood, in a word or two. */
 export const MOODS = {
@@ -29,6 +29,35 @@ const loudness = (ear: Ear) => {
 }
 
 const sureness = (v: number) => (v > 0.4 ? 'Sure' : v > 0.15 ? 'Fairly sure' : 'Not sure')
+
+/** What to call a part: only a guess is made at which is the chorus. */
+const partName = ({ name, kind }: SongPart) =>
+  kind ? `${kind === 'chorus' ? 'Chorus' : 'Verse'} (${name})` : `Part ${name}`
+
+/** The song so far, a block for each part as long as it lasted, alike when they're the same part. */
+function Song({ part }: { part?: SongPart | null }) {
+  return (
+    <div className="mind-song">
+      <span>Section</span>
+      {part ? (
+        <>
+          <span className="mind-parts" aria-hidden="true">
+            {part.song.map(([name, bars], i) => (
+              <i key={i} className={`p${(name.charCodeAt(0) - 65) % 6}`} style={{ flexGrow: bars }}>
+                {name}
+              </i>
+            ))}
+          </span>
+          <span>
+            {partName(part)}, bar {part.bars}
+          </span>
+        </>
+      ) : (
+        <span className="mind-wait">Needs about 24 bars to learn the song</span>
+      )}
+    </div>
+  )
+}
 
 /** The beat in the bar, lit as it goes. */
 const Beats = ({ beat, per = 4 }: { beat?: number | null; per?: number }) => (
@@ -103,8 +132,14 @@ export function Mind({ frame, log }: { frame: Frame; log?: { when: string; what:
           says={Math.abs(busy - 1) < 0.12 ? 'As usual' : `${Math.round(busy * 100)}%`}
           ends={['sparse', 'busy']}
         />
-        <Reading name="Key" at={major} says={ear.harmony?.key ?? 'Listening'} ends={['minor', 'major']} />
+        <Reading
+          name="Key"
+          at={major}
+          says={ear.harmony?.key ?? (ear.harmony?.chords.length ? 'Unclear' : 'Listening')}
+          ends={['minor', 'major']}
+        />
       </div>
+      <Song part={ear.part} />
       <p className="mind-chords">
         <span>Chords</span>
         {ear.harmony?.chords.length ? ear.harmony.chords.map((c, i) => <b key={i}>{c}</b>) : 'Listening'}

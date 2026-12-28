@@ -2111,6 +2111,48 @@ a.button.primary {
   min-width: 2.8em;
   color: var(--dim);
 }
+.mind-song {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6em;
+}
+.mind-wait {
+  grid-column: 2 / -1;
+  color: var(--dim);
+}
+.mind-parts {
+  display: flex;
+  gap: 2px;
+}
+.mind-parts i {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #3d4f8f;
+  color: #fff;
+  font-style: normal;
+  font-size: 0.85em;
+  line-height: 1.5;
+  text-align: center;
+}
+.mind-parts .p1 {
+  background: #9a3f7c;
+}
+.mind-parts .p2 {
+  background: #2f7466;
+}
+.mind-parts .p3 {
+  background: #8a5a22;
+}
+.mind-parts .p4 {
+  background: #6a48a8;
+}
+.mind-parts .p5 {
+  background: #5a6070;
+}
 .mind-chords {
   grid-column: 1 / -1;
   display: grid;

@@ -68,6 +68,8 @@ pub struct Ear {
     pub feel: crate::form::Feel,
     /// The key, and each bar's chord in it.
     pub harmony: crate::form::Harmony,
+    /// Which part of the song it is: the chorus, say.
+    pub part: Option<crate::parts::Part>,
     /// Which beat is the 1, and where the sections start.
     #[serde(skip)]
     pub place: Option<crate::form::Place>,
@@ -227,6 +229,7 @@ fn hear(app: &App) -> Result<(), String> {
             bpm: finder.beat().map(|b| b.bpm),
             feel: form.feel(),
             harmony: form.harmony(),
+            part: form.part(),
             place: form.place(),
             quiet: finder.last_kick().map(|k| ear.secs() - k),
             beat: finder.beat().map(|b| Beat {

@@ -326,12 +326,24 @@ export interface LightFrame {
   heads?: { c: string; at: [number, number] | null }[]
 }
 
+/** A part of a song: A for the first heard, then B. */
+export interface SongPart {
+  name: string
+  kind: 'chorus' | 'verse' | null
+  /** Bars into it, and times it has come round. */
+  bars: number
+  times: number
+  song: [string, number][]
+}
+
 /** What the box's audio input is hearing. */
 export interface Ear {
   /** Against how the song usually is: dB louder, times as busy, and -1 minor to 1 major. */
   feel?: { loud: number; busy: number; major: number }
   /** The key, and the last eight bars' chords in it, like I, IV, vi. */
   harmony?: { key: string | null; chords: string[] }
+  /** Which part of the song it is, and each part so far with its length in bars. */
+  part?: SongPart | null
   on: boolean
   problem: string | null
   level: number
