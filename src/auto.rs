@@ -147,13 +147,16 @@ enum Cast {
     MoversOnly,
     /// The rest hold a low, still colour.
     MoversLead,
-    /// The movers hold still, low.
+    /// The movers drift about, low.
     MoversRest,
 }
 
 /// Bars the movers can have to themselves, and be the only ones doing anything.
 const MOVERS_ONLY: f32 = 8.0;
 const MOVERS_LEAD: f32 = 16.0;
+/// About how long they take it easy while the others do the work: until the
+/// next change after half of this.
+const MOVERS_REST: f32 = 8.0;
 
 /// How often each comes up, outside the big parts: those get everything.
 const CASTS: [Cast; 6] = [
@@ -222,6 +225,8 @@ pub struct Auto {
     cast: usize,
     /// Bars the movers have been doing all the work.
     movers_for: f32,
+    /// Bars they've been taking it easy.
+    rest_for: f32,
     scenes: Vec<(usize, Scene)>,
     why: VecDeque<(f32, String)>,
     seed: u32,
@@ -405,11 +410,11 @@ impl Auto {
             self.big_for = 0.0;
         }
         self.big_for += dt;
-        self.movers_for = match self.working() {
-            Cast::MoversOnly | Cast::MoversLead => {
-                self.movers_for + dt * ear.bpm.map_or(0.5, |b| b as f32 / 240.0)
-            }
-            _ => 0.0,
+        let bars = dt * ear.bpm.map_or(0.5, |b| b as f32 / 240.0);
+        (self.movers_for, self.rest_for) = match self.working() {
+            Cast::MoversOnly | Cast::MoversLead => (self.movers_for + bars, 0.0),
+            Cast::MoversRest => (0.0, self.rest_for + bars),
+            Cast::All => (0.0, 0.0),
         };
         self.mood_for += dt;
         self.level += (ear.feel.loud - self.level) * near(MOOD_OVER);
@@ -521,7 +526,9 @@ impl Auto {
             _ => MOVERS_LEAD,
         };
         // A bar line's as good a time as any; it can be just short of the last.
-        if self.movers_for > limit - 0.5 {
+        let turn_over = self.movers_for > limit - 0.5;
+        // If a new section starts here too, that brings the others in, below.
+        if turn_over && (bar % self.phrase != 0 || self.held < APART * bar_secs) {
             self.new_cast();
             self.movers_for = 0.0;
             self.note(t, "The movers have had their turn: others join in");
@@ -603,6 +610,11 @@ impl Auto {
                 self.moves = self.other(self.moves, MOVES.len());
                 "New section: colours and movement"
             }
+            // That's their rest over.
+            Size::Small if self.rest_for > MOVERS_REST / 2.0 => {
+                self.cast = (self.cast + 1) % CASTS.len();
+                "# bars up: the movers are back to work"
+            }
             Size::Small => {
                 self.small = self.other(self.small, 3);
                 // A part keeps its colours: they're how it's known.
@@ -625,6 +637,9 @@ impl Auto {
                 }
             }
         };
+        if turn_over && matches!(self.working(), Cast::MoversOnly | Cast::MoversLead) {
+            self.new_cast();
+        }
         self.note(t, &why.replace('#', &self.phrase.to_string()));
         fade(if calm { 1500 } else { 250 })
     }
@@ -682,7 +697,9 @@ impl Auto {
                     (Effect::Solid, Motion::Still, None, 0.15)
                 }
                 (Mood::Groove, true) if cast == Cast::MoversRest => {
-                    (Effect::Solid, Motion::Still, None, 0.25)
+                    // Taking it easy, but never parked: that looks broken.
+                    let calm = CALM_MOVES[self.moves % CALM_MOVES.len()];
+                    (Effect::Fade, calm, None, 0.5)
                 }
                 (Mood::Silent, _) => (Effect::Solid, Motion::Still, None, 0.35),
                 (Mood::Breakdown, true) => (
@@ -1025,10 +1042,9 @@ mod tests {
                 let lit = |l: &Layer| l.brightness > 0.0;
                 let pars = look.layers.iter().find(|l| !movers(l));
                 let movers = look.layers.iter().find(movers).unwrap();
-                assert!(lit(movers), "{look:?}");
+                assert!(lit(movers) && movers.motion != Motion::Still, "{look:?}");
                 only += pars.is_none_or(|p| !lit(p)) as u32;
-                both += (movers.motion != Motion::Still
-                    && pars.is_some_and(|p| p.effect != Effect::Solid))
+                both += (movers.brightness > 0.6 && pars.is_some_and(|p| p.effect != Effect::Solid))
                     as u32;
             }
             (only, both)
@@ -1065,7 +1081,7 @@ mod tests {
     fn the_movers_never_have_it_to_themselves_for_long() {
         for seed in 1..12 {
             let (mut a, mut t) = (Auto::start(seed), 0.0f32);
-            let (mut only, mut lead, mut alone) = (0, 0, 0);
+            let (mut only, mut lead, mut alone, mut rest) = (0, 0, 0, 0);
             for _ in 0..200 {
                 play(&mut a, &mut t, 2.0, 0.1, true);
                 let now = a.working();
@@ -1073,7 +1089,11 @@ mod tests {
                 let movers = matches!(now, Cast::MoversOnly | Cast::MoversLead);
                 lead = if movers { lead + 1 } else { 0 };
                 alone += movers as u32;
-                assert!(only <= 9 && lead <= 17, "{only} {lead}");
+                rest = if now == Cast::MoversRest { rest + 1 } else { 0 };
+                assert!(
+                    only <= 9 && lead <= 17 && rest <= 13,
+                    "{only} {lead} {rest}"
+                );
             }
             // But they do get a turn.
             assert!(alone > 20, "{alone}");
