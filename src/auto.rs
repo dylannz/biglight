@@ -34,6 +34,12 @@ const SILENT_STARTING: f32 = 1.5;
 /// it's this near again.
 const LULL: f32 = -4.0;
 const LULL_OVER: f32 = -2.0;
+/// This many times louder than usual is going big, till it's back to this.
+/// Everything at once is only exciting when it's rare.
+const BIG: f32 = 1.25;
+const BIG_OVER: f32 = 1.1;
+/// Seconds before it knows what usual is.
+const SETTLED: f32 = 30.0;
 /// The mood goes by the last couple of bars, not the last beat (seconds).
 const MOOD_OVER: f32 = 4.0;
 /// Bars a quiet part, or not one, lasts at least.
@@ -526,10 +532,11 @@ impl Auto {
         let calm = matches!(self.mood, Mood::Breakdown | Mood::Lull);
         if !calm {
             // Louder than it has been is going hard, with some give either way.
+            let chorus = ear.part.as_ref().is_some_and(|p| p.kind == Some("chorus"));
             let louder = self.now / self.usual.max(1e-6);
             self.mood = match self.mood {
-                Mood::Big if louder < 0.95 || self.scene_for >= 32 && louder < 1.05 => Mood::Groove,
-                Mood::Groove if louder > 1.1 => Mood::Big,
+                Mood::Big if louder < BIG_OVER && !chorus => Mood::Groove,
+                Mood::Groove if louder > BIG && self.awake > SETTLED => Mood::Big,
                 same => same,
             };
         }
@@ -958,7 +965,7 @@ mod tests {
         let rig = [light("chauvet-slimpar-56-7"), light("beamz-panther-40-11")];
         let mut a = Auto::start(3);
         // How many of 60 scenes have only the movers lit, and have both busy.
-        let mut count = |a: &mut Auto, rig: &[Fixture]| {
+        let count = |a: &mut Auto, rig: &[Fixture]| {
             let (mut only, mut both) = (0, 0);
             for _ in 0..60 {
                 a.new_scene();
