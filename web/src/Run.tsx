@@ -21,6 +21,7 @@ import {
   shapesOf,
   throttle,
 } from './api'
+import { ALL_AT_ONCE, Motion, MOTIONS } from './api'
 import { PointerKind } from './Plan'
 import { Stage, StagePoint, View, VIEWS, WALL_REACH, wallPoint } from './Stage'
 import { useLights } from './store'
@@ -35,9 +36,11 @@ const OFF = '#000000'
 const SEVERAL: Effect[] = ['fade', 'chase', 'sparkle']
 /** Effects that only ever show the first. */
 const ONE: Effect[] = ['solid', 'strobe']
-const isSwatch = (hex: string) => SWATCHES.some(([, h]) => h === hex)
+/** Every colour there's a button for. */
+const PAINTS = [...SWATCHES, ['All four colours', ALL_AT_ONCE]] as const
+const isSwatch = (hex: string) => PAINTS.some(([, h]) => h === hex)
 
-type Panel = 'looks' | 'colour' | 'shape' | 'setlist' | 'areas' | 'spread'
+type Panel = 'looks' | 'colour' | 'setlist' | 'areas' | 'spread'
 /** What people call them, where the drivers' own names are fussier. */
 const CALLED: Record<string, string> = { SlimPAR: 'Pars', Par: 'Pars', '4-bar': '4-bars' }
 const called = (kind: string) => CALLED[kind] ?? kind
@@ -73,6 +76,68 @@ const middle = (l: Layer): StagePoint => {
   return { x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, z: l.z }
 }
 
+/**
+ * One tap for all of it: colour, movement, shape and effect. None of them
+ * flash hard enough to be a worry, so anyone can press anything.
+ */
+interface Scene {
+  name: string
+  colors: string[]
+  /** For lights that have none of those. */
+  basic: string[]
+  effect: Effect
+  speed: number
+  motion: Motion
+  gobo: string | null
+}
+const SCENES: Scene[] = [
+  {
+    name: 'Chill',
+    colors: ['#ff8a2a', '#ff2aa8', '#8a2cff'],
+    basic: ['#ff1a1a'],
+    effect: 'fade',
+    speed: 0.17,
+    motion: 'roam',
+    gobo: null,
+  },
+  {
+    name: 'Ocean',
+    colors: ['#1b3dff', '#00c8ff', '#00ffc8'],
+    basic: ['#1b3dff'],
+    effect: 'fade',
+    speed: 0.33,
+    motion: 'wave',
+    gobo: null,
+  },
+  {
+    name: 'Groove',
+    colors: ['#8a2cff', '#ff2aa8', '#1b3dff'],
+    basic: ['#1b3dff'],
+    effect: 'fade',
+    speed: 0.5,
+    motion: 'eight',
+    gobo: 'Shape 2',
+  },
+  {
+    name: 'Party',
+    colors: ['#ff1a1a', '#ffd000', '#14ff4a', '#1b3dff', '#ff00ff'],
+    basic: ['#ff1a1a'],
+    effect: 'chase',
+    speed: 0.5,
+    motion: 'circle',
+    gobo: 'Shape 4',
+  },
+  {
+    name: 'Wild',
+    colors: [ALL_AT_ONCE, '#ffffff', '#ff00ff', '#1b3dff'],
+    basic: ['#ffffff'],
+    effect: 'sparkle',
+    speed: 0.67,
+    motion: 'fan',
+    gobo: 'Shape 5 shaking',
+  },
+]
+
 /** Remembered on this phone between visits. */
 function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(() => (localStorage.getItem(key) as T) || initial)
@@ -89,7 +154,7 @@ function useStored<T extends string>(key: string, initial: T): [T, (v: T) => voi
 function useColours(rev: number | undefined) {
   const [known, setKnown] = useState<Colours>({})
   useEffect(() => {
-    if (rev != null) api.colours(SWATCHES.map(([, hex]) => hex)).then(setKnown, () => null)
+    if (rev != null) api.colours(PAINTS.map(([, hex]) => hex)).then(setKnown, () => null)
   }, [rev])
   /** Ask about a colour that isn't one of the swatches. */
   const learn = async (hex: string) => {
@@ -138,7 +203,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   /** The kinds of light chosen; none means all of them. */
   const [chosen, setChosen] = useState<string[]>([])
   const [height, setHeight] = useState<Height>('people')
+  /** The movers' shape and movement, for when nothing's lighting them yet. */
   const [gobo, setGobo] = useState<string | null>(null)
+  const [motion, setMotion] = useState<Motion>('still')
+  /** What they were doing before being dragged: they hold still for that. */
+  const paused = useRef<Motion | null>(null)
+  /** The stage on its own, with the controls out of the way. */
+  const [big, setBig] = useState(false)
   /** How the movers will point when they're next steered. */
   const [spread, setSpread] = useState<Spread>('same')
   const [heldId, setHeld] = useState<string | null>(null)
@@ -242,10 +313,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       .find((l) => kindsOf(l, allKinds).includes(kind))
   }
 
+  /** What the movers are doing, wherever they are. */
+  const moversIn = (look: Look) =>
+    look.layers.find(isPointed) ?? [...look.layers].reverse().find((l) => kindsOf(l, allKinds).includes(MOVERS))
+
   /** Give these kinds of light these colours here, leaving the others be. */
   const put = (look: Look, kinds: string[], colors: string[], fx: Effect) => {
     const pointed = look.layers.filter(isPointed)
     const movers = kinds.includes(MOVERS)
+    const were = moversIn(look)
     const only = movers && kinds.length === 1
     if (pointed.length && movers && everywhere) {
       pointed.forEach((l) => Object.assign(l, { colors, effect: fx }))
@@ -255,11 +331,11 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     const layer: Layer = {
       ...newLayer(colors, area),
       effect: fx,
-      motion: fx === 'solid' ? 'still' : 'sweep',
+      motion: movers ? (were?.motion ?? motion) : 'still',
       height,
       lights: only ? 'movers' : 'all',
       kinds: only || kinds.length === allKinds.length ? [] : kinds,
-      gobo: movers ? (following(look, MOVERS)?.gobo ?? gobo) : null,
+      gobo: movers ? (were ? were.gobo : gobo) : null,
     }
     // Take these lights out of whatever coloured them here before.
     const kept = look.layers
@@ -301,7 +377,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     if (!able.length) return say(`${listed(cant)} can't make ${name}`)
     const look = base()
     const effects = able.map((k) => following(look, k)?.effect ?? 'solid')
-    const fx = hex !== OFF && effects.every((e) => e === effects[0]) ? effects[0] : 'solid'
+    const fx = effects.every((e) => e === effects[0]) ? effects[0] : 'solid'
 
     let list = [hex]
     const several = SEVERAL.includes(fx) && hex !== OFF && !only
@@ -323,7 +399,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     }
     same.forEach((kinds, colors) => put(look, kinds, colors.split(','), fx))
     show(look)
-    if (cant.length && list.includes(hex))
+    if (fx === 'rainbow' && hex !== OFF) say('Rainbow uses every colour. Pick another effect to see yours')
+    else if (cant.length && list.includes(hex))
       say(`${listed(cant)} can't make ${name}, so they ${list.length > 1 ? 'skip it' : 'stayed as they were'}`)
   }
 
@@ -340,13 +417,47 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     if (fx === 'fade' && (coloursOf(look)?.length ?? 1) < 2) say('Now tap the colours to fade between')
   }
 
-  /** Put a shape in the movers' beams, wherever the look has them. */
-  const changeGobo = (name: string | null) => {
-    setGobo(name)
+  /** Change just the movers' shape or movement, whatever else is going on. */
+  const changeMovers = (to: { gobo: string | null } | { motion: Motion }) => {
+    if ('gobo' in to) setGobo(to.gobo)
+    else setMotion(to.motion)
     const look = base()
     const theirs = look.layers.filter((l) => kindsOf(l, allKinds).includes(MOVERS))
-    theirs.forEach((l) => (l.gobo = name))
-    if (theirs.length) show(look)
+    if (!theirs.length) return say('Now pick a colour to light the movers')
+    theirs.forEach((l) => Object.assign(l, to))
+    show(look)
+  }
+
+  /** Everything at once: every light, wherever the movers are pointed. */
+  const playScene = (s: Scene) => {
+    const shape = s.gobo && shapes.includes(s.gobo) ? s.gobo : null
+    const same = new Map<string, string[]>()
+    for (const k of allKinds) {
+      const can = s.colors.filter((c) => has(k, c))
+      const mine = can.length ? can : s.basic.filter((c) => has(k, c))
+      if (mine.length) same.set(mine.join(), [...(same.get(mine.join()) ?? []), k])
+    }
+    const all = { effect: s.effect, speed: s.speed, motion: s.motion, gobo: shape }
+    const layers: Layer[] = []
+    same.forEach((kinds, colors) =>
+      layers.push({
+        ...newLayer(colors.split(','), { zones: [] }),
+        ...all,
+        height,
+        kinds: kinds.length === allKinds.length ? [] : kinds,
+      }),
+    )
+    const theirs = layers.find((l) => kindsOf(l, allKinds).includes(MOVERS))
+    const pointed = base()
+      .layers.filter(isPointed)
+      .map((l) => ({ ...l, ...all, brightness: 1, colors: theirs?.colors ?? l.colors }))
+    setChosen([])
+    setZones([])
+    setBox(null)
+    setHeld(null)
+    setGobo(shape)
+    setMotion(s.motion)
+    show({ id: '', name: s.name, layers: [...layers, ...pointed] })
   }
 
   /** The movers go back to whatever the rest of the look has them do. */
@@ -375,7 +486,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       speed: held?.speed ?? 0.5,
       brightness: held?.brightness ?? 1,
       gobo: held ? held.gobo : gobo,
-      motion: 'still',
+      motion: held ? held.motion : motion,
       lights: 'movers',
       height: h,
       z: p.z ?? null,
@@ -388,6 +499,20 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     const at = frame?.lights?.[fixtures.indexOf(f)]?.at
     const [x, y, z] = at ?? f.aim!.pose!.pos
     return { x, y, z }
+  }
+
+  /** The spot a mover has been given, rather than where a movement has it now. */
+  const homeOf = (look: Look, f: Fixture): StagePoint | undefined => {
+    const pointed = look.layers.filter(isPointed)
+    const own = pointed.find((l) => l.only?.includes(f.id))
+    if (own) return middle(own)
+    const shared = pointed.find((l) => !l.only?.length)
+    if (!shared) return frame?.lights?.[fixtures.indexOf(f)]?.at ? beamAt(f) : undefined
+    const spot = middle(shared)
+    if (spreadOf([shared]) !== 'fan') return spot
+    const across = [...steerable].sort((a, b) => a.aim!.pose!.pos[0] - b.aim!.pose!.pos[0]).indexOf(f)
+    const { x0, x1 } = shared.area.rect!
+    return { ...spot, x: clamp(x0 + ((x1 - x0) * (across + 0.5)) / steerable.length, room.width) }
   }
 
   /** The mover whose beam is nearest the finger, as this view shows it. */
@@ -423,16 +548,20 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       const apart = steerable
         .filter((f) => !own.some((l) => l.only!.includes(f.id)))
         .flatMap((f) => {
-          const at = frame?.lights?.[fixtures.indexOf(f)]?.at ? beamAt(f) : shared && middle(shared)
+          const at = homeOf(look, f)
           return at ? [pointLayer(look, at, h, 'each', f.id)] : []
         })
       look.layers = [...look.layers.filter((l) => l !== shared), ...apart]
     }
     const layer = pointLayer(look, p, h, one ? 'each' : how, one)
     look.layers = [...look.layers.filter((l) => !isPointed(l) || (one && !l.only?.includes(one))), layer]
+    // They hold still under the finger, then carry on about their new spot.
+    paused.current ??= layer.motion
+    for (const l of look.layers) if (isPointed(l)) l.motion = kind === 'up' ? paused.current : 'still'
     setScratch(look)
     if (kind === 'up') {
       grabbed.current = null
+      paused.current = null
       api.tryLook(look, 0).catch((e) => say(e.message))
     } else sendSpot(look)
   }
@@ -461,7 +590,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     if (!pointed.length || how === spreadOf(pointed)) return
     const layers =
       how === 'each'
-        ? steerable.map((f) => pointLayer(look, beamAt(f), height, how, f.id))
+        ? steerable.map((f) => pointLayer(look, homeOf(look, f) ?? beamAt(f), height, how, f.id))
         : [pointLayer(look, lastSpot.current ?? middle(pointed[0]), height, how)]
     look.layers = [...look.layers.filter((l) => !isPointed(l)), ...layers]
     show(look)
@@ -645,7 +774,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const odd = inUse.find((c) => c !== OFF && !isSwatch(c))
   const pointing = now.layers.some(isPointed)
   const shapes = shapesOf(fixtures, state.drivers)
-  const shapeNow = following(now, MOVERS)?.gobo ?? null
+  const moversNow = moversIn(now)
+  const shapeNow = moversNow ? (moversNow.gobo ?? null) : gobo
+  const motionNow = paused.current ?? moversNow?.motion ?? motion
+  const sceneNow = !frame?.look_id && !blackout ? now.name : null
 
   const modes = { solo: frame?.solo ?? [], out: frame?.out ?? [], hold: frame?.hold ?? [] }
   const anyModes = modes.solo.length + modes.out.length + modes.hold.length > 0
@@ -704,7 +836,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   )
 
   return (
-    <div className="cs">
+    <div className={`cs ${big ? 'big' : ''}`}>
       <header className="cs-head">
         <Status />
         <h1>{blackout ? 'Blackout' : (frame?.look_name ?? '')}</h1>
@@ -767,6 +899,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   {v.name}
                 </button>
               ))}
+              <span className="grow" />
               {held && (
                 <button
                   className="cs-held"
@@ -776,6 +909,24 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   {fixtures.find((f) => f.id === held)?.name} ⋯
                 </button>
               )}
+              <button
+                className={big ? 'on' : ''}
+                aria-pressed={big}
+                aria-label={big ? 'Bring the controls back' : 'Just the stage'}
+                onClick={() => setBig(!big)}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <path d="M6 2H2v4M10 14h4v-4M2 2l4.500 4.500M14 14l-4.500-4.500" strokeLinecap="round" />
+                </svg>
+              </button>
             </div>
           )}
           <div className="cs-pills">
@@ -801,9 +952,6 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               >
                 {height === 'floor' ? 'At floor' : height === 'people' ? 'At people' : 'Up'}
               </button>
-            )}
-            {who.includes(MOVERS) && shapes.length > 1 && (
-              <button onClick={() => setPanel('shape')}>{shapeNow ?? 'Shape'}</button>
             )}
             {canSteer && (
               <button
@@ -876,14 +1024,17 @@ export function Run({ openSetup }: { openSetup: () => void }) {
           </div>
 
           <div className="cs-colours" role="group" aria-label="Colour">
-            {SWATCHES.map(([name, hex]) => {
+            {PAINTS.map(([name, hex]) => {
               const cant = lacking(hex)
+              // Only for choosing the lights that have it.
+              if (hex === ALL_AT_ONCE && cant.length * 2 > who.length) return null
               // Nothing chosen has it: no use showing it.
               if (cant.length === who.length && who.length) return null
               return (
                 <Swatch
                   key={hex}
-                  color={hex}
+                  color={hex === ALL_AT_ONCE ? undefined : hex}
+                  className={hex === ALL_AT_ONCE ? 'every' : ''}
                   place={place(hex)}
                   label={cant.length ? `${name} (not ${listed(cant)})` : name}
                   onTap={() => paint(hex, name.toLowerCase())}
@@ -911,7 +1062,27 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             </button>
           </div>
 
-          <div className="cs-fx" role="group" aria-label="Effect">
+          {steerable.length > 0 && (
+            <Group name="Move">
+              {MOTIONS.map((m) => (
+                <button
+                  key={m.id}
+                  className={motionNow === m.id ? 'on' : ''}
+                  aria-pressed={motionNow === m.id}
+                  title={m.says}
+                  onClick={() => changeMovers({ motion: m.id })}
+                >
+                  {m.name}
+                </button>
+              ))}
+            </Group>
+          )}
+          {shapes.length > 1 && (
+            <Group name="Shape">
+              <ShapeKeys shapes={shapes} value={shapeNow} onChange={(gobo) => changeMovers({ gobo })} />
+            </Group>
+          )}
+          <Group name="Effect">
             {PAINT_EFFECTS.map((fx) => (
               <button
                 key={fx}
@@ -922,21 +1093,21 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                 {EFFECTS.find((e) => e.id === fx)?.name}
               </button>
             ))}
-          </div>
+          </Group>
         </div>
 
-        <div className="cs-looks" role="group" aria-label="Looks">
-          {looks.slice(0, 11).map((look) => (
-            <LookButton
-              key={look.id}
-              look={look}
-              on={frame?.look_id === look.id && !blackout}
-              onGo={() => goLook(look.id)}
-            />
+        <div className="cs-looks" role="group" aria-label="Everything at once">
+          {SCENES.map((s) => (
+            <button
+              key={s.name}
+              className={`cs-look ${sceneNow === s.name ? 'on' : ''}`}
+              aria-pressed={sceneNow === s.name}
+              style={{ background: `linear-gradient(120deg, ${s.colors.filter((c) => c !== ALL_AT_ONCE).join(', ')})` }}
+              onClick={() => playScene(s)}
+            >
+              <span>{s.name}</span>
+            </button>
           ))}
-          <button className="all" onClick={() => setPanel('looks')}>
-            All looks
-          </button>
         </div>
 
         <footer className="cs-bar">
@@ -975,10 +1146,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               }}
             />
           )}
-          <button className="cs-go" onClick={go} disabled={!nextLook}>
-            <b>Go</b>
-            {nextLook && <span>{nextLook.name}</span>}
+          <button className="cs-saved" onClick={() => setPanel('looks')}>
+            Saved looks
           </button>
+          {list && (
+            <button className="cs-go" onClick={go} disabled={!nextLook}>
+              <b>Go</b>
+              {nextLook && <span>{nextLook.name}</span>}
+            </button>
+          )}
           <button className={`cs-blackout ${blackout ? 'on' : ''}`} onClick={() => api.blackout(!blackout)}>
             {blackout ? 'Lights on' : 'Blackout'}
           </button>
@@ -1012,7 +1188,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       )}
 
       {panel === 'looks' && (
-        <Sheet title="All looks" onClose={() => setPanel(null)}>
+        <Sheet title="Saved looks" onClose={() => setPanel(null)}>
           {painted && !locked && (
             <button className="wide primary" onClick={saveScratch}>
               Save what's on now as a look
@@ -1028,17 +1204,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               />
             ))}
           </div>
-          <p className="hint">Tap to fade to a look. Hold to flash it until you let go.</p>
+          <p className="hint">
+            A saved look sets everything: colour, movement, shape and effect. Tap to fade to it. Hold to flash it until
+            you let go.
+          </p>
         </Sheet>
       )}
       {panel === 'colour' && (
         <Sheet title="Any colour" onClose={() => setPanel(null)}>
           <AnyColour onPick={(hex) => void paint(hex)} />
-        </Sheet>
-      )}
-      {panel === 'shape' && (
-        <Sheet title="Shape in the beam" onClose={() => setPanel(null)}>
-          <ShapeButtons shapes={shapes} value={shapeNow} onChange={changeGobo} />
         </Sheet>
       )}
       {panel === 'spread' && (
@@ -1391,34 +1565,61 @@ export function HeightButtons({ value, onChange }: { value: Height; onChange: (h
   )
 }
 
+/** A row of buttons that change one thing and leave the rest alone. */
+const Group = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div className="cs-group">
+    <span aria-hidden="true">{name}</span>
+    <div className="cs-fx" role="group" aria-label={name}>
+      {children}
+    </div>
+  </div>
+)
+
 /** The shapes (gobos) the moving heads can put in their beams. */
-export function ShapeButtons({
-  shapes,
-  value,
-  onChange,
-}: {
+export function ShapeButtons(props: ShapeProps) {
+  return (
+    <div className="pf-fx pf-shapes" role="group" aria-label="Shape in the beam">
+      <ShapeKeys {...props} />
+    </div>
+  )
+}
+
+interface ShapeProps {
   shapes: string[]
   value: string | null
   onChange: (name: string | null) => void
-}) {
+}
+
+function ShapeKeys({ shapes, value, onChange }: ShapeProps) {
   const shaking = !!value?.endsWith(' shaking')
   const plain = value?.replace(' shaking', '') ?? 'Open'
   const canShake = shapes.includes(`${plain} shaking`)
   const pick = (name: string, shake = shaking) =>
     onChange(name === 'Open' ? null : shake && shapes.includes(`${name} shaking`) ? `${name} shaking` : name)
   return (
-    <div className="pf-fx pf-shapes" role="group" aria-label="Shape in the beam">
+    <>
       {shapes
         .filter((s) => !s.endsWith(' shaking'))
         .map((s) => (
-          <button key={s} className={plain === s ? 'on' : ''} aria-label={s} onClick={() => pick(s)}>
-            {s === 'Open' ? 'No shape' : s.replace('Shape ', '')}
+          <button
+            key={s}
+            className={plain === s ? 'on' : ''}
+            aria-pressed={plain === s}
+            aria-label={s === 'Open' ? 'No shape' : s}
+            onClick={() => pick(s)}
+          >
+            {s === 'Open' ? 'None' : s === 'Spinning' ? 'Spin' : s.replace('Shape ', '')}
           </button>
         ))}
-      <button className={shaking ? 'on' : ''} disabled={!canShake} onClick={() => pick(plain, !shaking)}>
+      <button
+        className={shaking ? 'on' : ''}
+        aria-pressed={shaking}
+        disabled={!canShake}
+        onClick={() => pick(plain, !shaking)}
+      >
         Shake
       </button>
-    </div>
+    </>
   )
 }
 

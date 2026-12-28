@@ -34,6 +34,7 @@ import {
   throttle,
   Zone,
   zoneRects,
+  MOTIONS,
 } from './api'
 import { Plan, PointerKind } from './Plan'
 import { HeightButtons, PlanNote, ShapeButtons } from './Run'
@@ -3216,13 +3217,7 @@ function LayerEditor({
           </div>
           <h3>Moving heads</h3>
           <div className="chips">
-            {(
-              [
-                ['still', 'Hold still'],
-                ['sweep', 'Sweep side to side'],
-                ['circle', 'Circle'],
-              ] as const
-            ).map(([id, name]) => (
+            {MOTIONS.map(({ id, name }) => (
               <button
                 key={id}
                 className={`chip ${layer.motion === id ? 'on' : ''}`}

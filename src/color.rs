@@ -20,6 +20,15 @@ impl Rgb {
         b: 0.0,
     };
 
+    /// Every colour a light has, lit at once, for lights with a setting for
+    /// that: written as a white no one would pick, a hair short of blue.
+    pub const ALL_AT_ONCE: &'static str = "#fffffe";
+
+    pub fn is_all_at_once(self) -> bool {
+        let h = self.hue();
+        h.r == h.g && h.r > 0.999 && (h.b - 254.0 / 255.0).abs() < 1e-3
+    }
+
     pub fn parse(hex: &str) -> Rgb {
         let h = hex.trim_start_matches('#');
         if h.len() != 6 {

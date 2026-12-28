@@ -20,6 +20,9 @@ On an iPhone or iPad: open the address in Safari → Share → **Add to Home Scr
 | `deploy/` | systemd user service and the script ace runs to update itself |
 
 Looks are colours plus an effect, never raw channels, so one "Warm" button works on every kind of light on the chain.
+On the control screen colour, movement, shape and effect are separate rows, each changing only its own thing; the five
+scenes (`SCENES` in `web/src/Run.tsx`) set all of them at once.
+
 The engine splits each colour into whatever channels a light has (RGB, RGBW, amber, plain dimmer…), about 40 times a
 second, and sends it through an **Enttec DMX USB Pro–compatible** interface (Enttec Pro, DMXking ultraDMX). The
 interface is found automatically and picked up again after a replug.

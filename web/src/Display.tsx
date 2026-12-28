@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
-import { api, Cap, Driver, EFFECTS, Fixture, Frame, Layer, LightFrame, Look, Plan as LookPlan } from './api'
+import { api, Cap, Driver, EFFECTS, Fixture, Frame, Layer, LightFrame, Look, MOTIONS, Plan as LookPlan } from './api'
 import { Stage, View } from './Stage'
 import { useLights } from './store'
 import { useKick } from './Tempo'
@@ -190,7 +190,7 @@ function LayerRow({
     EFFECTS.find((e) => e.id === layer.effect)?.name ?? layer.effect,
     layer.effect !== 'solid' && `speed ${percent(layer.speed)}`,
     layer.brightness < 0.995 && percent(layer.brightness),
-    layer.motion !== 'still' && layer.motion,
+    layer.motion !== 'still' && MOTIONS.find((m) => m.id === layer.motion)?.name,
     layer.gobo,
     where,
   ].filter(Boolean)

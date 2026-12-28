@@ -306,11 +306,9 @@ impl ChannelDriver {
         self.wheel()?
             .slots
             .iter()
-            .filter_map(|s| {
-                s.color
-                    .as_deref()
-                    .map(|c| (s, Rgb::parse(c).distance(color)))
-            })
+            .filter_map(|s| s.color.as_deref().map(|c| (s, Rgb::parse(c))))
+            .filter(|(_, c)| c.is_all_at_once() == color.is_all_at_once())
+            .map(|(s, c)| (s, c.distance(color)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -328,6 +326,7 @@ impl Driver for ChannelDriver {
 
     fn color_match(&self, color: Rgb) -> Match {
         match self.caps.color {
+            ColorKind::Mix | ColorKind::Single if color.is_all_at_once() => Match::No,
             ColorKind::Mix => Match::Exact,
             ColorKind::Wheel => match self.nearest_slot(color) {
                 Some((_, d)) if d < 0.05 => Match::Exact,
@@ -656,6 +655,29 @@ mod tests {
         assert_ne!(d.color_match(Rgb::parse("#fff4e0")), Match::No);
         assert_eq!(render("dimmer-1", lit("#ff0000")), vec![0]);
         assert_eq!(render("dimmer-1", lit("#ffffff")), vec![255]);
+    }
+
+    #[test]
+    fn only_the_revo_lights_all_its_colours_at_once() {
+        let r = Registry::new(&[]);
+        let all = Rgb::parse(Rgb::ALL_AT_ONCE);
+        let revo = r.get("beamz-revo-9-burst-14").unwrap();
+        let sends = |c: Rgb| {
+            let mut out = [0u8; 14];
+            let state = LightState {
+                color: c,
+                ..LightState::default()
+            };
+            revo.render(&state, &Calibration::default(), &mut out);
+            out[13]
+        };
+        assert_eq!(revo.color_match(all), Match::Exact);
+        assert_eq!(sends(all), 233);
+        assert_eq!(sends(all.scale(0.3)), 233, "dimmed too");
+        assert_eq!(sends(Rgb::WHITE), 193, "white is still white");
+        for other in ["chauvet-slimpar-56-7", "beamz-panther-40-11"] {
+            assert_eq!(r.get(other).unwrap().color_match(all), Match::No);
+        }
     }
 
     #[test]

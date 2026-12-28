@@ -3,7 +3,7 @@
   "name": "BeamZ Revo 9 Burst Pro, 14 ch",
   "short": "Revo",
   "manufacturer": "BeamZ",
-  "hint": "Burst effect light: red, green, blue or white, one at a time. Dims in 9 steps, by lighting fewer of its LED groups. Address set with DIP switches.",
+  "hint": "Burst effect light: red, green, blue or white one at a time, or all four together. Dims in 9 steps, by lighting fewer of its LED groups. Address set with DIP switches.",
   "channels": [
     {
       "cap": "fixed",
@@ -104,6 +104,11 @@
           "value": 193,
           "name": "White",
           "color": "#ffffff"
+        },
+        {
+          "value": 233,
+          "name": "All at once",
+          "color": "#fffffe"
         }
       ]
     }

@@ -319,6 +319,14 @@ pub enum Motion {
     Sweep,
     /// Circle around.
     Circle,
+    /// A figure of eight on its side.
+    Eight,
+    /// Side by side, going up and down one after another.
+    Wave,
+    /// Together in the middle, then out wide, and back.
+    Fan,
+    /// Wandering about, each on its own.
+    Roam,
 }
 
 /// Which lights a layer may use.

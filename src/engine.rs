@@ -107,6 +107,8 @@ pub fn layer_color(layer: &Layer, i: usize, n: usize, clock: Clock, mixes: bool)
                 nearest.scale(((x.fract() - 0.5).abs() * 6.0).min(1.0))
             }
         }
+        // Turned off stays off, though it brings its own colours.
+        Effect::Rainbow if palette.iter().all(|c| c.max() == 0.0) => Rgb::BLACK,
         Effect::Rainbow => Rgb::hsv(rounds(8.0) + i as f32 / n as f32, 1.0, 1.0),
         Effect::Chase => {
             let lap = rounds(4.0);
@@ -371,31 +373,95 @@ pub fn assign(
     slots
 }
 
+/// One moving head's place among the others.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Turn {
+    /// Where across its target it holds still (0-1).
+    across: f32,
+    /// How far behind the first it runs when they move, in rounds.
+    phase: f32,
+    /// From -1 (furthest left of all the movers) to 1.
+    side: f32,
+    /// Whether others share its target.
+    shared: bool,
+}
+
 /// Where a moving head in a layer should point right now.
 fn target_point(
     layer: &Layer,
     target: &Target,
-    across: f32,
-    phase: f32,
+    place: Turn,
     clock: Clock,
+    room: &Room,
 ) -> (f32, f32, f32) {
     let r = target.rect;
     let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
     let (y0, y1) = (r.y0.min(r.y1), r.y0.max(r.y1));
     let (cx, cy) = r.centre();
-    let w = x1 - x0;
+    let (w, h) = (x1 - x0, y1 - y0);
+    let cz = layer.z.unwrap_or(target.aim_z);
+    if layer.motion == Motion::Still {
+        return (x0 + w * place.across, cy, cz);
+    }
+    // Pointed at one spot there's no area to fill: it moves about the spot.
+    let least = 0.18 * room.width.min(room.depth);
+    let reach = |size: f32, part: f32| if size < 0.3 { least } else { part * size };
+    let wide = reach(w, 0.42);
+    let deep = reach(h, 0.4);
     // There and back in eight beats.
     let swings = clock.rounds(layer.speed, 8.0, FASTEST_SWEEP);
-    let (x, y) = match layer.motion {
-        Motion::Still => (x0 + w * across, cy),
-        Motion::Sweep => (x0 + w * (0.5 + 0.42 * (TAU * (swings + phase)).sin()), cy),
+    let wave = |rounds: f32| (TAU * rounds).sin();
+    let a = swings + place.phase;
+    // Side by side, unless each has a spot to itself.
+    let lane = if place.shared { wide * place.side } else { 0.0 };
+    let (dx, dy) = match layer.motion {
+        Motion::Still => (0.0, 0.0),
+        Motion::Sweep => (wide * wave(a), 0.0),
         Motion::Circle => {
-            let rad = 0.35 * w.min(y1 - y0);
-            let a = TAU * (swings + phase);
-            (cx + rad * a.cos(), cy + rad * a.sin())
+            let rad = reach(w.min(h), 0.35);
+            (rad * (TAU * a).cos(), rad * wave(a))
+        }
+        // Half as often: it crosses the middle twice a round.
+        Motion::Eight => {
+            let a = swings * 0.5 + place.phase;
+            (wide * wave(a), 0.7 * deep * wave(2.0 * a))
+        }
+        Motion::Wave => (lane, deep * wave(swings - 0.2 * place.side)),
+        Motion::Fan => (wide * place.side * (0.5 - 0.5 * (TAU * swings).cos()), 0.0),
+        // Rates that never line up, so it never looks like a pattern.
+        Motion::Roam => (
+            wide * (0.6 * wave(0.43 * swings + place.phase)
+                + 0.4 * wave(0.71 * swings + 2.3 * place.phase)),
+            deep * (0.6 * wave(0.37 * swings + 1.7 * place.phase)
+                + 0.4 * wave(0.83 * swings + 0.6 * place.phase)),
+        ),
+    };
+    // By a wall there's only room on one side, so the middle moves in.
+    let fit = |c: f32, by: f32, most: f32| {
+        if (0.0..=most).contains(&c) && by * 2.0 < most {
+            c.clamp(by, most - by)
+        } else {
+            c
         }
     };
-    (x, y, target.aim_z)
+    let (mx, my) = (fit(cx, wide, room.width), fit(cy, deep, room.depth));
+    // On a wall it moves across and up the wall, not out of it.
+    let near = 0.05;
+    let up = layer.z.is_some_and(|z| z > 0.1);
+    let (x, y, z) = if up && (cy < near || cy > room.depth - near) {
+        (mx + dx, cy, fit(cz, deep, room.ceiling) + dy)
+    } else if up && (cx < near || cx > room.width - near) {
+        (cx, my + dx, fit(cz, deep, room.ceiling) + dy)
+    } else {
+        (mx + dx, my + dy, cz)
+    };
+    // The area may reach past the walls; the beam shouldn't.
+    let keep = |v: f32, most: f32, was: f32| v.clamp(0f32.min(was), most.max(was));
+    (
+        keep(x, room.width, cx),
+        keep(y, room.depth, cy),
+        keep(z, room.ceiling, cz),
+    )
 }
 
 /// Raw channel values sent over the top of everything, for the setup wizard
@@ -628,7 +694,17 @@ impl Live {
                 .clamp(0.0, 1.0);
         }
 
+        // The moving heads from left to right: who goes first in a wave.
+        let mut order: Vec<(f64, usize)> = fixtures
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| f.pose().map(|p| (p.pos[0], i)))
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let movers = order.len();
+
         for (fi, fixture) in fixtures.iter().enumerate() {
+            let rank = order.iter().position(|&(_, i)| i == fi).unwrap_or(0);
             let Some(driver) = registry.get(&fixture.driver) else {
                 self.shown.push(Shown::default());
                 continue;
@@ -657,9 +733,13 @@ impl Live {
                     want.gobo = layer.gobo.as_deref().and_then(|g| driver.def().gobo(g));
                     if let (Some((ti, across)), Some(pose)) = (slot.target, fixture.pose()) {
                         if let Some(target) = layer.area.targets_at(room, layer.height).get(ti) {
-                            let phase = slot.index as f32 / slot.count.max(1) as f32;
-                            let (x, y, z) = target_point(layer, target, across, phase, clock);
-                            let z = layer.z.unwrap_or(z);
+                            let place = Turn {
+                                across,
+                                phase: rank as f32 / movers.max(1) as f32,
+                                side: (2 * rank + 1) as f32 / movers.max(1) as f32 - 1.0,
+                                shared: layer.only.len() != 1,
+                            };
+                            let (x, y, z) = target_point(layer, target, place, clock, room);
                             floor_z = room.floor_at(x, y);
                             aimed_at = Some((x, y, z));
                             let near = before.aim.unwrap_or((0.0, 0.0));
@@ -956,6 +1036,94 @@ mod tests {
         }
     }
 
+    const FIRST: Turn = Turn {
+        across: 0.5,
+        phase: 0.0,
+        side: 0.0,
+        shared: true,
+    };
+
+    #[test]
+    fn every_movement_moves_and_stays_in_the_room() {
+        let room = Room::default();
+        let everywhere = crate::show::Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: room.width,
+            y1: room.depth,
+        };
+        let spot = |x: f32, y: f32| crate::show::Rect {
+            x0: x - 0.04,
+            y0: y - 0.04,
+            x1: x + 0.04,
+            y1: y + 0.04,
+        };
+        let spots = [
+            (everywhere, None),
+            (spot(3.0, 2.0), None),
+            (spot(0.0, 0.0), None),
+            (spot(3.0, 0.0), Some(1.5)),
+            (spot(0.0, 2.0), Some(1.5)),
+        ];
+        for motion in [
+            Motion::Sweep,
+            Motion::Circle,
+            Motion::Eight,
+            Motion::Wave,
+            Motion::Fan,
+            Motion::Roam,
+        ] {
+            for (rect, z) in spots {
+                for shared in [true, false] {
+                    let l = Layer {
+                        motion,
+                        z,
+                        ..layer("#ffffff", Area::default())
+                    };
+                    let target = Target { rect, aim_z: 0.0 };
+                    let place = Turn {
+                        across: 0.17,
+                        phase: 0.0,
+                        side: -0.67,
+                        shared,
+                    };
+                    let mut path = vec![];
+                    for i in 0..400 {
+                        let p =
+                            target_point(&l, &target, place, clock(i as f32 * 0.1, 120.0), &room);
+                        assert!(
+                            (-0.05..=room.width + 0.05).contains(&p.0)
+                                && (-0.05..=room.depth + 0.05).contains(&p.1)
+                                && (0.0..=room.ceiling).contains(&p.2),
+                            "{motion:?} left the room: {p:?}"
+                        );
+                        path.push(p);
+                    }
+                    let far = path
+                        .iter()
+                        .map(|p| {
+                            let q = path[0];
+                            (p.0 - q.0).hypot(p.1 - q.1).hypot(p.2 - q.2)
+                        })
+                        .fold(0.0, f32::max);
+                    assert!(far > 0.3, "{motion:?} at {rect:?} only moved {far}");
+                    // Nothing jumps: a tenth of a beat is a small step.
+                    for w in path.windows(2) {
+                        let step = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+                        assert!(step < 0.12 * room.width, "{motion:?} jumped {step}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn clock(beats: f32, bpm: f32) -> Clock {
+        Clock {
+            secs: 0.0,
+            beat: Some((beats, bpm / 60.0)),
+        }
+    }
+
     fn frame(live: &mut Live, fixtures: &[Fixture], t: f32) -> [u8; UNIVERSE_SIZE] {
         let mut out = [0u8; UNIVERSE_SIZE];
         live.render(
@@ -1071,7 +1239,7 @@ mod tests {
             },
             aim_z: 0.0,
         };
-        let x = |beats| target_point(&l, &target, 0.5, 0.0, clock(beats, 95.0)).0;
+        let x = |beats| target_point(&l, &target, FIRST, clock(beats, 95.0), &Room::default()).0;
         assert!((x(2.0) - 1.84).abs() < 0.01, "far right after two beats");
         assert!((x(6.0) - 0.16).abs() < 0.01, "far left after six");
         // However fast the slider, the heads can keep up.
@@ -1412,8 +1580,14 @@ mod tests {
                 colors: vec!["#ff0000".into(), "#00ff00".into()],
                 ..layer("#fff", Area::default())
             };
+            let off = Layer {
+                colors: vec!["#000000".into()],
+                ..l.clone()
+            };
             for i in 0..5 {
                 for k in 0..50 {
+                    let dark = layer_color(&off, i, 5, Clock::free(k as f32 * 0.37), k % 2 == 0);
+                    assert_eq!(dark, Rgb::BLACK, "{effect:?} lit up while off");
                     let c = layer_color(&l, i, 5, Clock::free(k as f32 * 0.37), k % 2 == 0);
                     assert!(
                         c.max() <= 1.0001 && c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0,

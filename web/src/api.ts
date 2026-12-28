@@ -197,6 +197,17 @@ export interface Area {
   rect?: Rect | null
 }
 
+export type Motion = 'still' | 'sweep' | 'circle' | 'eight' | 'wave' | 'fan' | 'roam'
+export const MOTIONS: { id: Motion; name: string; says: string }[] = [
+  { id: 'still', name: 'Still', says: 'Hold still' },
+  { id: 'sweep', name: 'Sweep', says: 'Side to side' },
+  { id: 'circle', name: 'Circle', says: 'Round and round' },
+  { id: 'eight', name: 'Figure 8', says: 'A figure of eight' },
+  { id: 'wave', name: 'Wave', says: 'Back and forth, one after another' },
+  { id: 'fan', name: 'Fan', says: 'In to the middle and out wide' },
+  { id: 'roam', name: 'Roam', says: 'Wandering about' },
+]
+
 export interface Layer {
   area: Area
   colors: string[]
@@ -204,7 +215,7 @@ export interface Layer {
   speed: number
   brightness: number
   lights: 'all' | 'fixed' | 'movers'
-  motion: 'still' | 'sweep' | 'circle'
+  motion: Motion
   height?: Height
   /** Aim exactly this high (a follow spot up a wall). */
   z?: number | null
@@ -489,6 +500,9 @@ export const api = {
     call<{ show: Show; drivers: Driver[] }>('POST', '/api/venues/new', { name, copy }),
   forgetVenue: (name: string) => call<void>('POST', '/api/venues/forget', { name }),
 }
+
+/** Every colour a light has, lit together, for lights that can (the Revo). */
+export const ALL_AT_ONCE = '#fffffe'
 
 /** Call at most every `ms`, always delivering the last value. */
 export function throttle<A extends unknown[]>(fn: (...args: A) => void, ms: number) {
