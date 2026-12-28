@@ -138,6 +138,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const [gobo, setGobo] = useState<string | null>(null)
   /** How the movers will point when they're next steered. */
   const [spread, setSpread] = useState<Spread>('same')
+  const [heldId, setHeld] = useState<string | null>(null)
   /** The mover being dragged, when each has its own spot. */
   const grabbed = useRef<string | null>(null)
   const [view, setView] = useStored<View>('view', 'plan')
@@ -186,6 +187,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const who = picked.length ? picked : allKinds
   const steerable = fixtures.filter((f) => f.aim?.pose)
   const canSteer = who.includes(MOVERS) && steerable.length > 0
+  /** The mover picked up by tapping it: the next tap or drag is its alone. */
+  const held = canSteer ? steerable.find((f) => f.id === heldId)?.id : undefined
 
   const area: Area = box ? { zones: [], rect: box } : { zones }
   const everywhere = !zones.length && !box
@@ -348,6 +351,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     const look = base()
     look.layers = look.layers.filter((l) => !isPointed(l))
     lastSpot.current = null
+    setHeld(null)
     show(look)
   }
 
@@ -393,17 +397,35 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   }
 
   // The moving heads go where the finger is, keeping their colour.
-  const spotAt = (kind: PointerKind, p: StagePoint, h: Height = height, how: Spread = spreadNow) => {
+  const spotAt = (
+    kind: PointerKind,
+    p: StagePoint,
+    h: Height = height,
+    how: Spread = spreadNow,
+    mine: string | null = held ?? null,
+  ) => {
     if (!steerable.length) return
     lastSpot.current = p
     edited.current = Date.now()
     if (kind === 'down') {
       remember()
-      grabbed.current = how === 'each' ? nearest(p) : null
+      grabbed.current = mine ?? (how === 'each' ? nearest(p) : null)
     }
-    const one = how === 'each' ? (grabbed.current ??= nearest(p)) : undefined
+    const one = mine ?? (how === 'each' ? (grabbed.current ??= nearest(p)) : undefined)
     const look = base()
-    const layer = pointLayer(look, p, h, how, one)
+    if (one) {
+      // The others stay where they are, whether pointed as one or by the look.
+      const own = look.layers.filter((l) => isPointed(l) && l.only?.length)
+      const shared = look.layers.find((l) => isPointed(l) && !l.only?.length)
+      const apart = steerable
+        .filter((f) => !own.some((l) => l.only!.includes(f.id)))
+        .flatMap((f) => {
+          const at = frame?.lights?.[fixtures.indexOf(f)]?.at ? beamAt(f) : shared && middle(shared)
+          return at ? [pointLayer(look, at, h, 'each', f.id)] : []
+        })
+      look.layers = [...look.layers.filter((l) => l !== shared), ...apart]
+    }
+    const layer = pointLayer(look, p, h, one ? 'each' : how, one)
     look.layers = [...look.layers.filter((l) => !isPointed(l) || (one && !l.only?.includes(one))), layer]
     setScratch(look)
     if (kind === 'up') {
@@ -412,9 +434,23 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     } else sendSpot(look)
   }
 
+  /** Tap a mover to pick it up, and again to put it down. Other lights have a menu. */
+  const tapLight = (id: string) => {
+    const f = steerable.find((x) => x.id === id)
+    if (!f) return setLightMenu(id)
+    setLightMenu(null)
+    if (!who.includes(MOVERS)) setChosen([MOVERS])
+    setHeld(held === id ? null : id)
+    if (held !== id && !localStorage.getItem('toldHeld')) {
+      localStorage.setItem('toldHeld', '1')
+      say(`Now tap where ${f.name} should point. Tap it again when you're done`)
+    }
+  }
+
   /** Together, spread out, or each on its own: beams already pointed change to suit. */
   const changeSpread = (how: Spread) => {
     setSpread(how)
+    setHeld(null)
     setPanel(null)
     if (how === 'each') say("Drag each mover's beam where you want it")
     const look = base()
@@ -430,6 +466,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   const goPosition = (p: Position) => {
     setHeight(p.height)
+    setHeld(null)
     const each = p.each?.filter((e) => steerable.some((f) => f.id === e.light)) ?? []
     if (each.length) {
       setSpread('each')
@@ -441,8 +478,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     }
     const how = spreadNow === 'each' ? 'same' : spreadNow
     setSpread(how)
-    spotAt('down', { x: p.x, y: p.y, z: p.z }, p.height, how)
-    spotAt('up', { x: p.x, y: p.y, z: p.z }, p.height, how)
+    spotAt('down', { x: p.x, y: p.y, z: p.z }, p.height, how, null)
+    spotAt('up', { x: p.x, y: p.y, z: p.z }, p.height, how, null)
   }
 
   const savePosition = async () => {
@@ -519,12 +556,20 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       if (canSteer) spotAt('up', at)
       return
     }
-    const near = Math.max(room.width, room.depth) / 22
-    const light = fixtures.find((f) => {
+    // The nearest light under the finger, a mover first.
+    const size = Math.max(room.width, room.depth)
+    const far = (f: Fixture) => {
       const b = bodyOf(f)
-      return b && Math.hypot(clamp(b[0], room.width) - x, clamp(b[1], room.depth) - y) < near
-    })
-    if (light) return setLightMenu(light.id)
+      return b ? Math.hypot(clamp(b[0], room.width) - x, clamp(b[1], room.depth) - y) : Infinity
+    }
+    const closest = (fs: Fixture[], reach: number) =>
+      fs.filter((f) => far(f) < reach).sort((a, b) => far(a) - far(b))[0]
+    const light = closest(steerable, size / (held ? 16 : 11)) ?? closest(fixtures, size / 22)
+    if (light) return tapLight(light.id)
+    if (held) {
+      spotAt('down', at)
+      return spotAt('up', at)
+    }
     const z = room.zones.find(({ rect: r }) => {
       const inside = (v: number, a: number, b: number) => v >= Math.min(a, b) && v <= Math.max(a, b)
       return inside(x, r.x0, r.x1) && inside(y, r.y0, r.y1)
@@ -689,7 +734,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               height={height}
               onPointer={onPlan}
               onSpot={spotAt}
-              onLight={setLightMenu}
+              onLight={tapLight}
+              held={held}
               maxHeight="100%"
             >
               {spots}
@@ -713,6 +759,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   {v.name}
                 </button>
               ))}
+              {held && (
+                <button
+                  className="cs-held"
+                  aria-label={`More for ${fixtures.find((f) => f.id === held)?.name}`}
+                  onClick={() => setLightMenu(lightMenu === held ? null : held)}
+                >
+                  {fixtures.find((f) => f.id === held)?.name} ⋯
+                </button>
+              )}
             </div>
           )}
           <div className="cs-pills">
@@ -884,6 +939,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             <PointButton
               key={recentred}
               recentre={false}
+              small
               label="Hold to point the movers"
               onStart={() => {
                 const p = lastSpot.current ?? { x: room.width / 2, y: room.depth / 2 }

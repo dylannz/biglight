@@ -51,6 +51,11 @@ Ubuntu, `192.168.0.52`, user `dylan`. One-time setup already done: build tools, 
 interface), lingering (service runs without anyone logged in), unprivileged port 80, avahi for `ace.local`, ufw open
 on 80 and 5353/udp.
 
+### On ace's own screen
+
+At ace's keyboard, logged in, run `biglight-screen` to fill its monitor with the app. Leave with `Alt`+`Esc`, or
+`biglight-screen stop` from anywhere. It needs `cage` and `chromium`, and says how to install them if they're missing.
+
 ## Following the music
 
 The box can keep the lights in time with a kick drum it hears on its audio

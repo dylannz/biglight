@@ -22,6 +22,8 @@ if ! cmp -s deploy/biglight.service "$unit"; then
   systemctl --user daemon-reload
   systemctl --user enable -q biglight
 fi
+mkdir -p "$HOME/.local/bin"
+ln -sf "$PWD/deploy/screen.sh" "$HOME/.local/bin/biglight-screen"
 systemctl --user restart biglight
 sleep 1
 systemctl --user is-active biglight >/dev/null && echo "-- running: http://$(hostname).local  (http://$(hostname -I | cut -d' ' -f1))"

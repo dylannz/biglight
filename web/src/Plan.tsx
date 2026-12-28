@@ -22,6 +22,7 @@ export function Plan({
   pad = 0.4,
   free = false,
   onLight,
+  held,
   quiet = false,
 }: {
   room: Room
@@ -42,6 +43,8 @@ export function Plan({
   free?: boolean
   /** A light was tapped. */
   onLight?: (id: string) => void
+  /** The mover picked up, to be ringed. */
+  held?: string
   /** For during the show: bigger names, and lights as markers that never cover the floor. */
   quiet?: boolean
 }) {
@@ -174,7 +177,7 @@ export function Plan({
           )
         })}
 
-      {quiet && <ShowLights fixtures={fixtures} lights={lights} room={room} fs={fs} ms={ms} tap={tap} />}
+      {quiet && <ShowLights fixtures={fixtures} lights={lights} room={room} fs={fs} ms={ms} tap={tap} held={held} />}
 
       {!quiet &&
         fixtures.map((f, i) => {
@@ -301,6 +304,7 @@ function ShowLights({
   fs,
   ms,
   tap,
+  held,
 }: {
   fixtures: Fixture[]
   lights: LightFrame[]
@@ -308,6 +312,7 @@ function ShowLights({
   fs: number
   ms: number
   tap: (id: string) => object
+  held?: string
 }) {
   const inside = ([x, y]: number[]) =>
     [Math.min(room.width, Math.max(0, x)), Math.min(room.depth, Math.max(0, y))] as const
@@ -340,6 +345,8 @@ function ShowLights({
     const c = beams.find((b) => b.c !== OFF)?.c ?? color
     return [{ id: f.id, name: f.name, x: at[0], y: at[1], c, round: !!f.aim, size: body ? ms : ms * 0.75 }]
   })
+  // Movers on top: they're the ones to pick up.
+  marks.sort((a, b) => Number(a.round) - Number(b.round))
   // Each name goes below, above or beside its light, clear of the others.
   type Box = { x: number; y: number; w: number; h: number }
   const taken: Box[] = marks.map((m) => ({ x: m.x, y: m.y, w: m.size, h: m.size }))
@@ -378,7 +385,8 @@ function ShowLights({
         )}
       </g>
       {named.map((m) => (
-        <g key={m.id} {...tap(m.id)}>
+        <g key={m.id} {...tap(m.id)} className={m.id === held ? 'held' : undefined}>
+          {m.id === held && <circle cx={m.x} cy={m.y} r={ms * 0.95} className="held-ring" />}
           <circle cx={m.x} cy={m.y} r={ms * 1.1} fill="transparent" />
           <rect
             x={m.x - m.size / 2}

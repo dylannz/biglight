@@ -145,6 +145,25 @@ export function fixRoomFrom(a: Reading, b: Reading, s: Surface) {
  * (degrees right, degrees up). Letting go stops, so you can re-hold and carry
  * on from a comfier angle, like lifting a mouse.
  */
+/** A phone sending out a beam, for where there's no room for words. */
+const Short = () => (
+  <>
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+    >
+      <rect x="7" y="9" width="10" height="13" rx="2" />
+      <path d="M12 6V2M7 6 5 3M17 6l2-3" strokeLinecap="round" />
+    </svg>
+    <span>Point</span>
+  </>
+)
+
 export function PointButton({
   onMove,
   onPoint,
@@ -155,6 +174,7 @@ export function PointButton({
   onStart,
   onEnd,
   recentre = true,
+  small = false,
 }: {
   /** Small turns, in degrees (right, up): for steering a head directly. */
   onMove?: (right: number, up: number) => void
@@ -171,6 +191,8 @@ export function PointButton({
   label?: string
   onStart?: () => void
   onEnd?: () => void
+  /** Just a phone and a word, except while it's explaining how to set up. */
+  small?: boolean
   /** Offer to learn the room again under the button (else see forgetRoom). */
   recentre?: boolean
 }) {
@@ -244,14 +266,20 @@ export function PointButton({
     return () => window.removeEventListener('deviceorientation', on)
   }, [held])
 
+  const short = small && !(marks && !isFixed)
+
   if (!canPoint()) {
     // On a phone but not over https: offer the one-off setup instead of nothing.
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0
     if (!touch || window.isSecureContext) return null
     return (
       <>
-        <button className="wide point-btn off" onClick={() => setHelp(true)}>
-          📱 Point with the phone - set it up (once)
+        <button
+          className={`wide point-btn off ${small ? 'small' : ''}`}
+          aria-label="Point with the phone - set it up (once)"
+          onClick={() => setHelp(true)}
+        >
+          {small ? <Short /> : '📱 Point with the phone - set it up (once)'}
         </button>
         {help && (
           <div className="point-setup" onClick={() => setHelp(false)}>
@@ -269,20 +297,22 @@ export function PointButton({
   if (!ok)
     return (
       <button
-        className="wide point-btn"
+        className={`wide point-btn ${small ? 'small' : ''}`}
+        aria-label="Point with the phone"
         onClick={async () => {
           allowed = await askMotion()
           setOk(allowed)
           if (!allowed) alert('The phone said no to motion. Close the page fully and open it again to be asked again.')
         }}
       >
-        📱 Point with the phone
+        {small ? <Short /> : '📱 Point with the phone'}
       </button>
     )
   return (
     <>
       <button
-        className={`wide point-btn ${held ? 'held' : ''}`}
+        className={`wide point-btn ${held ? 'held' : ''} ${short ? 'small' : ''}`}
+        aria-label={short ? label : undefined}
         onPointerDown={(e) => {
           try {
             e.currentTarget.setPointerCapture(e.pointerId)
@@ -339,13 +369,19 @@ export function PointButton({
         }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {marks && !isFixed
-          ? held
-            ? `Point at the beams (${first ? 'left side' : 'middle of the stage edge'})… let go when on them`
-            : `📱 Setting up, ${first ? 2 : 1} of 2: hold, point at the beams, let go`
-          : held
-            ? 'Pointing… let go to stop'
-            : `📱 ${label}`}
+        {marks && !isFixed ? (
+          held ? (
+            `Point at the beams (${first ? 'left side' : 'middle of the stage edge'})… let go when on them`
+          ) : (
+            `📱 Setting up, ${first ? 2 : 1} of 2: hold, point at the beams, let go`
+          )
+        ) : short ? (
+          <Short />
+        ) : held ? (
+          'Pointing… let go to stop'
+        ) : (
+          `📱 ${label}`
+        )}
       </button>
       {recentre && marks && isFixed && !held && (
         <button

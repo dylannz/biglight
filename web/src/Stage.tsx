@@ -60,9 +60,21 @@ interface Props {
   onPointer?: (kind: PointerKind, x: number, y: number) => void
   onSpot?: (kind: PointerKind, p: StagePoint) => void
   onLight?: (id: string) => void
+  /** The mover picked up: a tap places its beam. */
+  held?: string
   maxHeight?: string
   /** Drawn over the plan, in metres. */
   children?: ReactNode
+}
+
+/** How near a tap must be to a mover to pick it up, in screen pixels. */
+const REACH = 24
+
+/** The mover nearest a tap, if one's close enough. */
+function moverAt(svg: SVGSVGElement, e: React.PointerEvent, movers: { id: string; x: number; y: number }[]) {
+  const m = svg.getScreenCTM()!
+  const far = ({ x, y }: { x: number; y: number }) => Math.hypot(m.a * x + m.e - e.clientX, m.d * y + m.f - e.clientY)
+  return movers.filter((p) => far(p) < REACH).sort((a, b) => far(a) - far(b))[0]?.id
 }
 
 /** On a light itself, rather than the light it throws. */
@@ -83,6 +95,7 @@ export function Stage(props: Props) {
       maxHeight={props.maxHeight}
       free={spot}
       onPointer={onPointer}
+      held={props.held}
       quiet
     >
       {props.children}
@@ -235,6 +248,7 @@ function View3D({
   onPointer,
   onSpot,
   onLight,
+  held,
   maxHeight,
 }: Props) {
   const ref = useRef<SVGSVGElement>(null)
@@ -391,7 +405,27 @@ function View3D({
         const d = drag.current
         settle()
         // A tap: on a light, that's its own; on the floor, it picks the zone.
-        if (!d || d.moved || onBody(e)) return
+        if (!d || d.moved) return
+        const mover = moverAt(
+          e.currentTarget,
+          e,
+          fixtures.flatMap((f) => {
+            if (!f.aim?.pose) return []
+            const [x, y] = project(cam, f.aim.pose.pos as Vec)
+            return [{ id: f.id, x, y }]
+          }),
+        )
+        if (mover) {
+          // Not a tap on whatever is behind it as well.
+          dragged.current = true
+          return onLight?.(mover)
+        }
+        if (onBody(e)) return
+        if (held) {
+          const at = pick(cam, ...toView(e), room)
+          onSpot?.('down', at)
+          return onSpot?.('up', at)
+        }
         if (!spot && (e.target as Element).closest('[data-light]')) return
         const p = pick(cam, ...toView(e), room)
         if (p.z != null) return
@@ -550,7 +584,8 @@ function View3D({
         return (
           <g key={f.id}>
             {beam}
-            <g onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}>
+            <g className={f.id === held ? 'held' : undefined}>
+              {f.id === held && <circle cx={px} cy={py} r={size * 1.1} className="held-ring" />}
               <rect x={px - size / 2} y={py - size / 2} width={size} height={size} rx={2} className="s3-mover" />
               <text x={px + size} y={py + 4} fontSize={13} className="plan-label">
                 {f.name}
@@ -565,8 +600,9 @@ function View3D({
 
 /* --------------------------------------------------------------- front */
 
-function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpot, onLight, maxHeight }: Props) {
+function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpot, onLight, held, maxHeight }: Props) {
   const ref = useRef<SVGSVGElement>(null)
+  const drag = useRef<{ x: number; y: number; sent: StagePoint | null } | null>(null)
   const H = ceilingOf(room)
   const pad = 0.3
   const fs = Math.max(room.width, H) / 26
@@ -595,18 +631,40 @@ function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpo
       style={{ maxHeight, touchAction: spot ? 'none' : undefined }}
       role="img"
       aria-label="The room from the audience"
-      onPointerDown={
-        spot
-          ? (e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              onSpot?.('down', toPoint(e))
-            }
-          : undefined
-      }
-      onPointerMove={
-        spot ? (e) => e.currentTarget.hasPointerCapture(e.pointerId) && onSpot?.('move', toPoint(e)) : undefined
-      }
-      onPointerUp={spot ? (e) => onSpot?.('up', toPoint(e)) : undefined}
+      onPointerDown={(e) => {
+        if (e.isPrimary) drag.current = { x: e.clientX, y: e.clientY, sent: null }
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current
+        if (!d || !spot || !e.isPrimary) return
+        const first = !d.sent
+        // Not until it moves: it may be a tap on a light.
+        if (first && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 6) return
+        if (first) e.currentTarget.setPointerCapture(e.pointerId)
+        d.sent = toPoint(e)
+        onSpot?.(first ? 'down' : 'move', d.sent)
+      }}
+      onPointerCancel={() => {
+        if (drag.current?.sent) onSpot?.('up', drag.current.sent)
+        drag.current = null
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current
+        if (!d || !e.isPrimary) return
+        drag.current = null
+        if (d.sent) return onSpot?.('up', toPoint(e))
+        const mover = moverAt(
+          e.currentTarget,
+          e,
+          fixtures.flatMap((f) => (f.aim?.pose ? [{ id: f.id, x: f.aim.pose.pos[0], y: sy(f.aim.pose.pos[2]) }] : [])),
+        )
+        if (mover) return onLight?.(mover)
+        const fixed = (e.target as Element).closest('[data-fixed]')?.getAttribute('data-fixed')
+        if (fixed) return onLight?.(fixed)
+        if (!spot) return
+        onSpot?.('down', toPoint(e))
+        onSpot?.('up', toPoint(e))
+      }}
     >
       <rect x={0} y={0} width={room.width} height={H} className="s3-wall" />
       <line x1={0} y1={H} x2={room.width} y2={H} className="front-floor" />
@@ -632,7 +690,7 @@ function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpo
         if (!pose) {
           const m = f.mount
           return (
-            <g key={f.id} onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}>
+            <g key={f.id} data-fixed={f.id}>
               {landings(f).map((p, h) => {
                 if (!p) return null
                 const col = live?.heads?.[h]?.c ?? c
@@ -681,15 +739,8 @@ function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpo
                 />
               </>
             )}
-            <rect
-              x={px - 0.1}
-              y={sy(pz) - 0.1}
-              width={0.2}
-              height={0.2}
-              rx={0.03}
-              className="plan-mover"
-              onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}
-            />
+            {f.id === held && <circle cx={px} cy={sy(pz)} r={0.18} className="held-ring" />}
+            <rect x={px - 0.1} y={sy(pz) - 0.1} width={0.2} height={0.2} rx={0.03} className="plan-mover" />
           </g>
         )
       })}
