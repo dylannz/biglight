@@ -151,6 +151,10 @@ enum Cast {
     MoversRest,
 }
 
+/// Bars the movers can have to themselves, and be the only ones doing anything.
+const MOVERS_ONLY: f32 = 8.0;
+const MOVERS_LEAD: f32 = 16.0;
+
 /// How often each comes up, outside the big parts: those get everything.
 const CASTS: [Cast; 6] = [
     Cast::MoversLead,
@@ -216,6 +220,8 @@ pub struct Auto {
     part: Option<usize>,
     /// Where it's up to in the casts.
     cast: usize,
+    /// Bars the movers have been doing all the work.
+    movers_for: f32,
     scenes: Vec<(usize, Scene)>,
     why: VecDeque<(f32, String)>,
     seed: u32,
@@ -309,6 +315,23 @@ impl Auto {
         self.palette = suits[self.other(was, suits.len())];
     }
 
+    /// Which lights are doing the work.
+    fn working(&self) -> Cast {
+        match self.mood {
+            Mood::Silent | Mood::Big => Cast::All,
+            _ => CASTS[self.cast % CASTS.len()],
+        }
+    }
+
+    /// Others to do the work. Never the movers alone twice running.
+    fn new_cast(&mut self) {
+        let movers = matches!(self.working(), Cast::MoversOnly | Cast::MoversLead);
+        self.cast = self.other(self.cast, CASTS.len());
+        while movers && matches!(CASTS[self.cast], Cast::MoversOnly | Cast::MoversLead) {
+            self.cast = (self.cast + 1) % CASTS.len();
+        }
+    }
+
     fn scene(&self) -> Scene {
         Scene {
             palette: self.palette,
@@ -349,7 +372,7 @@ impl Auto {
         self.moves = self.other(self.moves, MOVES.len());
         self.effect = self.other(self.effect, HARD.len());
         self.shape = self.other(self.shape, SHAPES.len());
-        self.cast = self.other(self.cast, CASTS.len());
+        self.new_cast();
     }
 
     /// Listen for a moment. Says how fast to change over, if the lights should.
@@ -382,6 +405,12 @@ impl Auto {
             self.big_for = 0.0;
         }
         self.big_for += dt;
+        self.movers_for = match self.working() {
+            Cast::MoversOnly | Cast::MoversLead => {
+                self.movers_for + dt * ear.bpm.map_or(0.5, |b| b as f32 / 240.0)
+            }
+            _ => 0.0,
+        };
         self.mood_for += dt;
         self.level += (ear.feel.loud - self.level) * near(MOOD_OVER);
         let beat = ear.bpm.map_or(0.5, |b| 60.0 / b);
@@ -487,6 +516,17 @@ impl Auto {
             return None;
         }
         self.scene_for += 1;
+        let limit = match self.working() {
+            Cast::MoversOnly => MOVERS_ONLY,
+            _ => MOVERS_LEAD,
+        };
+        // A bar line's as good a time as any; it can be just short of the last.
+        if self.movers_for > limit - 0.5 {
+            self.new_cast();
+            self.movers_for = 0.0;
+            self.note(t, "The movers have had their turn: others join in");
+            return fade(800);
+        }
 
         // A quiet part, or the end of one: on a bar line, and for a while.
         let settled = self.awake > 8.0 && self.mood != Mood::Breakdown;
@@ -559,7 +599,7 @@ impl Auto {
             Size::Colours => {
                 self.scene_for = 0;
                 self.new_palette();
-                self.cast = self.other(self.cast, CASTS.len());
+                self.new_cast();
                 self.moves = self.other(self.moves, MOVES.len());
                 "New section: colours and movement"
             }
@@ -617,10 +657,10 @@ impl Auto {
         }
         let some_move = kinds.iter().any(|k| k.1);
         let some_stay = kinds.iter().any(|k| !k.1);
-        let cast = match self.mood {
-            Mood::Silent | Mood::Big => Cast::All,
-            _ if !some_move || !some_stay => Cast::All,
-            _ => CASTS[self.cast % CASTS.len()],
+        let cast = if some_move && some_stay {
+            self.working()
+        } else {
+            Cast::All
         };
         // Lights with the same colours go together, so a chase runs along all
         // of them.
@@ -1019,5 +1059,24 @@ mod tests {
         }
         assert!((8..=24).contains(&longest), "{longest}");
         assert!((40..=110).contains(&big), "{big} of 200");
+    }
+
+    #[test]
+    fn the_movers_never_have_it_to_themselves_for_long() {
+        for seed in 1..12 {
+            let (mut a, mut t) = (Auto::start(seed), 0.0f32);
+            let (mut only, mut lead, mut alone) = (0, 0, 0);
+            for _ in 0..200 {
+                play(&mut a, &mut t, 2.0, 0.1, true);
+                let now = a.working();
+                only = if now == Cast::MoversOnly { only + 1 } else { 0 };
+                let movers = matches!(now, Cast::MoversOnly | Cast::MoversLead);
+                lead = if movers { lead + 1 } else { 0 };
+                alone += movers as u32;
+                assert!(only <= 9 && lead <= 17, "{only} {lead}");
+            }
+            // But they do get a turn.
+            assert!(alone > 20, "{alone}");
+        }
     }
 }

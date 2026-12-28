@@ -135,11 +135,13 @@ fn hear(app: &App) -> Result<(), String> {
             return Err("This computer isn't set up to listen".into())
         }
         Err(_) => {
+            // Still heard every 10 ms, but with room to wait while the song is
+            // counted again.
             let device = std::env::var("BIGLIGHT_MIC").unwrap_or_else(|_| "plughw:0,0".into());
             choose_socket();
             let mut c = Command::new("arecord");
             c.args(["-q", "-D", &device, "-t", "raw", "-f", "S16_LE", "-c", "2"])
-                .args(["-r", &RATE.to_string(), "-F", "10000", "-B", "80000"]);
+                .args(["-r", &RATE.to_string(), "-F", "10000", "-B", "500000"]);
             c
         }
     };

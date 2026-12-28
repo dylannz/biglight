@@ -11,13 +11,17 @@
 use std::collections::VecDeque;
 
 use crate::beat::Beat;
-use crate::parts::{Part, Parts};
+use crate::parts::{Part, Parts, RawBar};
 use crate::pitch::{Notes, Pitch, BANDS};
 
 /// Samples a second this wants: enough for chords and most of a snare.
 pub const RATE: u32 = 8000;
 /// Every 5 ms.
 const STEP: u32 = RATE / 200;
+/// Seconds of what was heard to keep, for going back over.
+const PAST: f64 = 300.0;
+/// The beat moving over by this much at once means it was wrong before.
+const WAS_WRONG: f64 = 0.2;
 /// No kick for this long (seconds) and the next one is the beat coming in.
 const NO_BEAT: f64 = 2.5;
 /// How much that says about where sections start, and which is the 1.
@@ -114,7 +118,52 @@ struct Chord {
     clear: f32,
 }
 
+/// What was heard in 5 ms: how loud low, middle and high are, and their power.
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    at: f64,
+    env: [f32; 3],
+    power: [f32; 3],
+}
+
+/// All that has been heard, without a beat put to it, and where the beats were
+/// taken to be: enough to go back and count it again.
+#[derive(Default)]
+struct Past {
+    steps: VecDeque<Step>,
+    /// By when they turned up.
+    notes: VecDeque<(f64, Notes)>,
+    /// A time in seconds, and how many beats had gone by then.
+    grid: VecDeque<(f64, f64)>,
+}
+
+impl Past {
+    fn beats_at(&self, t: f64) -> Option<f64> {
+        let i = self.grid.partition_point(|g| g.0 <= t);
+        let i = i.clamp(1, self.grid.len().checked_sub(1).filter(|n| *n > 0)?);
+        let (a, b) = (self.grid[i - 1], self.grid[i]);
+        Some(a.1 + (t - a.0) * (b.1 - a.1) / (b.0 - a.0).max(1e-6))
+    }
+
+    fn drop_before(&mut self, t: f64) {
+        self.steps.drain(..self.steps.partition_point(|s| s.at < t));
+        self.notes.drain(..self.notes.partition_point(|n| n.0 < t));
+        // One from before, to know where the first beats fall.
+        let old = self.grid.partition_point(|g| g.0 < t);
+        self.grid.drain(..old.saturating_sub(1));
+    }
+}
+
 pub struct Form {
+    past: Past,
+    /// Going over the past again, and its bars as they come out.
+    again: Option<Vec<RawBar>>,
+    /// The 1 and the beats to a bar are settled, for going over it.
+    locked: bool,
+    /// The 1 or the count has just changed: what came before was miscounted.
+    miscounted: bool,
+    power: [f32; 3],
+    line: Option<Beat>,
     pitch: Pitch,
     /// Notes, and when they were heard: they come late, so beats wait for them.
     moments: VecDeque<(f64, Notes)>,
@@ -273,6 +322,12 @@ fn numeral(chord: &Chord, key: (usize, bool)) -> String {
 impl Form {
     pub fn new() -> Self {
         Self {
+            past: Past::default(),
+            again: None,
+            locked: false,
+            miscounted: false,
+            power: [0.0; 3],
+            line: None,
             pitch: Pitch::new(),
             moments: VecDeque::new(),
             waiting: VecDeque::new(),
@@ -350,23 +405,8 @@ impl Form {
     /// One sample, `now` seconds in.
     pub fn feed(&mut self, x: f32, now: f64, beat: Option<Beat>) {
         if let Some(notes) = self.pitch.feed(x) {
-            let at = now - notes.ago;
-            self.moments.push_back((at, notes));
-            while self.waiting.front().is_some_and(|w| w.2 <= at) {
-                let Some((n, from, to, adding)) = self.waiting.pop_front() else {
-                    break;
-                };
-                while self.moments.front().is_some_and(|m| m.0 < from) {
-                    self.moments.pop_front();
-                }
-                let during = self.moments.iter().take_while(|m| m.0 < to);
-                let heard: Vec<Notes> = during.map(|m| m.1.clone()).collect();
-                self.ended = to;
-                self.finish(n, adding, &heard);
-            }
-            if self.moments.len() > 100 {
-                self.moments.pop_front();
-            }
+            self.past.notes.push_back((now, notes.clone()));
+            self.note(now, notes);
         }
         // Under 150 Hz, over 1500, and between.
         self.low[0] += (x - self.low[0]) * 0.111;
@@ -377,29 +417,186 @@ impl Form {
         for (e, p) in self.env.iter_mut().zip(parts) {
             *e = p.abs().max(*e * 0.9958);
         }
-        for (sum, p) in self.adding.power.iter_mut().zip(parts) {
+        for (sum, p) in self.power.iter_mut().zip(parts) {
             *sum += p * p;
         }
         self.n += 1;
         if !self.n.is_multiple_of(STEP) {
             return;
         }
+        let step = Step {
+            at: now,
+            env: self.env,
+            power: std::mem::take(&mut self.power),
+        };
+        self.past.steps.push_back(step);
+        if self.n.is_multiple_of(STEP * 200) {
+            self.past.drop_before(now - PAST);
+        }
         let Some(beat) = beat else {
             return;
         };
-        if self.bpm > 0.0 && (beat.bpm / self.bpm - 1.0).abs() > 0.04 {
-            self.forget();
+        let wrong = self.follow(beat, now);
+        if wrong {
+            self.recount(false);
+        } else {
+            self.step(step, beat.beats_at(now));
         }
+        if std::mem::take(&mut self.miscounted) {
+            self.recount(true);
+        }
+    }
+
+    /// Put the beat on the grid. True if it shows the grid so far was wrong,
+    /// which is put right.
+    fn follow(&mut self, beat: Beat, now: f64) -> bool {
+        let pos = beat.beats_at(now);
+        let mut wrong = false;
+        if let Some(line) = self.line {
+            let (was, times) = (line.beats_at(now), beat.bpm / line.bpm);
+            let octave = [0.5, 2.0].iter().any(|o| (times / o - 1.0).abs() < 0.04);
+            if octave || (times - 1.0).abs() <= 0.04 && (pos - was).abs() > WAS_WRONG {
+                let times = if octave { times } else { 1.0 };
+                for g in &mut self.past.grid {
+                    g.1 = pos + (g.1 - was) * times;
+                }
+                wrong = true;
+            } else if (times - 1.0).abs() > 0.04 {
+                // Another song, at another speed.
+                self.forget();
+            }
+        }
+        if self.line.is_none() {
+            // The beat was going before there was a tempo: count that too.
+            let from = self.came_in.filter(|at| now - at < 30.0);
+            if let Some(from) = from.filter(|_| !self.past.steps.is_empty()) {
+                let from = from - 30.0 / beat.bpm;
+                self.past.drop_before(from);
+                self.past.grid = [(from, beat.beats_at(from)), (now, pos)].into();
+                wrong = true;
+            }
+        }
+        self.line = Some(beat);
         self.bpm = beat.bpm;
+        match self.past.grid.back() {
+            Some(g) if now <= g.0 || pos < g.1 + 1.0 && self.past.grid.len() > 1 => {}
+            _ => self.past.grid.push_back((now, pos)),
+        }
         if let Some(at) = self
             .came_in
-            .filter(|at| self.came_on.is_none() && now - at < 60.0)
+            .filter(|at| (wrong || self.came_on.is_none()) && now - at < PAST)
         {
-            self.came_on = Some(beat.beats_at(at).round() as i64);
+            self.came_on = Some(match self.past.beats_at(at) {
+                Some(b) => b.round() as i64,
+                None => beat.beats_at(at).round() as i64,
+            });
         }
+        wrong
+    }
 
+    /// Go over all that's remembered again, with the beats where they're now
+    /// known to be, and the 1 too if `sure`.
+    fn recount(&mut self, sure: bool) {
+        let began = std::time::Instant::now();
+        let (mut one, mut per) = (self.one, self.per);
+        for sure in if sure { vec![true] } else { vec![false, true] } {
+            let old = std::mem::replace(self, Self::new());
+            // Only what's worked out starts again, not what's heard.
+            *self = Self {
+                past: old.past,
+                pitch: old.pitch,
+                low: old.low,
+                high: old.high,
+                env: old.env,
+                power: old.power,
+                n: old.n,
+                run: old.run,
+                came_in: old.came_in,
+                came_on: old.came_on,
+                line: old.line,
+                bpm: old.bpm,
+                other: old.other,
+                parts: old.parts,
+                again: Some(vec![]),
+                locked: sure,
+                ..Self::new()
+            };
+            if sure {
+                self.one = one;
+                self.per = per;
+                self.ones = vec![0.0; per];
+                self.shifts = vec![0.0; PHRASES * self.phrase * per];
+            }
+            let past = std::mem::take(&mut self.past);
+            let mut notes = past.notes.iter().peekable();
+            let first = past.grid.front().map_or(f64::MAX, |g| g.0);
+            let mut came = self.came_in.filter(|at| *at > first);
+            // Which stretch of the grid it's on, as looking it up each time is slow.
+            let mut on = 1;
+            for s in past.steps.iter().filter(|s| s.at >= first) {
+                while let Some((at, n)) = notes.next_if(|n| n.0 <= s.at) {
+                    self.note(*at, n.clone());
+                }
+                if came.is_some_and(|at| s.at > at) {
+                    came = None;
+                    self.shifts.iter_mut().for_each(|s| *s *= 0.5);
+                }
+                while on + 1 < past.grid.len() && past.grid[on].0 <= s.at {
+                    on += 1;
+                }
+                let Some((a, b)) = past.grid.get(on - 1).zip(past.grid.get(on)) else {
+                    break;
+                };
+                let speed = if s.at > b.0 {
+                    self.bpm / 60.0
+                } else {
+                    (b.1 - a.1) / (b.0 - a.0).max(1e-6)
+                };
+                let from = if s.at > b.0 { b } else { a };
+                self.step(*s, from.1 + (s.at - from.0) * speed);
+            }
+            self.past = past;
+            (one, per) = (self.one, self.per);
+            if let Some(bars) = self.again.take().filter(|_| sure) {
+                self.parts.recount(bars);
+            }
+        }
+        self.locked = false;
+        self.miscounted = false;
+        let what = if sure { "the 1" } else { "the beat" };
+        tracing::info!(
+            "{what} was wrong: counted {} beats again in {} ms",
+            self.past.grid.len(),
+            began.elapsed().as_millis()
+        );
+    }
+
+    /// Notes that turned up at `now`: the beats up to them can be finished.
+    fn note(&mut self, now: f64, notes: Notes) {
+        let at = now - notes.ago;
+        self.moments.push_back((at, notes));
+        while self.waiting.front().is_some_and(|w| w.2 <= at) {
+            let Some((n, from, to, adding)) = self.waiting.pop_front() else {
+                break;
+            };
+            while self.moments.front().is_some_and(|m| m.0 < from) {
+                self.moments.pop_front();
+            }
+            let during = self.moments.iter().take_while(|m| m.0 < to);
+            let heard: Vec<Notes> = during.map(|m| m.1.clone()).collect();
+            self.ended = to;
+            self.finish(n, adding, &heard);
+        }
+        if self.moments.len() > 100 {
+            self.moments.pop_front();
+        }
+    }
+
+    /// What was heard in 5 ms, `beats` in.
+    fn step(&mut self, step: Step, beats: f64) {
+        let now = step.at;
         // A beat starts a little before it lands, so an early hit is its own.
-        let pos = beat.beats_at(now) + 0.12;
+        let pos = beats + 0.12;
         let n = pos.floor() as i64;
         match self.at {
             Some(at) if n > at => {
@@ -420,8 +617,11 @@ impl Form {
         let through = (pos - pos.floor()) as f32;
         let a = &mut self.adding;
         a.steps += 1;
+        for (sum, p) in a.power.iter_mut().zip(step.power) {
+            *sum += p;
+        }
         let mut rises = [0.0f32; 3];
-        for (i, e) in self.env.iter().enumerate() {
+        for (i, e) in step.env.iter().enumerate() {
             let db = 20.0 * e.max(1e-5).log10();
             let was = &mut self.before[i];
             let rise = db - was.iter().copied().fold(db, f32::min);
@@ -437,20 +637,20 @@ impl Form {
                 }
             }
         }
-        self.listen_for_snare(rises[1], rises[2], through < 0.3);
+        self.listen_for_snare(step.env, rises, through < 0.3);
     }
 
     /// A snare is a body and a rattle at once, and the rattle lasts. A hat has
     /// no body and is gone at once; a chord has no rattle.
-    fn listen_for_snare(&mut self, thump: f32, rattle: f32, early: bool) {
-        let sharp = thump.min(rattle).min(24.0);
-        let loud = self.env[2];
+    fn listen_for_snare(&mut self, env: [f32; 3], rises: [f32; 3], early: bool) {
+        let sharp = rises[1].min(rises[2]).min(24.0);
+        let loud = env[2];
         if let Some((ago, was, most, body)) = &mut self.snare {
             *ago += 1;
             *was = was.max(sharp);
             if *ago <= 3 {
                 *most = most.max(loud);
-                *body = body.max(self.env[1]);
+                *body = body.max(env[1]);
             } else if *ago >= RATTLE {
                 let left = loud / most.max(1e-6);
                 let lasts = ((left - 0.2) / 0.2).clamp(0.0, 1.0);
@@ -459,7 +659,7 @@ impl Form {
                 self.snare = None;
             }
         } else if early && sharp > 6.0 {
-            self.snare = Some((0, sharp, loud, self.env[1]));
+            self.snare = Some((0, sharp, loud, env[1]));
         }
     }
 
@@ -546,7 +746,7 @@ impl Form {
 
     /// Settle on how many beats a bar has.
     fn count(&mut self) {
-        if self.beats.len() < 40 {
+        if self.beats.len() < 40 || self.locked {
             return;
         }
         let fits = self.fits();
@@ -578,6 +778,7 @@ impl Form {
             return;
         }
         self.per = best;
+        self.miscounted = true;
         self.other.1 = 0;
         self.one = 0;
         self.ones = vec![0.0; best];
@@ -766,7 +967,10 @@ impl Form {
                 / per as f32
         });
         let bands = bands.collect();
-        self.parts.bar(self.ended, bars[bars.len() - 1].0, bands);
+        match &mut self.again {
+            Some(all) => all.push((self.ended, bars[bars.len() - 1].0, bands)),
+            None => self.parts.bar(self.ended, bars[bars.len() - 1].0, bands),
+        }
         self.measure();
         self.come_home(self.chords.len() - 1, n + 1 - per as i64);
     }
@@ -792,7 +996,13 @@ impl Form {
         }
         self.usual = None;
         self.longer = 0;
+        if let Some(all) = &mut self.again {
+            all.clear();
+            return;
+        }
         self.parts = Parts::default();
+        let far = self.beats.len() as f64 * 60.0 / self.bpm.max(1.0);
+        self.past.drop_before(self.ended - far);
     }
 
     /// Which part of the song it is.
@@ -923,8 +1133,10 @@ impl Form {
         let best = (0..per)
             .max_by(|a, b| ones[*a].total_cmp(&ones[*b]))
             .unwrap_or(0);
-        if ones[best] > ones[self.one] + 2.0 + 0.15 * ones[self.one].abs() {
+        let much = 2.0 + 0.15 * ones[self.one].abs();
+        if !self.locked && ones[best] > ones[self.one] + much {
             self.one = best;
+            self.miscounted = true;
         }
         let next = (0..per)
             .filter(|i| *i != self.one)
@@ -1357,5 +1569,45 @@ mod tests {
         assert!(heard(&snare) > 10.0, "{}", heard(&snare));
         assert!(heard(&hat) < 3.0, "{}", heard(&hat));
         assert!(heard(&stab) < 3.0, "{}", heard(&stab));
+    }
+
+    #[test]
+    fn counts_again_when_the_beat_was_wrong() {
+        // The tempo's found half a beat out, and put right 20 bars in. Then
+        // it's as if it had been right all along; so too if it was half speed.
+        let audio = song(124.0, 0, &[1, 2, 1, 3, 1, 2]);
+        let right = |from: f64| Beat {
+            at: 0.0,
+            beats: from,
+            bpm: 124.0,
+        };
+        let half = Beat {
+            at: 0.0,
+            beats: 0.0,
+            bpm: 62.0,
+        };
+        let (known, _) = play(&audio, 124.0);
+        for wrong in [right(0.5), half] {
+            let mut form = Form::new();
+            let mut slowest = 0.0f64;
+            for (i, x) in audio.iter().enumerate() {
+                let now = i as f64 / RATE as f64;
+                let beat = if now < 39.0 { wrong } else { right(0.0) };
+                let began = std::time::Instant::now();
+                form.feed(*x, now, Some(beat));
+                slowest = slowest.max(began.elapsed().as_secs_f64());
+            }
+            println!("slowest {:.1} ms", slowest * 1000.0);
+            assert_eq!(form.beats.len(), known.beats.len());
+            for (a, b) in form.beats.iter().zip(&known.beats).skip(2) {
+                assert_eq!(a.n, b.n);
+                let off = a.chord.iter().zip(b.chord).map(|(a, b)| (a - b).abs());
+                let most = b.chord.iter().copied().fold(1.0, f32::max);
+                assert!(off.fold(0.0, f32::max) < 0.2 * most, "{a:?} {b:?}");
+            }
+            let (a, b) = (form.place().unwrap(), known.place().unwrap());
+            assert_eq!((a.top, a.per), (b.top, b.per), "{a:?} {b:?}");
+            assert_eq!(form.harmony(), known.harmony());
+        }
     }
 }

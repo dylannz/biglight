@@ -39,12 +39,27 @@ const LEAST: usize = 4;
 /// And before it can say it has moved on again.
 const HOLD: u32 = 8;
 
+/// When a bar ended, its notes and its sound.
+pub type RawBar = (f64, [f32; 12], Vec<f32>);
+
 struct Bar {
     at: f64,
     chord: [f32; 12],
     sound: Vec<f32>,
     /// Which part it was last taken for.
     part: Option<usize>,
+}
+
+impl Bar {
+    fn new(at: f64, chord: [f32; 12], sound: Vec<f32>, part: Option<usize>) -> Self {
+        let size = chord.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+        Self {
+            at,
+            chord: chord.map(|x| x / size),
+            sound,
+            part,
+        }
+    }
 }
 
 /// What part of the song it is.
@@ -237,13 +252,34 @@ fn group(rows: &Grid, pieces: &[(usize, usize)]) -> Vec<usize> {
 impl Parts {
     /// Another bar, over at `at` seconds.
     pub fn bar(&mut self, at: f64, chord: [f32; 12], sound: Vec<f32>) {
-        let size = chord.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-        self.bars.push(Bar {
-            at,
-            chord: chord.map(|x| x / size),
-            sound,
-            part: self.now,
-        });
+        self.bars.push(Bar::new(at, chord, sound, self.now));
+        self.next(at);
+    }
+
+    /// The bars all over again, having been counted wrong. Parts keep the names
+    /// they had, going by when they were.
+    pub fn recount(&mut self, bars: Vec<RawBar>) {
+        let began = self.bars.get(self.since).map_or(0.0, |b| b.at);
+        let old = std::mem::take(&mut self.bars);
+        let was = |at: f64| {
+            let near = old
+                .iter()
+                .min_by(|a, b| (a.at - at).abs().total_cmp(&(b.at - at).abs()));
+            near.and_then(|b| b.part).or(self.now)
+        };
+        let new = bars
+            .into_iter()
+            .map(|(at, c, s)| Bar::new(at, c, s, was(at)));
+        self.bars = new.collect();
+        let Some(at) = self.bars.last().map(|b| b.at) else {
+            return;
+        };
+        let after = self.bars.iter().take_while(|b| b.at < began - 0.5).count();
+        self.since = after.min(self.bars.len() - 1);
+        self.next(at);
+    }
+
+    fn next(&mut self, at: f64) {
         let old = self.bars.iter().take_while(|b| at - b.at > SECS).count();
         let old = old.max(self.bars.len().saturating_sub(KEEP));
         self.bars.drain(..old);
