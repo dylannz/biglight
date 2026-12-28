@@ -212,6 +212,8 @@ export interface Layer {
   gobo?: string | null
   /** Only these kinds of light ("Movers", "4-bar"); any if empty. */
   kinds?: string[]
+  /** Only these lights, by id: one mover pointed on its own. */
+  only?: string[]
 }
 
 /** The shapes any of these lights can put in its beam: Open first. */
@@ -248,6 +250,8 @@ export interface Position {
   y: number
   height: Height
   z?: number | null
+  /** When each mover had its own spot. */
+  each?: { light: string; x: number; y: number; z?: number | null }[]
 }
 
 export interface Group {
@@ -304,6 +308,8 @@ export interface LightFrame {
   c: string
   /** Where it lands on the plan, and for a moving head how high. */
   at: [number, number] | [number, number, number] | null
+  /** Where a moving head's beam really ends: on the floor or a wall. */
+  to?: [number, number, number] | null
   heads?: { c: string; at: [number, number] | null }[]
 }
 

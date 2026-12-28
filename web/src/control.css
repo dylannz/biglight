@@ -762,6 +762,7 @@
 
 /* Messages go over the stage, not the tempo and menu. */
 .cs ~ .toast {
+  pointer-events: none;
   top: calc(54px + env(safe-area-inset-top));
 }
 
@@ -780,4 +781,24 @@
     width: 14px;
     height: 14px;
   }
+}
+
+/* One of a few ways, each with a line about it. */
+.cs-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px 14px;
+  text-align: left;
+  border: 2px solid transparent;
+}
+.cs-choice span {
+  color: var(--dim);
+  font-size: 14px;
+}
+.cs-choice.on {
+  border-color: var(--accent);
 }

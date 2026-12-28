@@ -194,6 +194,7 @@ pub fn frame_lights(
                 Some(z) => vec![round(x), round(y), round(z)],
                 None => vec![round(x), round(y)],
             }),
+            "to": s.to.map(|p| p.map(round)),
         })
     };
     fixtures
@@ -249,6 +250,9 @@ pub fn can_serve(f: &Fixture, d: &dyn Driver, layer: &Layer, room: &Room) -> Res
         _ => {}
     }
     if !layer.kinds.is_empty() && !layer.kinds.contains(&kind_key(d).1) {
+        return Err(LeftOut::NotHere);
+    }
+    if !layer.only.is_empty() && !layer.only.iter().any(|id| id == parent_id(&f.id)) {
         return Err(LeftOut::NotHere);
     }
     let in_area = mover
@@ -409,6 +413,9 @@ pub struct Shown {
     pub at: Option<(f32, f32)>,
     /// How high above the floor a moving head is aimed there.
     pub z: Option<f32>,
+    /// Where a moving head's beam really ends, from the pan and tilt it is
+    /// sent: past the point it's aimed through, on the floor or a wall.
+    pub to: Option<[f32; 3]>,
 }
 
 /// A group fader: every light in a zone, or every light of a kind.
@@ -758,10 +765,19 @@ impl Live {
                     "z": z,
                 }));
             }
+            let to = fixture
+                .pose()
+                .zip(state.aim)
+                .filter(|_| lit)
+                .map(|(pose, (p, tl))| {
+                    let size = [room.width, room.depth, room.ceiling].map(f64::from);
+                    pose.lands(p as f64, tl as f64, size).map(|v| v as f32)
+                });
             self.shown.push(Shown {
                 color: state.color,
                 at,
                 z,
+                to,
             });
 
             let start = fixture.address as usize - 1;
@@ -864,6 +880,7 @@ mod tests {
             z: None,
             gobo: None,
             kinds: vec![],
+            only: vec![],
         }
     }
 
@@ -1083,6 +1100,40 @@ mod tests {
         assert_eq!(live.tempo, Some(120.0));
         // t = 5.0 s is 0.6 of a beat past one.
         assert!((live.beats.fract() - 0.6).abs() < 0.02, "{}", live.beats);
+    }
+
+    #[test]
+    fn each_mover_can_have_its_own_spot() {
+        let fixtures = vec![mover("a", 1), mover("b", 20)];
+        let spot = |id: &str, x: f32| Layer {
+            only: vec![id.into()],
+            lights: Uses::Movers,
+            ..layer(
+                "#0000ff",
+                Area {
+                    rect: Some(crate::show::Rect {
+                        x0: x - 0.1,
+                        y0: 1.9,
+                        x1: x + 0.1,
+                        y1: 2.1,
+                    }),
+                    ..Area::default()
+                },
+            )
+        };
+        let mut live = Live::default();
+        live.go(
+            look(vec![spot("a", 7.0), spot("b", 3.0)]),
+            None,
+            0.0,
+            Duration::ZERO,
+        );
+        frame(&mut live, &fixtures, 0.0);
+        for (i, x) in [(0, 7.0), (1, 3.0)] {
+            let shown = live.shown[i];
+            assert!((shown.at.unwrap().0 - x).abs() < 0.01, "{shown:?}");
+            assert!(shown.to.is_some(), "the beam ends somewhere");
+        }
     }
 
     #[test]

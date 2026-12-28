@@ -474,6 +474,9 @@ pub struct Layer {
     /// "4-bar"); any kind if empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<String>,
+    /// Only these lights, by id; any if empty. For pointing one moving head.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only: Vec<String>,
 }
 
 fn half() -> f32 {
@@ -524,6 +527,7 @@ impl From<LookWire> for Look {
                     z: None,
                     gobo: None,
                     kinds: vec![],
+                    only: vec![],
                 });
             }
         }
@@ -616,6 +620,19 @@ pub struct Position {
     /// A point above the floor (up a wall, on the ceiling), overriding height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<f32>,
+    /// When each moving head had a spot of its own: which light, and where.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub each: Vec<EachSpot>,
+}
+
+/// Where one moving head points in a saved position.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EachSpot {
+    pub light: String,
+    pub x: f32,
+    pub y: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f32>,
 }
 
 fn default_venue() -> String {
@@ -693,6 +710,7 @@ fn look(name: &str, colors: &[&str], effect: Effect, speed: f32) -> Look {
             z: None,
             gobo: None,
             kinds: vec![],
+            only: vec![],
         }],
     }
 }

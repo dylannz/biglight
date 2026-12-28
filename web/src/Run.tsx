@@ -37,7 +37,7 @@ const SEVERAL: Effect[] = ['fade', 'chase', 'sparkle']
 const ONE: Effect[] = ['solid', 'strobe']
 const isSwatch = (hex: string) => SWATCHES.some(([, h]) => h === hex)
 
-type Panel = 'looks' | 'colour' | 'shape' | 'setlist' | 'areas'
+type Panel = 'looks' | 'colour' | 'shape' | 'setlist' | 'areas' | 'spread'
 /** What people call them, where the drivers' own names are fussier. */
 const CALLED: Record<string, string> = { SlimPAR: 'Pars', Par: 'Pars', '4-bar': '4-bars' }
 const called = (kind: string) => CALLED[kind] ?? kind
@@ -53,6 +53,25 @@ const kindsOf = (l: Layer, all: string[]) =>
         : all
 /** The layer that keeps the moving heads where they were pointed. */
 const isPointed = (l: Layer) => l.lights === 'movers' && !!l.area.rect
+
+/** All at one spot, spread out round it, or each at a spot of its own. */
+type Spread = 'same' | 'fan' | 'each'
+const SPREADS: { id: Spread; name: string; about: string }[] = [
+  { id: 'same', name: 'Together', about: 'All the movers point at one spot.' },
+  { id: 'fan', name: 'Spread out', about: 'Side by side, centred on the spot.' },
+  { id: 'each', name: 'Separate', about: 'Each has its own spot: drag them one at a time.' },
+]
+/** What pointed beams are doing, whichever phone pointed them. */
+const spreadOf = (pointed: Layer[]): Spread =>
+  pointed.some((l) => l.only?.length)
+    ? 'each'
+    : pointed.some((l) => Math.abs(l.area.rect!.x1 - l.area.rect!.x0) > 0.5)
+      ? 'fan'
+      : 'same'
+const middle = (l: Layer): StagePoint => {
+  const q = l.area.rect!
+  return { x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, z: l.z }
+}
 
 /** Remembered on this phone between visits. */
 function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
@@ -117,7 +136,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const [chosen, setChosen] = useState<string[]>([])
   const [height, setHeight] = useState<Height>('people')
   const [gobo, setGobo] = useState<string | null>(null)
-  const [spread, setSpread] = useState<'same' | 'fan'>('same')
+  /** How the movers will point when they're next steered. */
+  const [spread, setSpread] = useState<Spread>('same')
+  /** The mover being dragged, when each has its own spot. */
+  const grabbed = useRef<string | null>(null)
   const [view, setView] = useStored<View>('view', 'plan')
   const [panel, setPanel] = useState<Panel | null>(null)
   const [menu, setMenu] = useState(false)
@@ -162,8 +184,9 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const allKinds = groups.filter((g) => g.key.startsWith('kind:')).map((g) => g.name)
   const picked = chosen.filter((k) => allKinds.includes(k))
   const who = picked.length ? picked : allKinds
+  const steerable = fixtures.filter((f) => f.aim?.pose)
   const justMovers = who.length === 1 && who[0] === MOVERS
-  const canSteer = who.includes(MOVERS) && fixtures.some((f) => f.aim?.pose)
+  const canSteer = who.includes(MOVERS) && steerable.length > 0
 
   const area: Area = box ? { zones: [], rect: box } : { zones }
   const everywhere = !zones.length && !box
@@ -216,13 +239,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
 
   /** Give these kinds of light these colours here, leaving the others be. */
   const put = (look: Look, kinds: string[], colors: string[], fx: Effect) => {
-    const pointed = look.layers.find(isPointed)
+    const pointed = look.layers.filter(isPointed)
     const movers = kinds.includes(MOVERS)
     const only = movers && kinds.length === 1
-    if (pointed && movers && everywhere) {
-      pointed.colors = colors
-      pointed.effect = fx
-      if (only) return
+    if (pointed.length && movers && everywhere) {
+      pointed.forEach((l) => Object.assign(l, { colors, effect: fx }))
+      // Unless some movers are still following the look.
+      if (only && steerable.every((f) => pointed.some((l) => !l.only?.length || l.only.includes(f.id)))) return
     }
     const layer: Layer = {
       ...newLayer(colors, area),
@@ -244,7 +267,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
         return left.length ? [{ ...l, lights: 'all' as const, kinds: left }] : []
       })
     // The pointed beams stay put, unless the movers were just sent somewhere else.
-    look.layers = [...kept, layer, ...(pointed && !(movers && !everywhere) ? [pointed] : [])]
+    look.layers = [...kept, layer, ...(movers && !everywhere ? [] : pointed)]
   }
 
   const has = (kind: string, hex: string, can: Colours = known) => hex === OFF || can[kind]?.colours[hex] !== 'no'
@@ -329,18 +352,15 @@ export function Run({ openSetup }: { openSetup: () => void }) {
     show(look)
   }
 
-  // The moving heads go where the finger is, keeping their colour.
-  const spotAt = (kind: PointerKind, p: StagePoint, h: Height = height, spreadOut = spread) => {
-    lastSpot.current = p
-    edited.current = Date.now()
-    if (kind === 'down') remember()
-    const look = base()
-    const s = spreadOut === 'fan' ? 0.9 : 0.04
-    const held = look.layers.find(isPointed) ?? following(look, MOVERS)
-    const i = fixtures.findIndex((f) => f.aim?.pose)
+  /** Point movers here: all of them, or just one. */
+  const pointLayer = (look: Look, p: StagePoint, h: Height, how: Spread, one?: string): Layer => {
+    const s = how === 'fan' ? 0.9 : 0.04
+    const pointed = look.layers.filter(isPointed)
+    const held = (one && pointed.find((l) => l.only?.includes(one))) || pointed[0] || following(look, MOVERS)
+    const i = fixtures.findIndex((f) => (one ? f.id === one : f.aim?.pose))
     const now = i >= 0 ? frame?.lights?.[i]?.c : undefined
     const lit = held?.colors.some((c) => c !== OFF)
-    const layer: Layer = {
+    return {
       ...newLayer(lit ? held!.colors : now && now !== OFF ? [now] : ['#ffffff'], {
         zones: [],
         rect: { x0: p.x - s, y0: p.y - s, x1: p.x + s, y1: p.y + s },
@@ -353,26 +373,95 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       lights: 'movers',
       height: h,
       z: p.z ?? null,
+      only: one ? [one] : [],
     }
-    look.layers = [...look.layers.filter((l) => !isPointed(l)), layer]
+  }
+
+  /** Where a mover's beam is now, or the mover itself if it's dark. */
+  const beamAt = (f: Fixture): StagePoint => {
+    const at = frame?.lights?.[fixtures.indexOf(f)]?.at
+    const [x, y, z] = at ?? f.aim!.pose!.pos
+    return { x, y, z }
+  }
+
+  /** The mover whose beam is nearest the finger, as this view shows it. */
+  const nearest = (p: StagePoint) => {
+    const far = (f: Fixture) => {
+      const b = beamAt(f)
+      return Math.hypot(b.x - p.x, view === 'front' ? (b.z ?? 0) - (p.z ?? 0) : b.y - p.y)
+    }
+    return steerable.reduce((a, b) => (far(b) < far(a) ? b : a)).id
+  }
+
+  // The moving heads go where the finger is, keeping their colour.
+  const spotAt = (kind: PointerKind, p: StagePoint, h: Height = height, how: Spread = spreadNow) => {
+    if (!steerable.length) return
+    lastSpot.current = p
+    edited.current = Date.now()
+    if (kind === 'down') {
+      remember()
+      grabbed.current = how === 'each' ? nearest(p) : null
+    }
+    const one = how === 'each' ? (grabbed.current ??= nearest(p)) : undefined
+    const look = base()
+    const layer = pointLayer(look, p, h, how, one)
+    look.layers = [...look.layers.filter((l) => !isPointed(l) || (one && !l.only?.includes(one))), layer]
     setScratch(look)
-    if (kind === 'up') api.tryLook(look, 0).catch((e) => say(e.message))
-    else sendSpot(look)
+    if (kind === 'up') {
+      grabbed.current = null
+      api.tryLook(look, 0).catch((e) => say(e.message))
+    } else sendSpot(look)
+  }
+
+  /** Together, spread out, or each on its own: beams already pointed change to suit. */
+  const changeSpread = (how: Spread) => {
+    setSpread(how)
+    setPanel(null)
+    if (how === 'each') say("Drag each mover's beam where you want it")
+    const look = base()
+    const pointed = look.layers.filter(isPointed)
+    if (!pointed.length || how === spreadOf(pointed)) return
+    const layers =
+      how === 'each'
+        ? steerable.map((f) => pointLayer(look, beamAt(f), height, how, f.id))
+        : [pointLayer(look, lastSpot.current ?? middle(pointed[0]), height, how)]
+    look.layers = [...look.layers.filter((l) => !isPointed(l)), ...layers]
+    show(look)
   }
 
   const goPosition = (p: Position) => {
     setHeight(p.height)
-    spotAt('down', { x: p.x, y: p.y, z: p.z }, p.height)
-    spotAt('up', { x: p.x, y: p.y, z: p.z }, p.height)
+    const each = p.each?.filter((e) => steerable.some((f) => f.id === e.light)) ?? []
+    if (each.length) {
+      setSpread('each')
+      const look = base()
+      const layers = each.map((e) => pointLayer(look, e, p.height, 'each', e.light))
+      look.layers = [...look.layers.filter((l) => !isPointed(l)), ...layers]
+      lastSpot.current = { x: p.x, y: p.y, z: p.z }
+      return show(look)
+    }
+    const how = spreadNow === 'each' ? 'same' : spreadNow
+    setSpread(how)
+    spotAt('down', { x: p.x, y: p.y, z: p.z }, p.height, how)
+    spotAt('up', { x: p.x, y: p.y, z: p.z }, p.height, how)
   }
 
   const savePosition = async () => {
-    const p = lastSpot.current
-    if (!p) return say('Drag the beams somewhere first')
+    const pointed = now.layers.filter(isPointed)
+    if (!pointed.length) return say('Drag the beams somewhere first')
     const name = prompt('Name this position (who or what is there?)')
     if (!name) return
+    const own = pointed.filter((l) => l.only?.length)
+    const each = own.map((l) => ({ light: l.only![0], ...middle(l) }))
+    const mean = (vs: number[]) => vs.reduce((a, b) => a + b, 0) / vs.length
+    const p = each.length
+      ? { x: mean(each.map((e) => e.x)), y: mean(each.map((e) => e.y)), z: null }
+      : middle(pointed[0])
     const ok = await save((s) => {
-      s.positions = [...(s.positions ?? []), { id: newId(), name, x: p.x, y: p.y, height, z: p.z ?? null }]
+      s.positions = [
+        ...(s.positions ?? []),
+        { id: newId(), name, x: p.x, y: p.y, height, z: p.z ?? null, ...(each.length ? { each } : {}) },
+      ]
     })
     if (ok) say(`Saved "${name}"`)
   }
@@ -488,6 +577,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   /* -------------------------------------------------------------- pieces */
 
   const now = scratch ?? looks.find((l) => l.id === frame?.look_id) ?? { id: '', name: '', layers: [] }
+  const pointedNow = now.layers.filter(isPointed)
+  const spreadNow = pointedNow.length ? spreadOf(pointedNow) : spread
+  /** The phone points them all, never one. */
+  const byPhone: Spread = spreadNow === 'each' ? 'same' : spreadNow
   const theirs = who.map((k) => following(now, k))
   const onEffect = theirs.every((l) => l && l.effect === theirs[0]?.effect) ? theirs[0]?.effect : null
   const colours = coloursOf(now) ?? []
@@ -632,10 +725,9 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   const h = HEIGHTS[(HEIGHTS.findIndex((x) => x.id === height) + 1) % HEIGHTS.length].id
                   setHeight(h)
                   const look = base()
-                  const layer = following(look, MOVERS)
-                  if (!layer) return
-                  layer.height = h
-                  if (isPointed(layer)) layer.z = null
+                  const pointed = look.layers.filter(isPointed)
+                  const layers = pointed.length ? pointed : [following(look, MOVERS)]
+                  for (const l of layers) if (l) Object.assign(l, { height: h }, isPointed(l) ? { z: null } : {})
                   show(look)
                 }}
               >
@@ -647,18 +739,10 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             )}
             {canSteer && (
               <button
-                aria-label="Keep the beams together, or spread them out"
-                onClick={() => {
-                  const s = spread === 'same' ? 'fan' : 'same'
-                  setSpread(s)
-                  const p = lastSpot.current
-                  if (p && pointing) {
-                    spotAt('down', p, height, s)
-                    spotAt('up', p, height, s)
-                  }
-                }}
+                aria-label={`How the movers point: ${SPREADS.find((x) => x.id === spreadNow)?.name}. Tap to change`}
+                onClick={() => setPanel('spread')}
               >
-                {spread === 'same' ? 'Together' : 'Spread out'}
+                {SPREADS.find((x) => x.id === spreadNow)?.name} ▾
               </button>
             )}
           </div>
@@ -814,12 +898,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                 // Pointing at the other surface (the real floor, rehearsing
                 // upside down): straight there, at its height.
                 aimedZ.current = z ?? null
-                spotAt('move', z != null ? { x: v.x, y: v.y, z } : wallPoint(v.x, v.y, room, height))
+                spotAt('move', z != null ? { x: v.x, y: v.y, z } : wallPoint(v.x, v.y, room, height), height, byPhone)
               }}
               onEnd={() => {
                 const v = aimed.current
                 const z = aimedZ.current
-                if (v) spotAt('up', z != null ? { x: v.x, y: v.y, z } : wallPoint(v.x, v.y, room, height))
+                if (v)
+                  spotAt('up', z != null ? { x: v.x, y: v.y, z } : wallPoint(v.x, v.y, room, height), height, byPhone)
                 aimed.current = null
               }}
             />
@@ -887,6 +972,21 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       {panel === 'shape' && (
         <Sheet title="Shape in the beam" onClose={() => setPanel(null)}>
           <ShapeButtons shapes={shapes} value={shapeNow} onChange={changeGobo} />
+        </Sheet>
+      )}
+      {panel === 'spread' && (
+        <Sheet title="How the movers point" onClose={() => setPanel(null)}>
+          {SPREADS.map((x) => (
+            <button
+              key={x.id}
+              className={`cs-choice ${x.id === spreadNow ? 'on' : ''}`}
+              aria-pressed={x.id === spreadNow}
+              onClick={() => changeSpread(x.id)}
+            >
+              <b>{x.name}</b>
+              <span>{x.about}</span>
+            </button>
+          ))}
         </Sheet>
       )}
       {panel === 'areas' && (

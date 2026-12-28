@@ -548,13 +548,35 @@ impl Pose {
         (best.1, best.2)
     }
 
-    /// Where the beam crosses height `z` at this pan and tilt, if it does.
-    pub fn floor_hit(&self, pan: f64, tilt: f64, z: f64) -> Option<(f64, f64)> {
-        let world = self.rot().transpose()
+    /// Which way the beam goes in the room at this pan and tilt.
+    fn beam(&self, pan: f64, tilt: f64) -> Vector3<f64> {
+        self.rot().transpose()
             * direction(
                 pan * self.pan_scale,
                 tilt * self.tilt_scale + self.tilt_offset,
-            );
+            )
+    }
+
+    /// Where the beam ends up in a room this wide, deep and high: on the
+    /// floor, a wall or the ceiling.
+    pub fn lands(&self, pan: f64, tilt: f64, size: [f64; 3]) -> [f64; 3] {
+        let way = self.beam(pan, tilt);
+        let far = (0..3)
+            .filter(|&i| way[i].abs() > 1e-9)
+            .map(|i| {
+                let edge = if way[i] > 0.0 { size[i] } else { 0.0 };
+                ((edge - self.pos[i]) / way[i]).max(0.0)
+            })
+            .fold(f64::INFINITY, f64::min);
+        if !far.is_finite() {
+            return self.pos;
+        }
+        std::array::from_fn(|i| self.pos[i] + far * way[i])
+    }
+
+    /// Where the beam crosses height `z` at this pan and tilt, if it does.
+    pub fn floor_hit(&self, pan: f64, tilt: f64, z: f64) -> Option<(f64, f64)> {
+        let world = self.beam(pan, tilt);
         if world.z > -1e-6 {
             return None;
         }

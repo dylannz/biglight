@@ -472,7 +472,7 @@ function View3D({
         const size = Math.max(7, (cam.s * 0.14) / pz)
         let beam = null
         if (lit && live?.at) {
-          const t: Vec = [live.at[0], live.at[1], live.at[2] ?? 0]
+          const t: Vec = live.to ?? [live.at[0], live.at[1], live.at[2] ?? 0]
           const [tx, ty, tz] = project(cam, t)
           const w = Math.max(6, (cam.s * 0.22) / tz)
           const n = norm([-(ty - py), tx - px, 0])
@@ -599,7 +599,7 @@ function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpo
           )
         }
         const [px, , pz] = pose.pos
-        const t = live?.at
+        const t = live?.to ?? live?.at
         return (
           <g key={f.id}>
             {lit && t && (
