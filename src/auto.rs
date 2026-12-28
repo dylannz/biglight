@@ -95,9 +95,11 @@ pub struct Thinking {
     pub next: u32,
     /// What it means to do then.
     pub plan: Option<String>,
-    /// Which beat of the bar (1 to 4) and bar of the section (1 to 32).
+    /// Which beat of the bar and bar of the section (1 to 32).
     pub beat: Option<u32>,
     pub bar: Option<u32>,
+    /// Beats in a bar.
+    pub per: u32,
     /// How sure it is of the 1, and of where 8, 16 and 32 bars start.
     pub sure: Option<[f32; 4]>,
     /// The last few things it did: how many seconds ago, and why.
@@ -163,8 +165,9 @@ impl Auto {
         let into = place.map(|(b, p)| {
             (b.beats_at(t as f64) - p.top as f64 + 0.02)
                 .floor()
-                .rem_euclid(128.0) as u32
+                .rem_euclid(32.0 * p.per as f64) as u32
         });
+        let per = place.map_or(4, |(_, p)| p.per);
         let sure = place.map(|(_, p)| [p.bar_sure, p.sure[0], p.sure[1], p.sure[2]]);
         let bar = self.in_form.unwrap_or(self.bar);
         let next = 8 - bar.rem_euclid(8);
@@ -185,8 +188,9 @@ impl Auto {
             mood: self.mood,
             next: next as u32,
             plan,
-            beat: into.map(|b| b % 4 + 1),
-            bar: into.map(|b| b / 4 + 1),
+            beat: into.map(|b| b % per + 1),
+            bar: into.map(|b| b / per + 1),
+            per,
             sure,
             why: self.why.iter().map(|(at, w)| (t - at, w.clone())).collect(),
         }
@@ -339,7 +343,7 @@ impl Auto {
         self.bar = ((beats - self.start + 0.02) / 4.0).floor() as i64;
         self.in_form = place.map(|(b, p)| {
             let into = b.beats_at(t as f64) - p.top as f64 + 0.02;
-            ((into / 4.0).floor() as i64).rem_euclid(32)
+            ((into / p.per as f64).floor() as i64).rem_euclid(32)
         });
         let (bar, moved, sure) = match (self.in_form, place) {
             (Some(bar), Some((_, p))) => (bar, was.0 != Some(bar), p.sure),
@@ -587,6 +591,7 @@ mod tests {
             beat: Some(beat),
             place: Some(crate::form::Place {
                 top,
+                per: 4,
                 bar_sure: 0.4,
                 sure,
             }),

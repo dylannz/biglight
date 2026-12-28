@@ -2,9 +2,10 @@
 //! it feels like. Worked out from the sound beat by beat, once there's a beat.
 //!
 //! The 1 is where bass notes and chords tend to change, where the low end
-//! lands hardest or comes back after a gap, and a beat before the snare. Sections are where the sound
-//! as a whole shifts, and dance music shifts every 8, 16 or 32 bars, so each
-//! shift is a vote for where those start.
+//! lands hardest or comes back after a gap, and a beat before the snare.
+//! Sections are where the sound as a whole shifts, and dance music shifts
+//! every 8, 16 or 32 bars, so each shift is a vote for where those start.
+//! A bar is four beats unless beats 3, 5, 6 or 7 apart are clearly more alike.
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
@@ -20,10 +21,15 @@ const NOTES: usize = 60;
 const LOWEST: f32 = 41.2;
 /// Notes under this many count as the bass.
 const BASS: usize = 20;
-/// Beats compared either side of where a section might start.
-const SIDE: usize = 16;
-/// The longest section it looks for: 32 bars.
-const FORM: usize = 128;
+/// Bars compared either side of where a section might start.
+const SIDE: usize = 4;
+/// The longest section it looks for, in bars.
+const FORM: usize = 32;
+/// How many beats a bar could have.
+const METERS: [usize; 5] = [3, 4, 5, 6, 7];
+/// How much more alike beats must be to change the count, and for how long.
+const MORE_ALIKE: f32 = 0.15;
+const ALIKE_FOR: u32 = 16;
 
 /// One note's worth of listening.
 #[derive(Clone)]
@@ -45,6 +51,8 @@ struct Heard {
     hit: [f32; 3],
     /// How much goes on through it.
     busy: f32,
+    /// How far the chord and the bass moved from the beat before.
+    moved: [f32; 2],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -73,6 +81,8 @@ pub struct Feel {
 pub struct Place {
     /// The beat (as the beat finder counts them) a 32 bar section began on.
     pub top: i64,
+    /// Beats in a bar.
+    pub per: u32,
     pub bar_sure: f32,
     pub sure: [f32; 3],
 }
@@ -87,8 +97,11 @@ pub struct Form {
     adding: Adding,
     at: Option<i64>,
     beats: VecDeque<Heard>,
-    /// Votes for each beat in four being the 1.
-    ones: [f32; 4],
+    /// Beats in a bar, and how long another count has looked better.
+    per: usize,
+    other: (usize, u32),
+    /// Votes for each beat of the bar being the 1.
+    ones: Vec<f32>,
     one: usize,
     /// How much the sound shifted at each beat of 32 bars.
     shifts: Vec<f32>,
@@ -144,9 +157,11 @@ impl Form {
             adding: Adding::default(),
             at: None,
             beats: VecDeque::new(),
-            ones: [0.0; 4],
+            per: 4,
+            other: (4, 0),
+            ones: vec![0.0; 4],
             one: 0,
-            shifts: vec![0.0; FORM],
+            shifts: vec![0.0; FORM * 4],
             usual_shift: 0.0,
             compared: 0,
             turning: VecDeque::new(),
@@ -280,32 +295,115 @@ impl Form {
             self.beats.clear();
             self.turning.clear();
         }
+        if let Some(b) = self.beats.back() {
+            heard.moved = [apart(&heard.chord, &b.chord), apart(&heard.bass, &b.bass)];
+        }
         self.beats.push_back(heard);
-        if self.beats.len() > 64 {
+        if self.beats.len() > 96 {
             self.beats.pop_front();
         }
-        self.vote();
+        self.vote(self.beats.len());
+        self.count();
         self.shift();
         self.settle();
         self.mood();
     }
 
-    /// The latest beat's evidence for which is the 1.
-    fn vote(&mut self) {
+    /// How alike beats this far apart are, from -1 to 1, going by when things
+    /// hit and change.
+    fn alike(&self, lag: usize) -> f32 {
         let len = self.beats.len();
+        if len <= lag {
+            return 0.0;
+        }
+        let of = |h: &Heard| {
+            [
+                h.moved[0], h.moved[1], h.hit[0], h.hit[1], h.hit[2], h.loud[0], h.loud[1],
+                h.loud[2], h.busy,
+            ]
+        };
+        let (mut total, mut used) = (0.0, 0.0);
+        for i in 0..9 {
+            let v: Vec<f32> = self.beats.iter().map(|h| of(h)[i]).collect();
+            let mean = v.iter().sum::<f32>() / len as f32;
+            let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / len as f32;
+            // Steady all through says nothing either way.
+            if var < 1e-6 {
+                continue;
+            }
+            let both: f32 = (lag..len)
+                .map(|k| (v[k] - mean) * (v[k - lag] - mean))
+                .sum();
+            total += both / (len - lag) as f32 / var;
+            used += 1.0;
+        }
+        total / f32::max(used, 1.0)
+    }
+
+    /// How well each count of beats to a bar fits.
+    fn fits(&self) -> [f32; 5] {
+        METERS.map(|m| (self.alike(m) + self.alike(2 * m)) / 2.0)
+    }
+
+    /// Settle on how many beats a bar has.
+    fn count(&mut self) {
+        if self.beats.len() < 40 {
+            return;
+        }
+        let fits = self.fits();
+        let of = |m: usize| fits[m - METERS[0]];
+        let mut best = self.per;
+        for m in METERS {
+            if of(m) > of(best) + if best == self.per { MORE_ALIKE } else { 0.0 } {
+                best = m;
+            }
+        }
+        // Bars of 3 are alike 6 apart too, but in a bar of 6 the halves differ.
+        let halves = self.alike(3) - (self.alike(2) + self.alike(4) + self.alike(5)) / 3.0;
+        if best == 6 && halves > 0.1 {
+            best = 3;
+        }
+        if best == self.per {
+            self.other.1 = 0;
+            return;
+        }
+        self.other = (
+            best,
+            if self.other.0 == best {
+                self.other.1 + 1
+            } else {
+                1
+            },
+        );
+        if self.other.1 < ALIKE_FOR {
+            return;
+        }
+        self.per = best;
+        self.other.1 = 0;
+        self.one = 0;
+        self.ones = vec![0.0; best];
+        self.shifts = vec![0.0; FORM * best];
+        self.place = None;
+        for upto in 1..=self.beats.len() {
+            self.vote(upto);
+        }
+    }
+
+    /// Evidence for which is the 1, from the last of the first `len` beats.
+    fn vote(&mut self, len: usize) {
         if len < 8 {
             return;
         }
         let b = &self.beats;
         // A note through a gap is a guess.
         let quiet = |i: usize| {
-            let usual = b.range(len.saturating_sub(16)..).map(|h| h.loud[0]);
+            let usual = b.range(len.saturating_sub(16)..len).map(|h| h.loud[0]);
             b[i].loud[0] < usual.sum::<f32>() / len.min(16) as f32 - 4.0
         };
         let changed = |i: usize| {
             [
-                apart(&b[i].chord, &b[i - 1].chord),
-                apart(&b[i].bass, &b[i - 1].bass),
+                b[i].moved[0],
+                b[i].moved[1],
                 b[i].hit[0],
                 b[i].hit[2].max(b[i].hit[1]),
             ]
@@ -320,7 +418,9 @@ impl Form {
         }
         let over = |i: usize| (now[i] / usual[i].max(1e-3) - 1.0).clamp(-1.0, 2.0);
         let n = b[len - 1].n;
-        let p = n.rem_euclid(4) as usize;
+        let per = self.per;
+        let p = n.rem_euclid(per as i64) as usize;
+        let form = self.shifts.len() as i64;
         let gap = quiet(len - 1) || quiet(len - 2);
         // The low end back after a gap: a fill leads into a 1.
         let back = if quiet(len - 2) && !quiet(len - 1) {
@@ -336,21 +436,24 @@ impl Form {
         }
         let notes = if gap { 0.0 } else { over(0) + over(1) };
         self.ones[p] += notes + 0.4 * over(2) + 2.0 * back;
-        self.shifts[n.rem_euclid(FORM as i64) as usize] += back;
+        self.shifts[n.rem_euclid(form) as usize] += back;
         // A snare on 2 and 4.
-        let snare = 0.4 * over(3);
-        self.ones[(p + 3) % 4] += snare;
-        self.ones[(p + 1) % 4] += snare;
+        if per == 4 {
+            let snare = 0.4 * over(3);
+            self.ones[(p + 3) % 4] += snare;
+            self.ones[(p + 1) % 4] += snare;
+        }
     }
 
     /// How different the four bars either side of a beat are: chords often go
     /// round in four, so fewer would differ anywhere.
     fn shift(&mut self) {
         let len = self.beats.len();
-        if len < 2 * SIDE {
+        let near = SIDE * self.per;
+        if len < 2 * near {
             return;
         }
-        let mid = len - SIDE;
+        let mid = len - near;
         let side = |r: std::ops::Range<usize>| {
             let k = r.len() as f32;
             let mut v = [0.0; 7];
@@ -363,10 +466,10 @@ impl Form {
             }
             v
         };
-        let (was, now) = (side(mid - SIDE..mid), side(mid..len));
+        let (was, now) = (side(mid - near..mid), side(mid..len));
         let sound: f32 = was.iter().zip(&now).map(|(a, b)| (a - b).powi(2)).sum();
         let chord = apart(
-            &mean12(self.beats.range(mid - SIDE..mid).map(|h| &h.chord)),
+            &mean12(self.beats.range(mid - near..mid).map(|h| &h.chord)),
             &mean12(self.beats.range(mid..len).map(|h| &h.chord)),
         );
         let much = sound.sqrt() + chord * 2.0;
@@ -384,20 +487,23 @@ impl Form {
             return;
         }
         let stands_out = (much / self.usual_shift.max(1e-3) - 1.2).max(0.0);
-        self.shifts[n.rem_euclid(FORM as i64) as usize] += stands_out.min(4.0);
+        let form = self.shifts.len() as i64;
+        self.shifts[n.rem_euclid(form) as usize] += stands_out.min(4.0);
         // Sections start on a 1.
-        self.ones[n.rem_euclid(4) as usize] += 1.5 * stands_out.min(3.0);
+        self.ones[n.rem_euclid(self.per as i64) as usize] += 1.5 * stands_out.min(3.0);
     }
 
     /// Settle on the 1, then on which bars sections start.
     fn settle(&mut self) {
-        let best = (0..4)
+        let per = self.per;
+        let form = FORM * per;
+        let best = (0..per)
             .max_by(|a, b| self.ones[*a].total_cmp(&self.ones[*b]))
             .unwrap_or(0);
         if self.ones[best] > self.ones[self.one] + 2.0 + 0.15 * self.ones[self.one].abs() {
             self.one = best;
         }
-        let next = (0..4)
+        let next = (0..per)
             .filter(|i| *i != self.one)
             .map(|i| self.ones[i])
             .fold(f32::MIN, f32::max);
@@ -406,14 +512,14 @@ impl Form {
 
         // Halve what's left each time: of 2 bars, then 4, up to 32.
         let sum = |from: usize, every: usize| -> f32 {
-            (from..FORM).step_by(every).map(|i| self.shifts[i]).sum()
+            (from..form).step_by(every).map(|i| self.shifts[i]).sum()
         };
-        let was = self.place.map(|p| p.top.rem_euclid(FORM as i64) as usize);
+        let was = self.place.map(|p| p.top.rem_euclid(form as i64) as usize);
         let mut at = self.one;
-        let mut every = 4;
+        let mut every = per;
         let mut sure = [0.0; 3];
         let mut so_far = 1.0f32;
-        while every < FORM {
+        while every < form {
             let (a, b) = (sum(at, every * 2), sum(at + every, every * 2));
             let (ra, rb) = (a, b);
             // Stay put unless the other is clearly better.
@@ -428,14 +534,15 @@ impl Form {
             }
             so_far = so_far.min((ra - rb).abs() / (ra + rb + 1.5));
             every *= 2;
-            if every >= 32 {
-                sure[(every / 32).ilog2() as usize] = so_far;
+            if every >= 8 * per {
+                sure[(every / per / 8).ilog2() as usize] = so_far;
             }
         }
         let n = self.beats.back().map_or(0, |b| b.n);
-        let into = (n - at as i64).rem_euclid(FORM as i64);
+        let into = (n - at as i64).rem_euclid(form as i64);
         self.place = Some(Place {
             top: n - into,
+            per: per as u32,
             bar_sure,
             sure,
         });
@@ -540,6 +647,71 @@ mod tests {
             *x = v as f32;
         }
         out
+    }
+
+    /// A song with `per` beats to a bar: a chord a bar, and drums that mark
+    /// it, or just a kick on every beat.
+    fn odd(per: usize, lead: usize, drums: bool, bars: usize) -> Vec<f32> {
+        let bpm = 124.0;
+        let beat = RATE as f64 * 60.0 / bpm;
+        let kicks: &[usize] = match (drums, per) {
+            (false, _) => &[0, 1, 2, 3, 4, 5, 6],
+            (_, 3) => &[0],
+            (_, 4) => &[0, 2],
+            (_, 5) => &[0, 3],
+            (_, 6) => &[0, 2],
+            _ => &[0, 2, 4],
+        };
+        let snares: &[usize] = match (drums, per) {
+            (false, _) => &[],
+            (_, 3) => &[1, 2],
+            (_, 4) => &[1, 3],
+            (_, 5) => &[2, 4],
+            (_, 6) => &[3],
+            _ => &[1, 3, 6],
+        };
+        let chords = [[57, 60, 64], [53, 57, 60], [60, 64, 67], [55, 59, 62]];
+        let hz = |note: i32| 440.0 * 2f64.powf((note - 69) as f64 / 12.0);
+        let mut seed = 1u32;
+        (0..((bars * per) as f64 * beat) as usize)
+            .map(|i| {
+                let t = i as f64 / RATE as f64;
+                let at = i as f64 / beat + lead as f64;
+                let (b, into) = (at as usize, at.fract() * 60.0 / bpm);
+                let chord = chords[b / per % 4];
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let hiss = ((seed >> 16) as f64 / 32768.0) - 1.0;
+                let turns = 52.0 * into + 2.25 * (1.0 - (-40.0 * into).exp());
+                let mut v = 0.02 * hiss * (-into * 30.0).exp();
+                if kicks.contains(&(b % per)) {
+                    v += 0.5 * (-into * 14.0).exp() * (std::f64::consts::TAU * turns).sin();
+                }
+                if snares.contains(&(b % per)) {
+                    v += 0.25 * hiss * (-into * 20.0).exp();
+                }
+                v += 0.12 * (std::f64::consts::TAU * hz(chord[0] - 12) * t).sin();
+                for n in chord {
+                    v += 0.05 * (std::f64::consts::TAU * hz(n) * t).sin();
+                }
+                v as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn counts_odd_bars() {
+        for per in METERS {
+            for drums in [true, false] {
+                for lead in [0, 2] {
+                    let (form, heard) = play(&odd(per, lead, drums, 32), 124.0);
+                    let last = heard.last().unwrap().0.unwrap();
+                    let say = format!("{per} {drums} {lead}: {last:?} {:.2?}", form.fits());
+                    assert_eq!(last.per as usize, per, "{say}");
+                    let one = (last.top + lead as i64).rem_euclid(per as i64);
+                    assert_eq!(one, 0, "{say}");
+                }
+            }
+        }
     }
 
     /// Plays it, with the beat known. Gives the place and feel at each beat.

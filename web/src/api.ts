@@ -368,6 +368,8 @@ export interface Frame {
     /** Which beat of the bar (1 to 4) and bar of the section (1 to 32). */
     beat?: number | null
     bar?: number | null
+    /** Beats in a bar. */
+    per?: number
     /** How sure it is of the 1, and of where 8, 16 and 32 bars start. */
     sure?: [number, number, number, number] | null
     /** What it did lately: seconds ago, and why. */

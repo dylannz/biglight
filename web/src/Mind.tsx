@@ -31,9 +31,9 @@ const loudness = (ear: Ear) => {
 const sureness = (v: number) => (v > 0.4 ? 'Sure' : v > 0.15 ? 'Fairly sure' : 'Not sure')
 
 /** The beat in the bar, lit as it goes. */
-const Beats = ({ beat }: { beat?: number | null }) => (
+const Beats = ({ beat, per = 4 }: { beat?: number | null; per?: number }) => (
   <span className="mind-beats" aria-hidden="true">
-    {[1, 2, 3, 4].map((n) => (
+    {Array.from({ length: per }, (_, i) => i + 1).map((n) => (
       <i key={n} className={beat === n ? (n === 1 ? 'one' : 'on') : ''} />
     ))}
   </span>
@@ -79,9 +79,9 @@ export function Mind({ frame, log }: { frame: Frame; log?: { id: number; when: s
         <span>{auto.on ? (auto.plan ?? 'Lights stay blue until the music starts') : 'This is what it hears'}</span>
       </div>
       <div className="mind-where">
-        <Beats beat={auto.beat} />
+        <Beats beat={auto.beat} per={auto.per} />
         <span>
-          {auto.beat ? `Beat ${auto.beat}` : 'Finding the 1'}
+          {auto.beat ? `Beat ${auto.beat} of ${auto.per ?? 4}` : 'Finding the 1'}
           {auto.bar ? `, bar ${auto.bar} of 32` : ''}
         </span>
       </div>
@@ -137,7 +137,7 @@ export function MindStrip({ frame, onOpen }: { frame: Frame; onOpen: () => void 
   return (
     <button className="mind-strip" aria-label="What Auto is thinking" onClick={onOpen}>
       <span className="mind-top">
-        <Beats beat={auto.beat} />
+        <Beats beat={auto.beat} per={auto.per} />
         <b>{auto.bar ? `Bar ${((auto.bar - 1) % 8) + 1} of 8` : ear.on ? 'Finding the 1' : 'No music input'}</b>
         <span>{ear.on ? loudness(ear) : ''}</span>
       </span>
