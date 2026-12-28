@@ -241,7 +241,21 @@ function View3D({
   const [yaw, setYaw] = useState(0.35)
   const [pitch, setPitch] = useState(0.55)
   const [zoom, setZoom] = useState(1.15)
-  const drag = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean } | null>(null)
+  /** Fingers down now, by pointer. */
+  const fingers = useRef(new Map<number, { x: number; y: number }>())
+  /** One finger: steering the movers, or turning the room if it can't. */
+  const drag = useRef<{
+    x: number
+    y: number
+    yaw: number
+    pitch: number
+    turning: boolean
+    moved: boolean
+    /** Where the movers were last sent, once they've been. */
+    sent: StagePoint | null
+  } | null>(null)
+  /** Two fingers: turning the room, and pinching to zoom. */
+  const turn = useRef<{ x: number; y: number; apart: number; yaw: number; pitch: number; zoom: number } | null>(null)
   /** The last press was a drag, so the click that ends it isn't a tap. */
   const dragged = useRef(false)
   const cam = camera(room, yaw, pitch, zoom)
@@ -254,6 +268,25 @@ function View3D({
     pt.y = e.clientY
     const p = pt.matrixTransform(svg.getScreenCTM()!.inverse())
     return [p.x, p.y] as const
+  }
+
+  const look = (from: { yaw: number; pitch: number }, dx: number, dy: number) => {
+    setYaw(from.yaw - dx * 0.008)
+    setPitch(Math.min(1.45, Math.max(0.05, from.pitch + dy * 0.006)))
+  }
+  const pair = () => {
+    const [a, b] = [...fingers.current.values()]
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, apart: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) }
+  }
+  /** Leave the movers where they were last sent. */
+  const settle = () => {
+    if (drag.current?.sent) onSpot?.('up', drag.current.sent)
+    drag.current = null
+  }
+  const lift = (e: React.PointerEvent) => {
+    fingers.current.delete(e.pointerId)
+    // The finger left behind does nothing until it's lifted too.
+    if (fingers.current.size < 2) turn.current = null
   }
 
   // Walls: draw the far ones (their inside faces the camera).
@@ -306,37 +339,64 @@ function View3D({
       aria-label="The room in 3D"
       onWheel={(e) => setZoom((z) => Math.min(3, Math.max(0.5, z * (e.deltaY < 0 ? 1.1 : 0.9))))}
       onPointerDown={(e) => {
-        dragged.current = false
-        if (onBody(e)) return
-        drag.current = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false }
-        if (spot) onSpot?.('down', pick(cam, ...toView(e), room))
+        const down = fingers.current
+        if (e.isPrimary) {
+          down.clear()
+          turn.current = null
+          dragged.current = false
+        }
+        down.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        if (down.size === 1) {
+          // With a mouse, the right button or Shift turns the room.
+          const turning = !spot || e.shiftKey || e.button === 2
+          drag.current = { x: e.clientX, y: e.clientY, yaw, pitch, turning, moved: false, sent: null }
+        } else if (down.size === 2) {
+          settle()
+          dragged.current = true
+          for (const id of down.keys()) e.currentTarget.setPointerCapture(id)
+          turn.current = { ...pair(), yaw, pitch, zoom }
+        }
       }}
       onPointerMove={(e) => {
+        if (!fingers.current.has(e.pointerId)) return
+        fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        const t = turn.current
+        if (t) {
+          const now = pair()
+          look(t, now.x - t.x, now.y - t.y)
+          setZoom(Math.min(3, Math.max(0.5, (t.zoom * now.apart) / t.apart)))
+          return
+        }
         const d = drag.current
         if (!d) return
-        if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) {
+        const first = !d.moved
+        // Not until it moves: it may be a tap, or the first of two fingers.
+        if (first && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 6) return
+        if (first) {
           d.moved = dragged.current = true
-          // Only now, or a tap on a light would go to the room instead.
           e.currentTarget.setPointerCapture(e.pointerId)
         }
-        if (spot) onSpot?.('move', pick(cam, ...toView(e), room))
-        else if (d.moved) {
-          setYaw(d.yaw - (e.clientX - d.x) * 0.008)
-          setPitch(Math.min(1.45, Math.max(0.05, d.pitch + (e.clientY - d.y) * 0.006)))
-        }
+        if (d.turning) return look(d, e.clientX - d.x, e.clientY - d.y)
+        d.sent = pick(cam, ...toView(e), room)
+        onSpot?.(first ? 'down' : 'move', d.sent)
       }}
-      onPointerCancel={() => (drag.current = null)}
+      onPointerCancel={(e) => {
+        lift(e)
+        settle()
+      }}
+      onContextMenu={(e) => e.preventDefault()}
       onClickCapture={(e) => dragged.current && e.stopPropagation()}
       onPointerUp={(e) => {
+        lift(e)
         const d = drag.current
-        drag.current = null
-        if (!d) return
+        settle()
+        // A tap: on a light, that's its own; on the floor, it picks the zone.
+        if (!d || d.moved || onBody(e)) return
+        if (!spot && (e.target as Element).closest('[data-light]')) return
         const p = pick(cam, ...toView(e), room)
-        if (spot) onSpot?.('up', p)
-        else if (!d.moved && p.z == null && !(e.target as Element).closest('[data-light]')) {
-          onPointer?.('down', p.x, p.y)
-          onPointer?.('up', p.x, p.y)
-        }
+        if (p.z != null) return
+        onPointer?.('down', p.x, p.y)
+        onPointer?.('up', p.x, p.y)
       }}
     >
       {walls
@@ -490,7 +550,7 @@ function View3D({
         return (
           <g key={f.id}>
             {beam}
-            <g onClick={(e) => (e.stopPropagation(), onLight?.(f.id))} onPointerDown={(e) => e.stopPropagation()}>
+            <g onClick={(e) => (e.stopPropagation(), onLight?.(f.id))}>
               <rect x={px - size / 2} y={py - size / 2} width={size} height={size} rx={2} className="s3-mover" />
               <text x={px + size} y={py + 4} fontSize={13} className="plan-label">
                 {f.name}

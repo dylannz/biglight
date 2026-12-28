@@ -185,7 +185,6 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const picked = chosen.filter((k) => allKinds.includes(k))
   const who = picked.length ? picked : allKinds
   const steerable = fixtures.filter((f) => f.aim?.pose)
-  const justMovers = who.length === 1 && who[0] === MOVERS
   const canSteer = who.includes(MOVERS) && steerable.length > 0
 
   const area: Area = box ? { zones: [], rect: box } : { zones }
@@ -686,7 +685,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               lights={frame?.lights}
               selectedZones={box ? [] : zones}
               highlight={box ? [box] : []}
-              spot={canSteer && (view !== '3d' || justMovers)}
+              spot={canSteer}
               height={height}
               onPointer={onPlan}
               onSpot={spotAt}
@@ -703,7 +702,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
                   key={v.id}
                   className={view === v.id ? 'on' : ''}
                   aria-pressed={view === v.id}
-                  onClick={() => setView(v.id)}
+                  onClick={() => {
+                    setView(v.id)
+                    if (v.id === '3d' && canSteer && !localStorage.getItem('told3d')) {
+                      localStorage.setItem('told3d', '1')
+                      say('One finger points the movers. Two fingers turn the view, and pinch to zoom')
+                    }
+                  }}
                 >
                   {v.name}
                 </button>
