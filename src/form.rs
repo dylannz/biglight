@@ -18,6 +18,12 @@ use crate::pitch::{Notes, Pitch, BANDS};
 pub const RATE: u32 = 8000;
 /// Every 5 ms.
 const STEP: u32 = RATE / 200;
+/// No kick for this long (seconds) and the next one is the beat coming in.
+const NO_BEAT: f64 = 2.5;
+/// How much that says about where sections start, and which is the 1.
+const CAME_IN: f32 = 3.0;
+/// How long after it starts a snare is still rattling, in steps of 5 ms.
+const RATTLE: u32 = 12;
 /// Bars compared either side of where a section might start.
 const SIDE: usize = 4;
 /// How different they are at least: less is only a drum or two.
@@ -49,6 +55,8 @@ struct Heard {
     loud: [f32; 3],
     /// How hard each lands right on the beat.
     hit: [f32; 3],
+    /// How much of a snare it has on it.
+    snare: f32,
     /// How much goes on through it.
     busy: f32,
     /// How far the chord and the bass moved from the beat before.
@@ -60,6 +68,7 @@ struct Adding {
     steps: u32,
     power: [f32; 3],
     hit: [f32; 3],
+    snare: f32,
     busy: f32,
 }
 
@@ -133,6 +142,14 @@ pub struct Form {
     parts: Parts,
     /// When the last beat ended.
     ended: f64,
+    /// The first and last of this run of kicks, and how many there are.
+    run: (f64, f64, u32),
+    /// When a beat last came in, and which beat that was once there's a count.
+    came_in: Option<f64>,
+    came_on: Option<i64>,
+    /// A snare begun: how many steps ago, how sharply, and how loud its
+    /// rattle and body.
+    snare: Option<(u32, f32, f32, f32)>,
     /// Votes for each beat of the bar being the 1.
     ones: Vec<f32>,
     one: usize,
@@ -279,6 +296,10 @@ impl Form {
             chords: vec![],
             parts: Parts::default(),
             ended: 0.0,
+            run: (f64::NEG_INFINITY, f64::NEG_INFINITY, 0),
+            came_in: None,
+            came_on: None,
+            snare: None,
             shifts: vec![0.0; PHRASES * 8 * 4],
             usual_shift: 0.0,
             compared: 0,
@@ -303,8 +324,27 @@ impl Form {
         let pitch = std::mem::replace(&mut self.pitch, Pitch::new());
         *self = Self {
             pitch,
+            run: self.run,
+            came_in: self.came_in,
             ..Self::new()
         };
+    }
+
+    /// A kick at `at` seconds. The first of a run of them, after none for a
+    /// while, is where the beat came in: known well before the tempo is.
+    pub fn kick(&mut self, at: f64) {
+        let (first, last, many) = self.run;
+        if at - last > NO_BEAT {
+            self.run = (at, at, 1);
+            return;
+        }
+        self.run = (first, at, many + 1);
+        if many + 1 == 4 {
+            self.came_in = Some(first);
+            self.came_on = None;
+            // What came before says less now.
+            self.shifts.iter_mut().for_each(|s| *s *= 0.5);
+        }
     }
 
     /// One sample, `now` seconds in.
@@ -351,6 +391,12 @@ impl Form {
             self.forget();
         }
         self.bpm = beat.bpm;
+        if let Some(at) = self
+            .came_in
+            .filter(|at| self.came_on.is_none() && now - at < 60.0)
+        {
+            self.came_on = Some(beat.beats_at(at).round() as i64);
+        }
 
         // A beat starts a little before it lands, so an early hit is its own.
         let pos = beat.beats_at(now) + 0.12;
@@ -374,6 +420,7 @@ impl Form {
         let through = (pos - pos.floor()) as f32;
         let a = &mut self.adding;
         a.steps += 1;
+        let mut rises = [0.0f32; 3];
         for (i, e) in self.env.iter().enumerate() {
             let db = 20.0 * e.max(1e-5).log10();
             let was = &mut self.before[i];
@@ -382,12 +429,37 @@ impl Form {
             if was.len() > 4 {
                 was.pop_front();
             }
+            rises[i] = rise;
             if rise > 3.0 {
                 a.busy += rise / 20.0;
                 if through < 0.3 {
                     a.hit[i] = a.hit[i].max(rise.min(24.0));
                 }
             }
+        }
+        self.listen_for_snare(rises[1], rises[2], through < 0.3);
+    }
+
+    /// A snare is a body and a rattle at once, and the rattle lasts. A hat has
+    /// no body and is gone at once; a chord has no rattle.
+    fn listen_for_snare(&mut self, thump: f32, rattle: f32, early: bool) {
+        let sharp = thump.min(rattle).min(24.0);
+        let loud = self.env[2];
+        if let Some((ago, was, most, body)) = &mut self.snare {
+            *ago += 1;
+            *was = was.max(sharp);
+            if *ago <= 3 {
+                *most = most.max(loud);
+                *body = body.max(self.env[1]);
+            } else if *ago >= RATTLE {
+                let left = loud / most.max(1e-6);
+                let lasts = ((left - 0.2) / 0.2).clamp(0.0, 1.0);
+                let rattly = ((*most / body.max(1e-6) - 0.25) / 0.2).clamp(0.0, 1.0);
+                self.adding.snare = self.adding.snare.max(*was * lasts * rattly);
+                self.snare = None;
+            }
+        } else if early && sharp > 6.0 {
+            self.snare = Some((0, sharp, loud, self.env[1]));
         }
     }
 
@@ -398,6 +470,7 @@ impl Form {
         let mut heard = Heard {
             n,
             hit: a.hit,
+            snare: a.snare,
             busy: a.busy,
             ..Heard::default()
         };
@@ -563,11 +636,24 @@ impl Form {
         let notes = if gap { 0.0 } else { 2.0 * over(0) + over(1) };
         self.ones[p] += notes + 0.4 * over(2) + 2.0 * back;
         self.shifts[n.rem_euclid(form) as usize] += back;
-        // A snare on 2 and 4.
+        // A snare on 2 and 4, or only on 3 when it's half time.
         if per == 4 {
-            let snare = 0.4 * over(3);
-            self.ones[(p + 3) % 4] += snare;
-            self.ones[(p + 1) % 4] += snare;
+            let b = &self.beats;
+            let mut on = [0.0f32; 4];
+            for h in b.range(len.saturating_sub(32)..len) {
+                on[h.n.rem_euclid(4) as usize] += h.snare;
+            }
+            let all = on.iter().sum::<f32>();
+            let much = b[len - 1].snare / 12.0;
+            // One on every beat, or nearly none, says nothing.
+            let stands_out = (4.0 * on[p] / all.max(1e-3) - 1.0).clamp(0.0, 1.0);
+            let much = much.min(1.0) * stands_out;
+            if all > 12.0 && on[(p + 2) % 4] < 0.35 * on[p] {
+                self.ones[(p + 2) % 4] += much;
+            } else {
+                self.ones[(p + 3) % 4] += 0.6 * much;
+                self.ones[(p + 1) % 4] += 0.6 * much;
+            }
         }
     }
 
@@ -825,22 +911,38 @@ impl Form {
     fn settle(&mut self) {
         let per = self.per;
         let form = PHRASES * self.phrase * per;
+        let n = self.beats.back().map_or(0, |b| b.n);
+        // Where the beat came in was most likely a 1, and the start of something.
+        let came = self
+            .came_on
+            .map(|on| (on, CAME_IN * FADE.powi((n - on).max(0) as i32)));
+        let mut ones = self.ones.clone();
+        if let Some((on, much)) = came {
+            ones[on.rem_euclid(per as i64) as usize] += much;
+        }
         let best = (0..per)
-            .max_by(|a, b| self.ones[*a].total_cmp(&self.ones[*b]))
+            .max_by(|a, b| ones[*a].total_cmp(&ones[*b]))
             .unwrap_or(0);
-        if self.ones[best] > self.ones[self.one] + 2.0 + 0.15 * self.ones[self.one].abs() {
+        if ones[best] > ones[self.one] + 2.0 + 0.15 * ones[self.one].abs() {
             self.one = best;
         }
         let next = (0..per)
             .filter(|i| *i != self.one)
-            .map(|i| self.ones[i])
+            .map(|i| ones[i])
             .fold(f32::MIN, f32::max);
-        let spread = self.ones.iter().map(|v| v.abs()).sum::<f32>() + 4.0;
-        let bar_sure = ((self.ones[self.one] - next) / spread).clamp(0.0, 1.0);
+        let spread = ones.iter().map(|v| v.abs()).sum::<f32>() + 4.0;
+        let bar_sure = ((ones[self.one] - next) / spread).clamp(0.0, 1.0);
+
+        let mut shifts = self.shifts.clone();
+        if let Some((on, much)) = came {
+            let half = per as i64 / 2;
+            let line = on + half - (on + half - self.one as i64).rem_euclid(per as i64);
+            shifts[line.rem_euclid(form as i64) as usize] += much;
+        }
 
         // Halve what's left each time: of 2 bars, then 4, up to 32.
         let sum = |from: usize, every: usize| -> f32 {
-            (from..form).step_by(every).map(|i| self.shifts[i]).sum()
+            (from..form).step_by(every).map(|i| shifts[i]).sum()
         };
         let was = self.place.map(|p| p.top.rem_euclid(form as i64) as usize);
         let mut at = self.one;
@@ -881,7 +983,6 @@ impl Form {
                 sure[(every / per / self.phrase).ilog2() as usize] = so_far;
             }
         }
-        let n = self.beats.back().map_or(0, |b| b.n);
         let into = (n - at as i64).rem_euclid(form as i64);
         self.place = Some(Place {
             top: n - into,
@@ -1176,5 +1277,85 @@ mod tests {
         assert!(loud(60) > -2.0, "{}", loud(60));
         assert!(loud(72) < -5.0, "{}", loud(72));
         assert!(loud(104) > -2.0, "{}", loud(104));
+    }
+
+    #[test]
+    fn counts_from_where_the_beat_came_in() {
+        // Ten seconds and a bit of chords, then the beat, and it takes three
+        // bars from there to find the tempo: that's bar 4, not bar 1.
+        for (late, kicks_early) in [(12, 0), (10, 0), (13, 0), (12, 1)] {
+            let beat = 60.0 / 124.0;
+            let intro = 10.3;
+            let mut audio: Vec<f32> =
+                odd(4, 0, false, 6)[..(intro * RATE as f64) as usize].to_vec();
+            audio.iter_mut().for_each(|x| *x *= 0.2);
+            let from = audio.len() as f64 / RATE as f64;
+            audio.extend(song(124.0, 0, &[2, 2, 2]));
+            // A kick or so leading into the 1.
+            let first = from - kicks_early as f64 * beat;
+            let line = Beat {
+                at: from + late as f64 * beat,
+                beats: 0.0,
+                bpm: 124.0,
+            };
+            let mut form = Form::new();
+            let mut next = 0;
+            let mut told = vec![];
+            for (i, x) in audio.iter().enumerate() {
+                let now = i as f64 / RATE as f64;
+                if now >= first + next as f64 * beat {
+                    form.kick(now);
+                    next += 1;
+                }
+                form.feed(*x, now, (now >= line.at).then_some(line));
+                if let Some(p) = form.place().filter(|_| now > line.at + 9.0 * beat) {
+                    let bar = (line.beats_at(now) - p.top as f64 + 0.02) / 4.0;
+                    let real = (now - from) / beat / 4.0;
+                    told.push((bar - real).rem_euclid(32.0).round() as i64 % 32);
+                }
+            }
+            told.dedup();
+            assert_eq!(told, [0], "{late} {kicks_early}");
+        }
+    }
+
+    #[test]
+    fn tells_a_snare_from_a_hat_and_a_stab() {
+        let heard = |sound: &dyn Fn(f64, f32) -> f64| {
+            let mut form = Form::new();
+            let beat = Beat {
+                at: 0.0,
+                beats: 0.0,
+                bpm: 120.0,
+            };
+            let mut seed = 1u32;
+            for i in 0..RATE * 20 {
+                let t = i as f64 / RATE as f64;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let hiss = (seed >> 16) as f32 / 32768.0 - 1.0;
+                // On 2 and 4, over a hum.
+                let into = if (t * 2.0) as u32 % 2 == 1 {
+                    t % 0.5
+                } else {
+                    9.0
+                };
+                let hum = 0.01 * (std::f64::consts::TAU * 220.0 * t).sin();
+                form.feed((sound(into, hiss) + hum) as f32, t, Some(beat));
+            }
+            form.beats
+                .iter()
+                .skip(8)
+                .map(|b| b.snare)
+                .fold(0.0, f32::max)
+        };
+        let tone = |t: f64, hz: f64| (std::f64::consts::TAU * hz * t).sin();
+        let snare = |t: f64, h: f32| {
+            0.3 * h as f64 * (-t * 14.0).exp() + 0.3 * tone(t, 190.0) * (-t * 25.0).exp()
+        };
+        let hat = |t: f64, h: f32| 0.3 * h as f64 * (-t * 90.0).exp();
+        let stab = |t: f64, _: f32| 0.2 * (tone(t, 262.0) + tone(t, 330.0)) * (-t * 6.0).exp();
+        assert!(heard(&snare) > 10.0, "{}", heard(&snare));
+        assert!(heard(&hat) < 3.0, "{}", heard(&hat));
+        assert!(heard(&stab) < 3.0, "{}", heard(&stab));
     }
 }

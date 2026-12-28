@@ -195,6 +195,7 @@ fn hear(app: &App) -> Result<(), String> {
             if let Some(k) = kick {
                 kicks = kicks.wrapping_add(1);
                 finder.kick(k);
+                form.kick(k.at);
             }
         }
         sound += ((power / (block.len() / 2) as f32).sqrt() - sound) * 0.2;
