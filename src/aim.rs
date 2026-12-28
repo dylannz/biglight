@@ -64,6 +64,19 @@ pub struct Pose {
     pub tilt_offset: f64,
 }
 
+/// How far either way of the middle a head is ever sent, in driver degrees. A
+/// head that has lost its place by a few degrees is driven into its end stop
+/// at the ends of its range, and then loses it by more.
+pub fn safe(range: f64) -> f64 {
+    range * 0.48
+}
+
+/// Going further round than this from the middle (as a part of the range)
+/// starts to count against a way of reaching a point.
+const EASY: f64 = 0.35;
+/// It's a new place, not the next step of a movement, from this many degrees.
+const JUMP: f64 = 40.0;
+
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
@@ -489,7 +502,7 @@ impl Pose {
         pan_range: f64,
         tilt_range: f64,
     ) -> Option<(f64, f64)> {
-        let (best, inside) = self.reach(x, y, z, near, pan_range, tilt_range);
+        let (best, inside) = self.reach(x, y, z, near, pan_range, tilt_range, false);
         inside.then_some(best)
     }
 
@@ -506,15 +519,18 @@ impl Pose {
         pan_range: f64,
         tilt_range: f64,
     ) -> (f64, f64) {
-        let ((p, t), _) = self.reach(x, y, z, near, pan_range, tilt_range);
+        let ((p, t), _) = self.reach(x, y, z, near, pan_range, tilt_range, true);
         (
-            p.clamp(-pan_range / 2.0, pan_range / 2.0),
-            t.clamp(-tilt_range / 2.0, tilt_range / 2.0),
+            p.clamp(-safe(pan_range), safe(pan_range)),
+            t.clamp(-safe(tilt_range), safe(tilt_range)),
         )
     }
 
     /// The pan and tilt nearest `near` that put the beam through the point,
-    /// and whether it is within the ranges.
+    /// and whether it is within the ranges. With `room` it goes for the way
+    /// that leaves it room to carry on, rather than the nearest: always the
+    /// nearest winds it round to its end stop.
+    #[allow(clippy::too_many_arguments)]
     fn reach(
         &self,
         x: f64,
@@ -523,6 +539,7 @@ impl Pose {
         near: (f64, f64),
         pan_range: f64,
         tilt_range: f64,
+        room: bool,
     ) -> ((f64, f64), bool) {
         let d = self.local(Vector3::new(x, y, z));
         // The real pan and tilt, then the ways of reaching them, in driver
@@ -530,8 +547,8 @@ impl Pose {
         let (ps, ts, off) = (self.pan_scale, self.tilt_scale, self.tilt_offset);
         let tilt = d.z.clamp(-1.0, 1.0).acos().to_degrees();
         let pan = d.y.atan2(d.x).to_degrees();
-        let (half_pan, half_tilt) = (pan_range / 2.0 + 1e-6, tilt_range / 2.0 + 1e-6);
-        let mut best = (f64::INFINITY, (0.0, 0.0), false);
+        let (half_pan, half_tilt) = (safe(pan_range) + 1e-6, safe(tilt_range) + 1e-6);
+        let mut ways = vec![];
         for k in -2..=2 {
             for (rp, rt) in [
                 (pan + 360.0 * k as f64, tilt),
@@ -539,13 +556,25 @@ impl Pose {
             ] {
                 let (p, t) = (rp / ps, (rt - off) / ts);
                 let outside = (p.abs() - half_pan).max(0.0) + (t.abs() - half_tilt).max(0.0);
-                let cost = outside * 1e6 + (p - near.0).powi(2) + (t - near.1).powi(2);
-                if cost < best.0 {
-                    best = (cost, (p, t), outside == 0.0);
-                }
+                let far = (p - near.0).powi(2) + (t - near.1).powi(2);
+                ways.push((p, t, outside, far));
             }
         }
-        (best.1, best.2)
+        let nearest = ways.iter().filter(|w| w.2 == 0.0).map(|w| w.3);
+        let jump = room && nearest.fold(f64::INFINITY, f64::min) > JUMP * JUMP;
+        let cost = |&(p, _, outside, far): &(f64, f64, f64, f64)| {
+            let wound = (p.abs() - EASY * pan_range).max(0.0);
+            let way = match (room, jump) {
+                // Travelling anyway, so end up near the middle.
+                (_, true) => 0.3 * far + p * p,
+                (true, false) => far + 25.0 * wound * wound,
+                (false, false) => far,
+            };
+            outside * 1e6 + way
+        };
+        let best = ways.iter().min_by(|a, b| cost(a).total_cmp(&cost(b)));
+        let (p, t, outside, _) = *best.expect("there are always some ways");
+        ((p, t), outside == 0.0)
     }
 
     /// Which way the beam goes in the room at this pan and tilt.
@@ -980,9 +1009,9 @@ mod tests {
         };
         // Only 20 degrees of tilt each way: a point far off is out of reach...
         assert!(pose.aim(4.0, 1.0, 0.0, (0.0, 0.0), 540.0, 40.0).is_none());
-        // ...but it still leans that way, to its limit.
+        // ...but it still leans that way, to just short of its limit.
         let (_, t) = pose.aim_closest(4.0, 1.0, 0.0, (0.0, 0.0), 540.0, 40.0);
-        assert!((t.abs() - 20.0).abs() < 1e-9, "{t}");
+        assert!((t.abs() - safe(40.0)).abs() < 1e-9, "{t}");
         let (hx, _) = pose
             .floor_hit(
                 pose.aim_closest(4.0, 1.0, 0.0, (0.0, 0.0), 540.0, 40.0).0,
@@ -991,5 +1020,72 @@ mod tests {
             )
             .unwrap();
         assert!(hx > 1.5, "{hx}");
+    }
+
+    #[test]
+    fn going_to_the_audience_and_back_stays_off_the_end_stops() {
+        // Three real heads. Always going the nearest way took the second to
+        // -298 of its 270, on the first walk out from the stage.
+        let heads = [
+            (
+                [
+                    [0.9943, 0.1036, -0.0239],
+                    [0.069, -0.7994, -0.5968],
+                    [-0.081, 0.5918, -0.802],
+                ],
+                [0.558, 0.861, 2.0],
+                [0.862, 0.839],
+                (-81.5, -46.1),
+            ),
+            (
+                [
+                    [0.925, 0.3163, 0.2107],
+                    [0.3712, -0.6328, -0.6796],
+                    [-0.0817, 0.7068, -0.7027],
+                ],
+                [0.912, 0.861, 2.0],
+                [0.762, 0.862],
+                (-53.9, -57.5),
+            ),
+            (
+                [
+                    [0.6158, -0.524, -0.5884],
+                    [-0.7872, -0.3782, -0.4871],
+                    [0.0327, 0.7631, -0.6454],
+                ],
+                [1.301, 0.853, 2.0],
+                [0.733, 0.883],
+                (105.3, 68.2),
+            ),
+        ];
+        for (rot, pos, [pan_scale, tilt_scale], start) in heads {
+            let pose = Pose {
+                rot,
+                pos,
+                error_deg: 0.0,
+                pan_scale,
+                tilt_scale,
+                tilt_offset: 0.0,
+            };
+            let (mut at, mut swings) = (start, 0);
+            for i in 0..4000 {
+                // To and fro, never quite the same way.
+                let t = i as f64 / 100.0;
+                let y = 1.15 - 0.75 * t.cos();
+                let x = 1.0 + 0.7 * (t * 0.37).sin();
+                let z = if y > 0.8 { 1.6 } else { 0.0 };
+                let to = pose.aim_closest(x, y, z, at, 540.0, 270.0);
+                assert!(to.0.abs() < 250.0 && to.1.abs() < 130.0, "{to:?}");
+                let there = pose.beam(to.0, to.1);
+                let want = (Vector3::new(x, y, z) - Vector3::from(pos)).normalize();
+                assert!(there.angle(&want).to_degrees() < 0.01);
+                // The height jumps at the edge of the stage; round it doesn't.
+                if (to.0 - at.0).abs() > 150.0 {
+                    swings += 1;
+                }
+                at = to;
+            }
+            assert!(swings <= 8, "{swings}");
+        }
     }
 }

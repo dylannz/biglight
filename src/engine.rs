@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::aim::safe;
 use crate::color::Rgb;
 use crate::dmx::UNIVERSE_SIZE;
 use crate::driver::{head_driver_id, ColorKind, Driver, LightState, Match, Registry};
@@ -899,6 +900,11 @@ impl Live {
             }
             if let Some(manual) = self.manual.get(pid) {
                 state = *manual;
+                // Never quite to the end stops, by hand either.
+                let (pan, tilt) = (caps.pan_range as f64, caps.tilt_range as f64);
+                let (pan, tilt) = (safe(pan) as f32, safe(tilt) as f32);
+                let keep = |(p, t): (f32, f32)| (p.clamp(-pan, pan), t.clamp(-tilt, tilt));
+                state.aim = state.aim.map(keep);
                 last.insert(fixture.id.clone(), state);
             }
 

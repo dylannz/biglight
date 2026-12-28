@@ -44,6 +44,9 @@ import { canPoint, PhonePointingSetup, PointButton, pointSurface } from './phone
 import { SteerScreen } from './steer'
 import { Icon } from './icons'
 
+/** How much of its range a moving head uses each way: never quite to its end stops. As in aim.rs. */
+const SAFE = 0.48
+
 type Tab = 'lights' | 'room' | 'looks' | 'setlists' | 'settings'
 type SettingsPage = 'connection' | 'phone' | 'venue' | 'home' | null
 
@@ -245,8 +248,8 @@ function AimCheck({ id, onClose, onRedo }: { id: string; onClose: () => void; on
     const k = size / Math.max(Math.abs(dp), Math.abs(dt), 1e-9)
     dp *= k
     dt *= k
-    const hp = caps.pan_range / 2
-    const ht = caps.tilt_range / 2
+    const hp = caps.pan_range * SAFE
+    const ht = caps.tilt_range * SAFE
     const next: [number, number] = [Math.max(-hp, Math.min(hp, aim[0] + dp)), Math.max(-ht, Math.min(ht, aim[1] + dt))]
     setAim(next)
     send(next[0], next[1])
@@ -1872,8 +1875,8 @@ function AimWizard({
   /** What the beam is steered onto: tape, or a corner of the ceiling. */
   const mark = onCeiling ? 'the spot' : 'the tape'
   const index = state.show.fixtures.findIndex((f) => f.id === id)
-  const hp = caps.pan_range / 2
-  const ht = caps.tilt_range / 2
+  const hp = caps.pan_range * SAFE
+  const ht = caps.tilt_range * SAFE
   const nudge = (dp: number, dt: number) => {
     setGuessed(false)
     setPan((p) => Math.max(-hp, Math.min(hp, p + dp)))
