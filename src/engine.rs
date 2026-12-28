@@ -579,6 +579,8 @@ pub struct Live {
     pub times: f32,
     /// Flash on each kick that's heard instead.
     pub hits: bool,
+    /// Choosing the looks itself, from the music.
+    pub auto: crate::auto::Auto,
     kicks: (u32, f32),
     /// Half beats to shift by, when the beat has been put in the wrong place.
     pub shift: u8,
@@ -623,6 +625,7 @@ impl Default for Live {
             follow: false,
             times: 1.0,
             hits: false,
+            auto: Default::default(),
             kicks: (0, -10.0),
             shift: 0,
             early: 0.0,
@@ -679,6 +682,13 @@ impl Live {
         out: &mut [u8; UNIVERSE_SIZE],
     ) {
         out.fill(0);
+        if self.auto.on {
+            let beats = self.tempo.map(|_| self.beats);
+            if let Some(over) = self.auto.listen(&self.ear, beats, t, dt) {
+                let look = self.auto.look(fixtures, registry);
+                self.go(look, None, t, over);
+            }
+        }
         let fade = if self.fade_secs <= 0.0 {
             1.0
         } else {

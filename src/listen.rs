@@ -56,6 +56,8 @@ pub struct Ear {
     pub problem: Option<String>,
     /// How loud the low end is, 0 to 1.
     pub level: f32,
+    /// How loud all of it is, over the last moment.
+    pub sound: f32,
     /// Counts up with every kick, so a phone can blink on each.
     pub kicks: u32,
     pub bpm: Option<f64>,
@@ -150,10 +152,13 @@ fn hear(app: &App) -> Result<(), String> {
     let mut offset = f64::INFINITY;
     let mut block = [0u8; (RATE / 100) as usize * 4];
     let mut again = 0u32;
+    let mut sound = 0f32;
     let (mut low, mut nth) = ([0f32; 3], 0u32);
     while audio.read_exact(&mut block).is_ok() {
+        let mut power = 0f32;
         for s in block.as_chunks::<4>().0 {
             let v = |i: usize| i16::from_le_bytes([s[i], s[i + 1]]) as f32 / 32768.0;
+            power += v(0) * v(0) + v(2) * v(2);
             // Three gentle filters at 200 Hz, then every 24th sample.
             let mut x = (v(0) + v(2)) / 2.0;
             for f in &mut low {
@@ -178,6 +183,7 @@ fn hear(app: &App) -> Result<(), String> {
                 finder.kick(k);
             }
         }
+        sound += ((power / (block.len() / 2) as f32).sqrt() - sound) * 0.2;
         let now = app.started.elapsed().as_secs_f64();
         offset = (offset + 0.000_002).min(now - ear.secs());
         let mut live = app.live.lock();
@@ -198,6 +204,7 @@ fn hear(app: &App) -> Result<(), String> {
             on: true,
             problem: None,
             level: ear.level().min(1.0),
+            sound,
             kicks,
             bpm: finder.beat().map(|b| b.bpm),
             quiet: finder.last_kick().map(|k| ear.secs() - k),

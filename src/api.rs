@@ -84,6 +84,7 @@ pub fn router(app: AppState, web_dir: &Path) -> Router {
         .route("/api/flash", post(flash))
         .route("/api/level", post(level))
         .route("/api/tempo", post(tempo))
+        .route("/api/auto", post(auto))
         .route("/api/heard.wav", get(heard))
         .route("/api/colours", post(colours))
         .route("/api/light", post(light_mode))
@@ -188,6 +189,7 @@ async fn go(State(app): State<AppState>, Json(body): Json<GoBody>) -> Response {
     {
         let mut live = app.live.lock();
         live.blackout = false;
+        live.auto.on = false;
         live.go(look, Some(body.id), now, Duration::from_millis(fade as u64));
     }
     app.remember_live();
@@ -207,12 +209,17 @@ async fn try_look(State(app): State<AppState>, Json(body): Json<TryBody>) -> Sta
     let now = app.now();
     let mut live = app.live.lock();
     live.blackout = false;
+    let took_over = std::mem::take(&mut live.auto).on;
     live.go(
         body.look,
         None,
         now,
         Duration::from_millis(body.fade_ms as u64),
     );
+    drop(live);
+    if took_over {
+        app.remember_live();
+    }
     StatusCode::NO_CONTENT
 }
 
@@ -469,6 +476,7 @@ async fn cue(State(app): State<AppState>, Json(body): Json<CueBody>) -> Response
     {
         let mut live = app.live.lock();
         live.blackout = false;
+        live.auto.on = false;
         let id = look.id.clone();
         live.go(look, Some(id), now, Duration::from_millis(fade as u64));
         live.cue = Some((body.list, index));
@@ -480,6 +488,35 @@ async fn cue(State(app): State<AppState>, Json(body): Json<CueBody>) -> Response
 #[derive(Deserialize)]
 struct OnBody {
     on: bool,
+}
+
+/// Hand the lights to Auto, or take them back as they are.
+async fn auto(State(app): State<AppState>, Json(body): Json<OnBody>) -> StatusCode {
+    let now = app.now();
+    if body.on {
+        app.set_raw(None);
+    }
+    {
+        let mut live = app.live.lock();
+        if body.on == live.auto.on {
+            return StatusCode::NO_CONTENT;
+        }
+        tracing::info!("auto {}", if body.on { "on" } else { "off" });
+        if body.on {
+            live.auto = crate::auto::Auto::start((now * 1000.0) as u32);
+            live.blackout = false;
+            live.cue = None;
+            if !live.follow {
+                live.follow = true;
+                live.shift = 0;
+                live.listen_again = live.listen_again.wrapping_add(1);
+            }
+        } else {
+            live.auto.on = false;
+        }
+    }
+    app.remember_live();
+    StatusCode::NO_CONTENT
 }
 
 async fn blackout(State(app): State<AppState>, Json(body): Json<OnBody>) -> StatusCode {

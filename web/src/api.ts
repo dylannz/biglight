@@ -356,6 +356,8 @@ export interface Frame {
   tempo?: number | null
   /** Keeping time with what the box hears, at this many times its beat. */
   follow?: boolean
+  /** The box choosing the looks itself, and what it makes of the music. */
+  auto?: { on: boolean; mood: 'silent' | 'breakdown' | 'groove' | 'big'; next: number }
   /** Flashing on each kick, not the beat. */
   hits?: boolean
   /** Milliseconds early the beat is taken. */
@@ -466,6 +468,8 @@ export const api = {
   level: (key: string, value: number) => call<void>('POST', '/api/level', { key, value }),
   tempo: (bpm: number | null) => call<void>('POST', '/api/tempo', { bpm }),
   follow: () => call<void>('POST', '/api/tempo', { follow: true }),
+  /** Let the box run the lights from the music. */
+  auto: (on: boolean) => call<void>('POST', '/api/auto', { on }),
   /** A tempo from tapping: the last tap was on the beat. */
   tapped: (bpm: number) => call<void>('POST', '/api/tempo', { bpm, tapped: true }),
   /** How the lights go with the beat there is, however it's set. */

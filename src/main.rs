@@ -6,6 +6,7 @@
 
 mod aim;
 mod api;
+mod auto;
 mod beat;
 mod color;
 mod dmx;
@@ -59,6 +60,8 @@ struct Resume {
     hits: bool,
     #[serde(default)]
     early: f32,
+    #[serde(default)]
+    auto: bool,
 }
 
 impl App {
@@ -87,6 +90,7 @@ impl App {
             times: Some(live.times),
             hits: live.hits,
             early: live.early,
+            auto: live.auto.on,
         };
         drop(live);
         if let Ok(text) = serde_json::to_string(&resume) {
@@ -247,6 +251,10 @@ fn resume(app: &App) {
     live.times = resume.times.unwrap_or(1.0);
     live.hits = resume.hits;
     live.early = resume.early;
+    if resume.auto {
+        tracing::info!("resuming auto");
+        live.auto = auto::Auto::start(1);
+    }
     if let Some(look) = resume
         .look_id
         .and_then(|id| show.looks.iter().find(|l| l.id == id).cloned())
@@ -360,6 +368,7 @@ fn render_loop(app: Arc<App>) {
                     "times": live.times,
                     "hits": live.hits,
                     "early": live.early,
+                    "auto": live.auto.thinking(),
                     "ear": live.ear,
                     "cue": live.cue.as_ref().map(|(list, i)| serde_json::json!({ "list": list, "index": i })),
                     "flash": live.flash.is_some(),

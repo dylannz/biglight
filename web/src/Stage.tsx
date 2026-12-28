@@ -1,4 +1,4 @@
-import { ReactNode, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Fixture, Height, landings, LightFrame, Rect, Room } from './api'
 import { Plan, PointerKind } from './Plan'
 
@@ -46,6 +46,33 @@ export function wallPoint(x: number, y: number, room: Room, height: Height): Sta
   return { x: cx, y: cy, z: base + (top - base) * Math.min(1, over / WALL_REACH) }
 }
 
+interface Mark {
+  id: string
+  name: string
+  x: number
+  y: number
+  z?: number | null
+}
+
+/** Where a saved spot is: `s` is the size of its writing. */
+function Marks({ marks = [], at, s }: { marks?: Mark[]; at: (m: Mark) => number[]; s: number }) {
+  return (
+    <g className="cs-marks" pointerEvents="none">
+      {marks.map((m) => {
+        const [x, y] = at(m)
+        return (
+          <g key={m.id}>
+            <circle cx={x} cy={y} r={s * 0.35} strokeWidth={s * 0.14} />
+            <text x={x} y={y - s * 0.7} fontSize={s} strokeWidth={s * 0.25} textAnchor="middle">
+              {m.name}
+            </text>
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
 interface Props {
   view: View
   room: Room
@@ -63,8 +90,8 @@ interface Props {
   /** The mover picked up: a tap places its beam. */
   held?: string
   maxHeight?: string
-  /** Drawn over the plan, in metres. */
-  children?: ReactNode
+  /** Places to show by name. Only to look at. */
+  marks?: Mark[]
 }
 
 /** How near a tap must be to a mover to pick it up, in screen pixels. */
@@ -98,7 +125,7 @@ export function Stage(props: Props) {
       held={props.held}
       quiet
     >
-      {props.children}
+      <Marks marks={props.marks} at={(m) => [m.x, m.y]} s={Math.max(room.width, room.depth) / 26} />
     </Plan>
   )
 }
@@ -241,6 +268,7 @@ const circlePts = (x: number, y: number, z: number, r: number): Vec[] =>
   ])
 
 function View3D({
+  marks,
   room,
   fixtures,
   lights = [],
@@ -596,13 +624,25 @@ function View3D({
           </g>
         )
       })}
+      <Marks marks={marks} at={(m) => project(cam, [m.x, m.y, m.z ?? 0])} s={24} />
     </svg>
   )
 }
 
 /* --------------------------------------------------------------- front */
 
-function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpot, onLight, held, maxHeight }: Props) {
+function FrontView({
+  marks,
+  room,
+  fixtures,
+  lights = [],
+  spot,
+  height = 'people',
+  onSpot,
+  onLight,
+  held,
+  maxHeight,
+}: Props) {
   const ref = useRef<SVGSVGElement>(null)
   const drag = useRef<{ x: number; y: number; sent: StagePoint | null } | null>(null)
   const H = ceilingOf(room)
@@ -746,6 +786,7 @@ function FrontView({ room, fixtures, lights = [], spot, height = 'people', onSpo
           </g>
         )
       })}
+      <Marks marks={marks} at={(m) => [m.x, sy(m.z ?? 0)]} s={fs} />
     </svg>
   )
 }

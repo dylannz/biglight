@@ -6,6 +6,7 @@ import {
   Effect,
   EFFECTS,
   Fixture,
+  Frame,
   Height,
   HEIGHTS,
   Look,
@@ -40,7 +41,7 @@ const ONE: Effect[] = ['solid', 'strobe']
 const PAINTS = [...SWATCHES, ['All four colours', ALL_AT_ONCE]] as const
 const isSwatch = (hex: string) => PAINTS.some(([, h]) => h === hex)
 
-type Panel = 'looks' | 'colour' | 'setlist' | 'areas' | 'spread'
+type Panel = 'looks' | 'spots' | 'colour' | 'setlist' | 'areas' | 'spread'
 /** What people call them, where the drivers' own names are fussier. */
 const CALLED: Record<string, string> = { SlimPAR: 'Pars', Par: 'Pars', '4-bar': '4-bars' }
 const called = (kind: string) => CALLED[kind] ?? kind
@@ -800,32 +801,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
   const pickKind = (k: string) =>
     setChosen(picked.includes(k) ? (picked.length > 1 ? picked.filter((x) => x !== k) : picked) : [...picked, k])
 
-  const fs = Math.max(room.width, room.depth) / 26
-  const spots = canSteer && view === 'plan' && (
-    <g>
-      {positions.map((p) => {
-        const w = p.name.length * fs * 0.58 + fs * 1.2
-        const x = clamp(p.x, room.width - w / 2, w / 2)
-        return (
-          <g
-            key={p.id}
-            className="cs-spot"
-            role="button"
-            aria-label={`Point the movers at ${p.name}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onPointerUp={(e) => e.stopPropagation()}
-            onClick={() => goPosition(p)}
-            onContextMenu={(e) => (e.preventDefault(), forgetPosition(p))}
-          >
-            <rect x={x - w / 2} y={p.y - fs} width={w} height={fs * 2} rx={fs} />
-            <text x={x} y={p.y + fs * 0.35} fontSize={fs} textAnchor="middle">
-              {p.name}
-            </text>
-          </g>
-        )
-      })}
-    </g>
-  )
+  const autoOn = !!frame?.auto?.on
 
   const item = (name: string, run: () => void, stay = false) => (
     <button
@@ -860,7 +836,7 @@ export function Run({ openSetup }: { openSetup: () => void }) {
       </header>
 
       <div className="cs-body">
-        <div className="cs-stage">
+        <div className={`cs-stage ${canSteer && positions.length ? 'spotted' : ''}`}>
           {fixtures.length === 0 ? (
             <button className="empty" onClick={openSetup}>
               <b>No lights set up yet</b>
@@ -881,9 +857,8 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               onLight={tapLight}
               held={held}
               maxHeight="100%"
-            >
-              {spots}
-            </Stage>
+              marks={canSteer ? positions : undefined}
+            />
           )}
           {fixtures.length > 0 && (
             <div className="cs-views" role="group" aria-label="View">
@@ -933,11 +908,20 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               </button>
             </div>
           )}
+          {canSteer && positions.length > 0 && (
+            <Spots
+              spots={positions}
+              onGo={goPosition}
+              onForget={locked ? undefined : forgetPosition}
+              onSave={pointing && !locked ? savePosition : undefined}
+              onAll={() => setPanel('spots')}
+            />
+          )}
           <div className="cs-pills">
             {pointing && canSteer && (
               <>
                 <button onClick={stopPointing}>Reset</button>
-                {!locked && <button onClick={savePosition}>Save spot</button>}
+                {!locked && !positions.length && <button onClick={savePosition}>Save spot</button>}
               </>
             )}
             <span className="grow" />
@@ -1112,6 +1096,9 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               <span>{s.name}</span>
             </button>
           ))}
+          <button className="all" onClick={() => setPanel('looks')}>
+            Saved
+          </button>
         </div>
 
         <footer className="cs-bar">
@@ -1150,8 +1137,13 @@ export function Run({ openSetup }: { openSetup: () => void }) {
               }}
             />
           )}
-          <button className="cs-saved" onClick={() => setPanel('looks')}>
-            Saved looks
+          <button
+            className={`cs-auto ${autoOn ? 'on' : ''}`}
+            aria-pressed={autoOn}
+            onClick={() => api.auto(!autoOn).catch((e) => say(e.message))}
+          >
+            <b>{autoOn ? 'Auto is on' : 'Auto'}</b>
+            <span>{autoOn ? thinking(frame!) : 'Follows the music'}</span>
           </button>
           {list && (
             <button className="cs-go" onClick={go} disabled={!nextLook}>
@@ -1212,6 +1204,21 @@ export function Run({ openSetup }: { openSetup: () => void }) {
             A saved look sets everything: colour, movement, shape and effect. Tap to fade to it. Hold to flash it until
             you let go.
           </p>
+        </Sheet>
+      )}
+      {panel === 'spots' && (
+        <Sheet title="Saved spots" onClose={() => setPanel(null)}>
+          <div className="cs-all">
+            {positions.map((p) => (
+              <SpotButton
+                key={p.id}
+                spot={p}
+                onGo={() => (setPanel(null), goPosition(p))}
+                onForget={locked ? undefined : () => forgetPosition(p)}
+              />
+            ))}
+          </div>
+          <p className="hint">Tap to point the movers there. Hold to forget it.</p>
         </Sheet>
       )}
       {panel === 'colour' && (
@@ -1334,6 +1341,61 @@ function Swatch({
       {!!place && <span className="cs-nth">{place}</span>}
       {children}
     </button>
+  )
+}
+
+/** What Auto makes of the music, in a few words. */
+function thinking({ auto, ear }: Frame) {
+  if (!ear?.on) return 'No music input'
+  if (!auto || auto.mood === 'silent') return 'Waiting for music'
+  const what = { breakdown: 'Breakdown', groove: 'Groove', big: 'Going big' }[auto.mood]
+  return `${what}, change in ${auto.next} ${auto.next === 1 ? 'bar' : 'bars'}`
+}
+
+/** A saved spot: tap to point the movers there, hold to forget it. */
+function SpotButton({ spot, onGo, onForget }: { spot: Position; onGo: () => void; onForget?: () => void }) {
+  return (
+    <Swatch className="cs-spot" place={null} label={`Point the movers at ${spot.name}`} onTap={onGo} onHold={onForget}>
+      <span>{spot.name}</span>
+    </Swatch>
+  )
+}
+
+/** The saved spots down the side of the stage: as many as fit, then the rest in a list. */
+function Spots({
+  spots,
+  onGo,
+  onForget,
+  onSave,
+  onAll,
+}: {
+  spots: Position[]
+  onGo: (p: Position) => void
+  onForget?: (p: Position) => void
+  onSave?: () => void
+  onAll: () => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState(3)
+  useEffect(() => {
+    const seen = new ResizeObserver(([e]) => setRoom(Math.max(2, Math.floor((e.contentRect.height + 5) / 41))))
+    seen.observe(box.current!)
+    return () => seen.disconnect()
+  }, [])
+  const left = room - (onSave ? 1 : 0)
+  const fit = spots.length <= left ? spots.length : left - 1
+  return (
+    <div ref={box} className="cs-spots" role="group" aria-label="Saved spots">
+      {spots.slice(0, fit).map((p) => (
+        <SpotButton key={p.id} spot={p} onGo={() => onGo(p)} onForget={onForget && (() => onForget(p))} />
+      ))}
+      {fit < spots.length && <button onClick={onAll}>{fit ? `${spots.length - fit} more` : 'Spots'}</button>}
+      {onSave && (
+        <button className="save" onClick={onSave}>
+          + Save
+        </button>
+      )}
+    </div>
   )
 }
 
