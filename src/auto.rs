@@ -38,7 +38,7 @@ const LULL_OVER: f32 = -2.0;
 /// Everything at once is only exciting when it's rare.
 const BIG: f32 = 1.25;
 const BIG_OVER: f32 = 1.1;
-/// Bars it can last, except in a chorus, and at least between one and the next.
+/// Bars it can last, a chorus too, and at least between one and the next.
 const BIG_BARS: f32 = 15.0;
 /// Seconds before it knows what usual is.
 const SETTLED: f32 = 30.0;
@@ -63,6 +63,8 @@ const NOT_BUILDING: f32 = 0.1;
 /// A shorter one is only a fill. It's a bar or two old when it's noticed.
 const BUILD_LEAST: f32 = 1.5;
 const BUILD_BARS: f32 = 20.0;
+/// And this many before winding up for it, so most fills go by unnoticed.
+const BUILD_SURE: f32 = 1.0;
 const BUILD_STEP: f32 = 2.0;
 /// How much of its usual low end is back when it drops.
 const BASS_BACK: f32 = 0.7;
@@ -255,6 +257,8 @@ pub struct Auto {
     low: (f32, f32),
     /// The last turn to something new it has seen to.
     turn: Option<u32>,
+    /// Seconds it has sounded like a build.
+    building: f32,
     /// How far a build has got.
     step: usize,
     /// The movers are on whoever's singing, and bars since that changed.
@@ -388,6 +392,8 @@ impl Auto {
     }
 
     fn note(&mut self, t: f32, why: &str) {
+        // Kept in the box's log too, to go over afterwards.
+        tracing::info!("{:?}, bar {}: {why}", self.mood, self.bar + 1);
         self.why.push_front((t, why.into()));
         self.why.truncate(4);
     }
@@ -657,14 +663,21 @@ impl Auto {
         }
         // Not on the tail of the one it has just been through.
         let fresh = self.mood == Mood::Big && self.big_for < 4.0 * bar_secs;
-        if self.mood != Mood::Build && !fresh && ear.feel.build > BUILDING && self.awake > STARTING
+        self.building = match ear.feel.build > BUILDING {
+            true => self.building + dt,
+            false => 0.0,
+        };
+        if self.mood != Mood::Build
+            && !fresh
+            && self.building > BUILD_SURE * bar_secs
+            && self.awake > STARTING
         {
             // Straight out of a breakdown, it's back to what came before that.
             if self.mood != Mood::Breakdown {
                 self.before = (self.mood, self.palette);
             }
             self.mood = Mood::Build;
-            self.mood_for = 0.0;
+            self.mood_for = self.building;
             self.step = 0;
             self.note(t, "Winding up: a drop may be coming");
             return fade(800);
@@ -879,6 +892,11 @@ impl Auto {
         if bar % self.phrase != 0 || self.held < APART * bar_secs {
             return None;
         }
+        // Something has only just changed: a small one on top is one too many.
+        let just = self.why.front().is_some_and(|w| t - w.0 < 2.0 * bar_secs);
+        if just && matches!(self.size(bar, 0, sure), Size::Small) {
+            return None;
+        }
         self.held = 0.0;
         let calm = matches!(self.mood, Mood::Breakdown | Mood::Lull);
         if !calm {
@@ -887,7 +905,7 @@ impl Auto {
             let chorus = ear.part.as_ref().is_some_and(|p| p.kind == Some("chorus"));
             let louder = self.now / self.usual.max(1e-6);
             self.mood = match self.mood {
-                Mood::Big if (louder < BIG_OVER || long) && !chorus => Mood::Groove,
+                Mood::Big if long || louder < BIG_OVER && !chorus => Mood::Groove,
                 Mood::Groove if louder > BIG && self.awake > SETTLED && long => Mood::Big,
                 same => same,
             };
@@ -1533,6 +1551,9 @@ mod tests {
             a.mood
         };
         assert_ne!(go(&mut a, 40.0, 0.0, 0.5, true), Mood::Build);
+        // A bar's fill isn't worth winding up for.
+        assert_eq!(go(&mut a, 1.8, 0.8, 0.1, true), Mood::Groove);
+        go(&mut a, 6.0, 0.0, 0.5, true);
         // Two bars of a snare roll, with something like a kick in it.
         assert_eq!(go(&mut a, 3.0, 0.8, 0.1, true), Mood::Build);
         assert_eq!(go(&mut a, 3.5, 0.8, 0.1, false), Mood::Build);
@@ -1545,7 +1566,7 @@ mod tests {
         assert_eq!(go(&mut a, 2.0, 0.6, 0.5, true), Mood::Big);
         // One that comes to nothing lets go.
         go(&mut a, 40.0, 0.0, 0.5, true);
-        assert_eq!(go(&mut a, 2.0, 0.8, 0.1, false), Mood::Build);
+        assert_eq!(go(&mut a, 2.2, 0.8, 0.1, false), Mood::Build);
         assert_ne!(go(&mut a, 9.0, 0.0, 0.1, false), Mood::Build);
     }
 

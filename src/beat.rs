@@ -70,6 +70,10 @@ const TOLD_FOR: f64 = 8.0;
 /// half or twice as fast.
 const TOLD_MOVED: u32 = 2;
 const TOLD_OCTAVE: u32 = 5;
+/// And that it's half as fast as something already at dancing speed: it tends to
+/// lose the off beats in a quiet part, and there and back is worse than either.
+const TOLD_HALF: u32 = 20;
+const DANCING: std::ops::Range<f64> = 110.0..185.0;
 /// This many kicks to each beat it says, and it's half what it should be.
 const FOUR_ON_THE_FLOOR: f64 = 1.5;
 /// With nothing else to go on.
@@ -550,10 +554,20 @@ impl BeatFinder {
                 _ => 1,
             };
             self.instead = Some((said, times));
-            let octave = near(said.bpm, b.bpm * 2.0) || near(said.bpm, b.bpm / 2.0);
-            if times < if octave { TOLD_OCTAVE } else { TOLD_MOVED } {
+            let tapped = self.expect.is_some_and(|e| near(said.bpm, e));
+            let needs = if near(said.bpm, b.bpm * 2.0) {
+                TOLD_OCTAVE
+            } else if !near(said.bpm, b.bpm / 2.0) {
+                TOLD_MOVED
+            } else if DANCING.contains(&b.bpm) && !tapped {
+                TOLD_HALF
+            } else {
+                TOLD_OCTAVE
+            };
+            if times < needs {
                 return;
             }
+            tracing::info!("the beat is {:.0} bpm, not {:.0}", said.bpm, b.bpm);
         }
         let count = self.beat.map_or(0.0, |b| b.beats_at(now));
         let into = said.beats_at(now);
