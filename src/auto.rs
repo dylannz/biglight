@@ -670,6 +670,7 @@ impl Auto {
         if self.mood != Mood::Build
             && !fresh
             && self.building > BUILD_SURE * bar_secs
+            && self.low.0 < self.low.1 * BASS_BACK
             && self.awake > STARTING
         {
             // Straight out of a breakdown, it's back to what came before that.
@@ -678,6 +679,8 @@ impl Auto {
             }
             self.mood = Mood::Build;
             self.mood_for = self.building;
+            // Not another until it has stopped sounding like this one.
+            self.building = f32::MIN;
             self.step = 0;
             self.note(t, "Winding up: a drop may be coming");
             return fade(800);
@@ -1564,6 +1567,13 @@ mod tests {
         assert_eq!(go(&mut a, 0.6, 0.8, 0.5, true), Mood::Big);
         // Still sounding a bit like a build doesn't start another.
         assert_eq!(go(&mut a, 2.0, 0.6, 0.5, true), Mood::Big);
+        // Nor does one that turned out to be a fill, over and over.
+        go(&mut a, 40.0, 0.0, 0.5, true);
+        go(&mut a, 2.2, 0.8, 0.1, true);
+        let said = a.why.front().unwrap().0;
+        go(&mut a, 6.0, 0.8, 0.5, true);
+        let since = a.why.iter().filter(|w| w.0 > said).count();
+        assert!(since <= 1, "{:?}", a.why);
         // One that comes to nothing lets go.
         go(&mut a, 40.0, 0.0, 0.5, true);
         assert_eq!(go(&mut a, 2.2, 0.8, 0.1, false), Mood::Build);
